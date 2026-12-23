@@ -44,7 +44,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
 }
 ```
 
-[`skills/sanguine/SKILL.md`](skills/sanguine/SKILL.md) is the guide to all of it, for agents and people.
+[`skills/sanguine/SKILL.md`](skills/sanguine/SKILL.md) is the guide to all of it, for agents and people. It
+begins with the commands that set up a game of your own.
 
 ## What is here
 

@@ -9,6 +9,24 @@ Two whole games to copy from: `examples/hello/hello.blood` (75 lines) and
 `examples/breakout/breakout.blood` (physics, contacts, commands, particles, a test with a bot).
 Every public function has a doc comment: `blood show --docs sanguine.Scene.mesh`, or read the file.
 
+## Start one
+
+In this repository, a new folder under `examples/` with a `package.blood` and a `.blood` file like
+those of `hello` is a game. A game of your own is a workspace that holds the engine as well:
+
+```bash
+mkdir -p mygame/game && cd mygame
+git clone https://github.com/dinogomez/sanguine engine          # or: git submodule add
+cp engine/package.lock .
+cp engine/examples/hello/package.blood engine/examples/hello/hello.blood game/
+echo 'Workspace { members: ["game", "engine/sanguine", "engine/serve"] }' > workspace.blood
+blood build hello.main -o out/hello
+```
+
+Then call it something else than `hello`, in both files. Blood takes no workspace member from outside
+the folder, and `blood pkg add` is no way around it: to a package from elsewhere the pool of threads
+is a capability, and the engine asks for none.
+
 ## Shape of a game
 
 - **Components** are small structs, `@derive(Copy, sanguine.Component)`. Each field needs a default if
