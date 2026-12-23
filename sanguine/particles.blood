@@ -58,8 +58,9 @@ pub struct Particles {
     priv phase: f32 = 0.0,
     priv blocks: Vec<ParticleBlock> = [],
     /// For each look, a block of it that may have room; `next` in that block leads to the others.
-    /// It follows from `blocks`, so it is never saved or compared.
-    priv open: Map<Look, u64> = Map.new(),
+    /// It follows from `blocks`, so it is never saved or compared. Not a `Map`: a forged save could
+    /// choose looks that all collide, and every step would take half a minute.
+    priv open: std.BTreeMap<Look, u64> = std.BTreeMap.new(),
 }
 
 /// What a pool is and has done, without the particles. This is its form in JSON.
@@ -117,14 +118,15 @@ priv fn most_blocks(max: u64) -> u64 { max / 64 + 64 }
 
 /// A block with room for a particle of this look, or none if there may be no more blocks.
 priv fn Particles.block_for(mut p: Particles, look: Look) -> Option<u64> {
-    let at = p.open.get_cloned(look)
+    let first = p.open.get_cloned(look)
+    let at = first
     while at is .Some(b) && p.blocks[b].len == BLOCK_ROWS { at = p.blocks[b].next }
     let b = at ?? p.blocks.len()
     if b == p.blocks.len() {
         if b >= most_blocks(p.tally.max) { return .None }
         p.blocks.push(ParticleBlock.new(look))
     }
-    p.open.insert(look, b)
+    if first != .Some(b) { p.open.insert(look, b) }
     .Some(b)
 }
 
@@ -231,16 +233,18 @@ priv fn Look.in_range(l: Look) -> Look {
     }
 }
 
-impl Hash for Look {
-    @overflow(wrap)
-    fn hash(l: Look) -> u64 {
-        let (g, a, b) = (l.gravity, l.color_start, l.color_end)
-        let h: u64 = 0
-        for x in [g.x, g.y, g.z, l.drag, l.turbulence, l.swirl_size, l.radius_start, l.radius_end, a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a] {
-            h = (h ^ x.to_bits().to_u64()) * std.rand.SPLITMIX_GAMMA
-        }
-        h
+priv fn Look.numbers(l: Look) -> [f32; 16] {
+    let (g, a, b) = (l.gravity, l.color_start, l.color_end)
+    [g.x, g.y, g.z, l.drag, l.turbulence, l.swirl_size, l.radius_start, l.radius_end, a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a]
+}
+
+impl std.Ord for Look {
+    fn cmp(a: Look, b: Look) -> Ordering {
+        let (x, y) = (a.numbers(), b.numbers())
+        for i in 0..16u64 { if x[i] != y[i] { return x[i].cmp(y[i]) } }
+        .Equal
     }
+    fn unordered(_l: Look) -> bool { false }
 }
 
 /// Everything about where and how particles start, worked out once for all those born together.
@@ -454,7 +458,7 @@ impl bind.Pack for ParticleBlock {
         let look: Look = bind.Pack.unpack(bytes, mut r)?
         let len: u64 = bind.Pack.unpack(bytes, mut r)?
         let b = ParticleBlock.new(look.in_range())
-        if Hash.hash(b.look) != Hash.hash(look) || len == 0 || len > BLOCK_ROWS { fail Malformed { at: start } }
+        if !same_bits(b.look.numbers(), look.numbers(), 16) || len == 0 || len > BLOCK_ROWS { fail Malformed { at: start } }
         b.len = len
         for axis in 0..3u64 {
             unpack_floats(mut b.pos[axis], len, -FARTHEST, FARTHEST, bytes, mut r)?

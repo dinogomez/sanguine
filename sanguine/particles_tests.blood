@@ -428,9 +428,9 @@ test "a particle dies on the very tick its life is over, and its place is used a
     }
 }
 
-/// One tick for a crowd of emitters of different looks. It takes 60 million steps at most, and
+/// One tick for a crowd of emitters of different looks. It takes 160 million steps at most, and
 /// took over 1000 million when each emitter had to search through the blocks of the others.
-@budget(max_steps: 100_000_000)
+@budget(max_steps: 250_000_000)
 priv fn feed_crowd(mut p: sanguine.Particles, looks: u64) needs { std.tasks.Tasks } {
     for i in 0..looks { p.burst(sanguine.Emitter { radius_start: i.to_f32() }, sanguine.Vec3 {}, 1) }
     p.step(0.01)
