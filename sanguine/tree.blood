@@ -1,6 +1,7 @@
 namespace sanguine
 
 /// Where a thing is, how it is turned and how large it is: in the world, or as seen from its parent.
+/// A negative scale mirrors.
 @derive(Copy, Component)
 pub struct Pose { pub at: Vec3 = Vec3 {}, pub turn: Quat = Quat {}, pub scale: Vec3 = vec3(1.0, 1.0, 1.0) }
 

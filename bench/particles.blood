@@ -1,0 +1,60 @@
+/// What the particle pool costs, in nanoseconds per particle, the best of many tries:
+/// `BLOOD_THREADS=1 blood run --release bench.main -- particles`.
+namespace bench.particles
+
+priv fn pool(e: sanguine.Emitter, n: u64) -> sanguine.Particles {
+    let p = sanguine.Particles.new(1, n)
+    p.burst(e, sanguine.vec3(0.0, 0.0, 0.0), n)
+    p
+}
+
+/// One step of a full pool in which nobody is born or dies.
+priv fn best_step(e: sanguine.Emitter, n: u64) -> f64 needs { std.tasks.Tasks } {
+    let p = pool(e, n)
+    let best = std.u64.MAX
+    for _ in 0..20 + 40_000_000 / n {
+        let start = std.perf.now_ns()
+        p.step(0.001)
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    let _ = p.len().black_box()
+    best.to_f64() / n.to_f64()
+}
+
+/// One tick of about `n` particles, with as many births as deaths, at 60 ticks a second.
+priv fn best_tick(n: u64) -> f64 needs { std.tasks.Tasks } {
+    let p = sanguine.Particles.new(1, 2 * n)
+    let e = sanguine.Emitter { rate: n.to_f32() / 1.5 }
+    let dt: f32 = 0.016666668
+    for _ in 0..180 { p.emit(mut e, sanguine.vec3(0.0, 0.0, 0.0), dt); p.step(dt) }
+    let best = std.u64.MAX
+    for _ in 0..60 {
+        let start = std.perf.now_ns()
+        p.emit(mut e, sanguine.vec3(0.0, 0.0, 0.0), dt)
+        p.step(dt)
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    best.to_f64() / p.len().to_f64()
+}
+
+/// `n` births at once in a new pool.
+priv fn best_burst(n: u64) -> f64 {
+    let best = std.u64.MAX
+    for _ in 0..20 {
+        let start = std.perf.now_ns()
+        let p = pool(sanguine.Emitter {}, n)
+        best = std.num.min(best, std.perf.now_ns() - start)
+        let _ = p.len().black_box()
+    }
+    best.to_f64() / n.to_f64()
+}
+
+/// Prints the whole table.
+pub fn report() needs { std.sys.Stdio, std.tasks.Tasks } {
+    let calm = sanguine.Emitter { life_min: 3000.0, life_max: 3000.0, drag: 0.1 }
+    let wild = sanguine.Emitter { turbulence: 5.0, ..calm }
+    std.sys.Stdio.eprintln("${std.tasks.Tasks.width()} threads, ns per particle")
+    for n in [2_048u64, 100_000, 1_000_000] {
+        std.sys.Stdio.eprintln("$n: step ${best_step(calm, n)}, turbulent ${best_step(wild, n)}, steady tick ${best_tick(n)}, burst ${best_burst(n)}")
+    }
+}

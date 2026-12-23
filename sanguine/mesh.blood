@@ -12,10 +12,6 @@ pub enum Mesh {
     Custom { id: u32 }
 }
 
-/// Where something is, how it is turned and how big it is. A negative scale mirrors.
-@derive(Copy, Component)
-pub struct Pose { pub at: Vec3 = Vec3 {}, pub turn: Quat = Quat {}, pub scale: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
-
 /// Why a mesh was refused: its first triangle that is not three points of the mesh, all finite.
 @derive(Copy, Eq, Show)
 pub struct BadMesh { pub triangle: u64 }

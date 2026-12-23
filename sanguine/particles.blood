@@ -1,0 +1,480 @@
+namespace sanguine
+
+/// A source of particles for an entity to carry: a flame, a leak, a snowfall. Lengths are world
+/// units, times are seconds. No value can do harm: one that makes no sense is brought into range.
+@derive(Copy, Component)
+pub struct Emitter {
+    /// Particles born per second. 0 turns it off.
+    pub rate: f32 = 50.0,
+    /// Each lives for a random time between these two, an hour at most.
+    pub life_min: f32 = 1.0,
+    pub life_max: f32 = 2.0,
+    /// The way they fly off, and how many degrees they may stray from it: 0 is a jet, 90 a half
+    /// sphere, 180 every way.
+    pub direction: Vec3 = vec3(0.0, 1.0, 0.0),
+    pub cone_deg: f32 = 20.0,
+    pub speed_min: f32 = 2.0,
+    pub speed_max: f32 = 4.0,
+    /// They are born anywhere in a box that reaches this far each way from the entity.
+    pub spread: Vec3 = Vec3 {},
+    pub gravity: Vec3 = vec3(0.0, -9.8, 0.0),
+    /// How fast they lose speed: after `1 / drag` seconds about a third is left.
+    pub drag: f32 = 0.0,
+    /// How hard swirling air pushes them about, as an acceleration, and how wide its swirls are.
+    pub turbulence: f32 = 0.0,
+    pub swirl_size: f32 = 3.0,
+    /// Radius and color at birth and at death. A color's `a` is how much it hides what is behind
+    /// it: 0 only adds light, like fire, and 1 covers, like smoke. By default they glow, shrink and
+    /// dim to nothing.
+    pub radius_start: f32 = 0.1,
+    pub radius_end: f32 = 0.0,
+    pub color_start: Color = Color { r: 1.0, g: 0.6, b: 0.2, a: 0.0 },
+    pub color_end: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+    /// The part of a particle still due, so that any rate comes out right over time. Leave it be.
+    pub owed: f32 = 0.0,
+}
+
+/// All the particles of a game, to keep in its resources. Particles are not entities: they only
+/// fly, age and are drawn, and they outlive the emitter that made them. Each tick:
+///
+///     fn sparkle(mut w: sanguine.World<Parts>, mut sparks: sanguine.Particles, dt: f32) needs { std.tasks.Tasks } {
+///         let c = Parts.bits()
+///         w.each(c.emitter | c.pos) { mut t, ids =>
+///             for i in 0..ids.len() { sparks.emit(mut t.emitter[i], t.pos[i].at, dt) }
+///         }
+///         sparks.step(dt)
+///     }
+///
+/// called as `sparkle(mut s.world, mut s.res.sparks, s.dt)`. For an explosion there is
+/// `sparks.burst(emitter, at, 500)`, and `sparks.draw(mut scene)` shows them all. A default pool
+/// holds 100,000 with seed 0; for another, assign a `Particles.new(..)` in your setup.
+///
+/// Equal calls give equal pools, to the last bit, on any number of threads. A save holds every
+/// particle; JSON holds only the seed, limit and counts, so a pool read from JSON starts empty.
+@derive(Default)
+pub struct Particles {
+    priv tally: Tally = Tally {},
+    /// How far the swirls of turbulence have drifted, in `[0, 1)`.
+    priv phase: f32 = 0.0,
+    priv blocks: Vec<ParticleBlock> = [],
+    /// For each look, a block of it that may have room; `next` in that block leads to the others.
+    /// It follows from `blocks`, so it is never saved or compared.
+    priv open: Map<Look, u64> = Map.new(),
+}
+
+/// What a pool is and has done, without the particles. This is its form in JSON.
+@derive(Copy, Eq, Show, std.Json, bind.Pack)
+priv struct Tally { seed: u64 = 0, max: u64 = 100_000, live: u64 = 0, born: u64 = 0, dropped: u64 = 0 }
+
+/// The most particles a pool can be asked to hold.
+priv const MOST_PARTICLES: u64 = 4_194_304
+
+/// A pool that never holds more than `max` particles, nor more than 4 million: births past that
+/// are dropped and counted.
+///
+/// It keeps them in blocks of 256, 8 KB each, made as needed. All in a block share one look: their
+/// forces, sizes and colors. There may be `max / 64 + 64` blocks, and births that need one more are
+/// dropped too, so a pool of 100,000 has room for 1,626 different looks at once.
+pub fn Particles.new(seed: u64, max: u64) -> Particles {
+    Particles { tally: Tally { seed, max: std.num.min(max, MOST_PARTICLES) } }
+}
+
+/// Particles alive.
+pub fn Particles.len(p: Particles) -> u64 { p.tally.live }
+
+/// Births there was no room for, ever.
+pub fn Particles.dropped(p: Particles) -> u64 { p.tally.dropped }
+
+/// Gives birth to what `e`, placed at `at`, is due after `dt` seconds, at most 1.
+pub fn Particles.emit(mut p: Particles, mut e: Emitter, at: Vec3, dt: f32) {
+    let due = within(e.owed, 0.0, 1.0) + within(e.rate, 0.0, 1e9) * within(dt, 0.0, 1.0)
+    let whole = due.floor()
+    e.owed = due - whole
+    if whole > 0.0 { p.burst(e, at, whole.to_u64()) }
+}
+
+/// Gives birth to `n` particles at once, whatever the emitter's rate. More than a million units
+/// from the origin there is no room for any.
+pub fn Particles.burst(mut p: Particles, e: Emitter, at: Vec3, n: u64) {
+    let near = at.x.abs() <= LARGEST && at.y.abs() <= LARGEST && at.z.abs() <= LARGEST
+    let left = if near { std.num.min(n, p.tally.max - p.tally.live) } else { 0 }
+    p.tally.dropped = p.tally.dropped.saturating_add(n - left)
+    if left == 0 { return }
+    let look = Look.of(e)
+    let nozzle = Nozzle.of(e, at)
+    while left > 0 {
+        let .Some(b) = p.block_for(look) else { p.tally.dropped = p.tally.dropped.saturating_add(left); return }
+        let take = std.num.min(left, BLOCK_ROWS - p.blocks[b].len)
+        for k in 0..take { p.blocks[b].add(nozzle, p.tally.seed, p.tally.born.wrapping_add(k)) }
+        p.tally.born = p.tally.born.wrapping_add(take)
+        p.tally.live += take
+        left -= take
+    }
+}
+
+/// Enough that blocks may be three quarters empty.
+priv fn most_blocks(max: u64) -> u64 { max / 64 + 64 }
+
+/// A block with room for a particle of this look, or none if there may be no more blocks.
+priv fn Particles.block_for(mut p: Particles, look: Look) -> Option<u64> {
+    let at = p.open.get_cloned(look)
+    while at is .Some(b) && p.blocks[b].len == BLOCK_ROWS { at = p.blocks[b].next }
+    let b = at ?? p.blocks.len()
+    if b == p.blocks.len() {
+        if b >= most_blocks(p.tally.max) { return .None }
+        p.blocks.push(ParticleBlock.new(look))
+    }
+    p.open.insert(look, b)
+    .Some(b)
+}
+
+/// Drops empty blocks, counts the living and notes which blocks have room. An empty block trades
+/// places with the last one, which is then cut off.
+priv fn Particles.tidy(mut p: Particles) {
+    p.open.clear()
+    p.tally.live = 0
+    let b: u64 = 0
+    while b < p.blocks.len() {
+        let (len, last) = (p.blocks[b].len, p.blocks.len() - 1)
+        if p.blocks[last].len == 0 { p.blocks.truncate(last); continue }
+        if len == 0 { p.blocks.items.swap(b, last); continue }
+        if len < BLOCK_ROWS { p.blocks[b].next = p.open.replace(p.blocks[b].look, b) }
+        p.tally.live += len
+        b += 1
+    }
+}
+
+/// Up to this many blocks one thread does it all: several would save less than 0.1 ms.
+priv const ONE_THREAD: u64 = 256
+
+/// Moves every particle on by `dt` seconds, at most 1, and lets go of those whose life is over.
+pub fn Particles.step(mut p: Particles, dt: f32) needs { std.tasks.Tasks } {
+    let h = within(dt, 0.0, 1.0)
+    if h == 0.0 { return }
+    let phase = (p.phase + h * 0.1).fract()
+    p.phase = phase
+    let share = if p.blocks.len() <= ONE_THREAD { ONE_THREAD } else { 16 }
+    std.tasks.par_for_chunks_mut(mut p.blocks, share) { _, mut part =>
+        for b in mut part { b.step(h, phase) }
+    }
+    p.tidy()
+}
+
+/// Calls `f` with the place, radius and color of every particle, always in the same order.
+pub fn Particles.each(p: Particles, f: (Vec3, f32, Color) -> ()) {
+    for b in p.blocks {
+        let (l, from, to) = (b.look, b.look.color_start, b.look.color_end)
+        for i in 0..b.len {
+            let t = b.age[i]
+            f(
+                vec3(b.pos[0][i], b.pos[1][i], b.pos[2][i]),
+                part_way(l.radius_start, l.radius_end, t),
+                Color { r: part_way(from.r, to.r, t), g: part_way(from.g, to.g, t), b: part_way(from.b, to.b, t), a: part_way(from.a, to.a, t) },
+            )
+        }
+    }
+}
+
+/// Adds every particle to a scene as a soft disc.
+pub fn Particles.draw(p: Particles, mut scene: Scene) {
+    p.each { at, radius, color => scene.splat(at, radius, color) }
+}
+
+/// `a` at `t = 0`, `b` at `t = 1`.
+@inline
+priv fn part_way(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// The largest speed, force, size, brightness or distance from the origin at birth.
+priv const LARGEST: f32 = 1e6
+/// In seconds. Everything dies, so no save can fill a pool for good.
+priv const SHORTEST_LIFE: f32 = 0.001
+priv const LONGEST_LIFE: f32 = 3600.0
+/// The bounds of a velocity and a position. Each is so far above what one tick can add that the
+/// sum rounds back to it, so particles within these bounds stay within them.
+priv const FASTEST: f32 = 1e15
+priv const FARTHEST: f32 = 1e30
+
+/// `x` brought between `lo` and `hi`. Not-a-number counts as 0, and -0 becomes 0.
+priv fn within(x: f32, lo: f32, hi: f32) -> f32 { (if x.is_nan() { 0.0 } else { x }).max(lo).min(hi) + 0.0 }
+
+priv fn vec_within(v: Vec3, most: f32) -> Vec3 { vec3(within(v.x, -most, most), within(v.y, -most, most), within(v.z, -most, most)) }
+
+priv fn color_within(c: Color) -> Color {
+    Color { r: within(c.r, 0.0, LARGEST), g: within(c.g, 0.0, LARGEST), b: within(c.b, 0.0, LARGEST), a: within(c.a, 0.0, 1.0) }
+}
+
+/// The part of an emitter that still matters after a birth. All particles of a block share it.
+@derive(Copy, Eq, bind.Pack)
+priv struct Look {
+    gravity: Vec3, drag: f32, turbulence: f32, swirl_size: f32,
+    radius_start: f32, radius_end: f32, color_start: Color, color_end: Color,
+}
+
+priv fn Look.of(e: Emitter) -> Look {
+    Look {
+        gravity: e.gravity, drag: e.drag, turbulence: e.turbulence, swirl_size: e.swirl_size,
+        radius_start: e.radius_start, radius_end: e.radius_end, color_start: e.color_start, color_end: e.color_end,
+    }.in_range()
+}
+
+priv fn Look.in_range(l: Look) -> Look {
+    Look {
+        gravity: vec_within(l.gravity, LARGEST),
+        drag: within(l.drag, 0.0, LARGEST),
+        turbulence: within(l.turbulence, 0.0, LARGEST),
+        swirl_size: within(l.swirl_size, 0.001, LARGEST),
+        radius_start: within(l.radius_start, 0.0, LARGEST),
+        radius_end: within(l.radius_end, 0.0, LARGEST),
+        color_start: color_within(l.color_start),
+        color_end: color_within(l.color_end),
+    }
+}
+
+impl Hash for Look {
+    @overflow(wrap)
+    fn hash(l: Look) -> u64 {
+        let (g, a, b) = (l.gravity, l.color_start, l.color_end)
+        let h: u64 = 0
+        for x in [g.x, g.y, g.z, l.drag, l.turbulence, l.swirl_size, l.radius_start, l.radius_end, a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a] {
+            h = (h ^ x.to_bits().to_u64()) * std.rand.SPLITMIX_GAMMA
+        }
+        h
+    }
+}
+
+/// Everything about where and how particles start, worked out once for all those born together.
+priv struct Nozzle { at: Vec3, spread: Vec3, axis: Vec3, side: Vec3, up: Vec3, open: f32, speed: Vec2, life: Vec2 }
+
+priv fn Nozzle.of(e: Emitter, at: Vec3) -> Nozzle {
+    let axis = vec_within(e.direction, LARGEST).unit_or(vec3(0.0, 1.0, 0.0))
+    let side = axis.cross(if axis.x.abs() < 0.5 { vec3(1.0, 0.0, 0.0) } else { vec3(0.0, 0.0, 1.0) }).unit_or(axis)
+    Nozzle {
+        at: at, spread: vec_within(e.spread, LARGEST), axis, side, up: axis.cross(side),
+        open: 1.0 - (within(e.cone_deg, 0.0, 180.0) * (std.f32.PI / 180.0)).cos(),
+        speed: vec2(within(e.speed_min, -LARGEST, LARGEST), within(e.speed_max, -LARGEST, LARGEST)),
+        life: vec2(within(e.life_min, SHORTEST_LIFE, LONGEST_LIFE), within(e.life_max, SHORTEST_LIFE, LONGEST_LIFE)),
+    }
+}
+
+/// Particles in a full block: 8 KB, so one stays in the fastest cache while it is worked on. It
+/// shapes the order of particles, so it is part of the save format.
+priv const BLOCK_ROWS: u64 = 256
+
+/// Up to `BLOCK_ROWS` particles with the same look. Particle `i`, for `i < len`, is row `i` of
+/// each array. What later rows hold means nothing.
+@repr(C)
+@align(64)
+priv struct ParticleBlock {
+    pos: [[f32; 256]; 3],
+    vel: [[f32; 256]; 3],
+    /// How much of its life is over, in `[0, 1)`, and how much of it passes per second.
+    age: [f32; 256],
+    pace: [f32; 256],
+    look: Look,
+    len: u64,
+    /// Another block of this look with room, if `Particles.tidy` found one.
+    next: Option<u64>,
+}
+
+priv fn ParticleBlock.new(look: Look) -> ParticleBlock {
+    ParticleBlock { pos: [[0.0; 256]; 3], vel: [[0.0; 256]; 3], age: [0.0; 256], pace: [0.0; 256], look, len: 0, next: .None }
+}
+
+/// Adds particle `number` of the pool. All that is random about it follows from its number and
+/// the seed, whichever block it ends up in.
+@inline
+priv fn ParticleBlock.add(mut b: ParticleBlock, n: Nozzle, seed: u64, number: u64) {
+    let r = std.rand.seeded(std.rand.splitmix_word(seed, number))
+    let along = 1.0 - n.open * r.unit_f32()
+    let out = (1.0 - along * along).max(0.0).sqrt()
+    let (s, c) = (r.unit_f32() * std.f32.TAU).sin_cos()
+    let way = n.axis.scale(along).add_scaled(n.side, out * c).add_scaled(n.up, out * s)
+    let vel = way.scale(part_way(n.speed.x, n.speed.y, r.unit_f32()))
+    let life = part_way(n.life.x, n.life.y, r.unit_f32())
+    let off = vec3(r.unit_f32(), r.unit_f32(), r.unit_f32()).scale(2.0).sub(Vec3.splat(1.0))
+    let pos = n.at.add(n.spread.mul(off))
+    let i = b.len
+    b.pos[0][i] = pos.x
+    b.pos[1][i] = pos.y
+    b.pos[2][i] = pos.z
+    b.vel[0][i] = vel.x
+    b.vel[1][i] = vel.y
+    b.vel[2][i] = vel.z
+    b.age[i] = 0.0
+    b.pace[i] = 1.0 / life
+    b.len = i + 1
+}
+
+/// One tick: forces, motion, age and death.
+priv fn ParticleBlock.step(mut b: ParticleBlock, dt: f32, phase: f32) {
+    if b.look.turbulence > 0.0 { b.stir(dt, phase) }
+    b.drift(dt)
+    b.reap()
+}
+
+@inline(never)
+priv fn ParticleBlock.drift(mut b: ParticleBlock, dt: f32) requires b.len <= 256 {
+    // A push too small to see. Without it drag wears speeds down to where the processor needs a
+    // slow path for them, and the loop takes 50 times as long.
+    let push = b.look.gravity.scale(dt).add(Vec3.splat(1e-20))
+    let keep = 1.0 / (1.0 + b.look.drag * dt)
+    for i in 0..b.len {
+        b.vel[0][i] = (b.vel[0][i] + push.x) * keep
+        b.vel[1][i] = (b.vel[1][i] + push.y) * keep
+        b.vel[2][i] = (b.vel[2][i] + push.z) * keep
+        b.pos[0][i] += b.vel[0][i] * dt
+        b.pos[1][i] += b.vel[1][i] * dt
+        b.pos[2][i] += b.vel[2][i] * dt
+        b.age[i] += b.pace[i] * dt
+    }
+}
+
+/// Swirling air: three layers of waves, each finer and weaker than the last. No axis is pushed by
+/// waves along itself, so the air never bunches particles up.
+@inline(never)
+priv fn ParticleBlock.stir(mut b: ParticleBlock, dt: f32, phase: f32) requires b.len <= 256 {
+    let size = 1.0 / b.look.swirl_size
+    let force = b.look.turbulence * dt
+    for i in 0..b.len {
+        let x = waves(b.pos[0][i] * size, phase)
+        let y = waves(b.pos[1][i] * size, phase)
+        let z = waves(b.pos[2][i] * size, phase)
+        b.vel[0][i] += (y + z) * force
+        b.vel[1][i] += (z + x) * force
+        b.vel[2][i] += (x + y) * force
+    }
+}
+
+@inline
+priv fn waves(x: f32, phase: f32) -> f32 { wave(x + phase) + 0.55 * wave(x * 1.93 + phase) + 0.3 * wave(x * 3.72 + phase) }
+
+/// A smooth wave between -1 and 1 that repeats every 1, or 0 where `x` is too large to have a
+/// fraction. Adding and taking away 1.5 * 2^23 rounds to the nearest whole number.
+@inline
+priv fn wave(x: f32) -> f32 {
+    let whole = (x + 12582912.0) - 12582912.0
+    let t = x - whole
+    if t.abs() <= 0.5 { t * (8.0 - 16.0 * t.abs()) } else { 0.0 }
+}
+
+/// Takes out the particles whose life is over; the last one fills each gap. Going backwards, that
+/// one is always known to be alive already.
+@inline(never)
+priv fn ParticleBlock.reap(mut b: ParticleBlock) requires b.len <= 256 {
+    let at = (b.len + 7) / 8 * 8
+    while at >= 8 {
+        at -= 8
+        if (std.simd.f32x8.load_slice(b.age, at) >= std.simd.f32x8.splat(1.0)).bitmask() == 0 { continue }
+        for k in 0..8u64 {
+            let i = at + 7 - k
+            if i >= b.len || b.age[i] < 1.0 { continue }
+            let last = b.len - 1
+            for axis in 0..3u64 {
+                b.pos[axis][i] = b.pos[axis][last]
+                b.vel[axis][i] = b.vel[axis][last]
+            }
+            b.age[i] = b.age[last]
+            b.pace[i] = b.pace[last]
+            b.len = last
+        }
+    }
+}
+
+impl Show for Particles {
+    fn show(p: Particles, mut s: str) { Show.show(p.tally, mut s) }
+}
+
+impl std.Json for Particles {
+    fn to_json(p: Particles, mut out: [u8], mut at: u64) { std.Json.to_json(p.tally, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Particles fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Particles fails { std.json.Bad } {
+        let t: Tally = std.Json.from_json_at(bytes, mut at, depth)?
+        Particles { tally: Tally { live: 0, max: std.num.min(t.max, MOST_PARTICLES), ..t } }
+    }
+    fn absent() -> Particles fails { std.json.Bad } { Particles {} }
+}
+
+/// Whether the first `n` floats are the same to the bit.
+priv fn same_bits(a: [f32], b: [f32], n: u64) -> bool {
+    for i in 0..n { if a[i].to_bits() != b[i].to_bits() { return false } }
+    true
+}
+
+impl Eq for ParticleBlock {
+    fn eq(a: ParticleBlock, b: ParticleBlock) -> bool {
+        if a.len != b.len || a.look != b.look || !same_bits(a.age, b.age, a.len) || !same_bits(a.pace, b.pace, a.len) { return false }
+        for axis in 0..3u64 {
+            if !same_bits(a.pos[axis], b.pos[axis], a.len) || !same_bits(a.vel[axis], b.vel[axis], a.len) { return false }
+        }
+        true
+    }
+}
+
+impl Eq for Particles {
+    fn eq(a: Particles, b: Particles) -> bool {
+        a.tally == b.tally && a.phase.to_bits() == b.phase.to_bits() && a.blocks == b.blocks
+    }
+}
+
+priv fn pack_floats(xs: [f32], n: u64, mut out: buf<u8>) { for i in 0..n { bind.Pack.pack(xs[i], mut out) } }
+
+/// Reads `n` floats, each from `lo` to `hi`.
+priv fn unpack_floats(mut xs: [f32], n: u64, lo: f32, hi: f32, bytes: [u8], mut r: bind.Reader) fails { Malformed } {
+    for i in 0..n {
+        let start = r.at
+        xs[i] = bind.Pack.unpack(bytes, mut r)?
+        if !(xs[i] >= lo && xs[i] <= hi) { fail Malformed { at: start } }
+    }
+}
+
+impl bind.Pack for ParticleBlock {
+    fn pack(b: ParticleBlock, mut out: buf<u8>) {
+        bind.Pack.pack(b.look, mut out)
+        bind.Pack.pack(b.len, mut out)
+        for axis in 0..3u64 {
+            pack_floats(b.pos[axis], b.len, mut out)
+            pack_floats(b.vel[axis], b.len, mut out)
+        }
+        pack_floats(b.age, b.len, mut out)
+        pack_floats(b.pace, b.len, mut out)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> ParticleBlock fails { Malformed } {
+        let start = r.at
+        // Compared by its bits: a -0 would load as 0, and save to other bytes than it came from.
+        let look: Look = bind.Pack.unpack(bytes, mut r)?
+        let len: u64 = bind.Pack.unpack(bytes, mut r)?
+        let b = ParticleBlock.new(look.in_range())
+        if Hash.hash(b.look) != Hash.hash(look) || len == 0 || len > BLOCK_ROWS { fail Malformed { at: start } }
+        b.len = len
+        for axis in 0..3u64 {
+            unpack_floats(mut b.pos[axis], len, -FARTHEST, FARTHEST, bytes, mut r)?
+            unpack_floats(mut b.vel[axis], len, -FASTEST, FASTEST, bytes, mut r)?
+        }
+        unpack_floats(mut b.age, len, 0.0, 0.99999994, bytes, mut r)?
+        unpack_floats(mut b.pace, len, 1.0 / LONGEST_LIFE, 1.0 / SHORTEST_LIFE, bytes, mut r)?
+        b
+    }
+}
+
+/// The save format. Reading refuses counts that do not add up and numbers out of bounds, so a
+/// damaged or hostile save fails here and not in the middle of a tick.
+impl bind.Pack for Particles {
+    fn pack(p: Particles, mut out: buf<u8>) {
+        bind.Pack.pack(p.tally, mut out)
+        bind.Pack.pack(p.phase, mut out)
+        bind.Pack.pack(p.blocks.len(), mut out)
+        for b in p.blocks { bind.Pack.pack(b, mut out) }
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Particles fails { Malformed } {
+        let start = r.at
+        let tally: Tally = bind.Pack.unpack(bytes, mut r)?
+        let phase: f32 = bind.Pack.unpack(bytes, mut r)?
+        let count: u64 = bind.Pack.unpack(bytes, mut r)?
+        if tally.max > MOST_PARTICLES || count > most_blocks(tally.max) || !(phase >= 0.0 && phase < 1.0) { fail Malformed { at: start } }
+        let p = Particles { tally, phase }
+        for _ in 0..count { p.blocks.push(bind.Pack.unpack(bytes, mut r)?) }
+        p.tidy()
+        if p.tally.live != tally.live || tally.live > tally.max { fail Malformed { at: start } }
+        p
+    }
+}

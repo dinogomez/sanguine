@@ -1,0 +1,478 @@
+namespace sanguine.particles_tests
+
+/// The pool as anyone would first write it: a list of particles, handled one at a time.
+priv struct Grain { pos: sanguine.Vec3, vel: sanguine.Vec3, age: f32, pace: f32, e: sanguine.Emitter }
+priv struct Model { seed: u64, max: u64, born: u64 = 0, dropped: u64 = 0, phase: f32 = 0.0, grains: Vec<Grain> = [] }
+
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn Model.burst(mut m: Model, e: sanguine.Emitter, at: sanguine.Vec3, n: u64) {
+    let axis = e.direction.unit_or(sanguine.Vec3 {})
+    let side = axis.cross(if axis.x.abs() < 0.5 { sanguine.vec3(1.0, 0.0, 0.0) } else { sanguine.vec3(0.0, 0.0, 1.0) }).unit_or(axis)
+    for _ in 0..n {
+        if m.grains.len() == m.max { m.dropped += 1; continue }
+        let me = std.rand.splitmix_word(m.seed, m.born)
+        let u = [(std.rand.splitmix_word(me, k) >> 40).to_f32() / 16777216.0 for k in 0..7]
+        let along = 1.0 - (1.0 - (e.cone_deg * (std.f32.PI / 180.0)).cos()) * u[0]
+        let out = (1.0 - along * along).max(0.0).sqrt()
+        let turn = u[1] * std.f32.TAU
+        let way = axis.scale(along).add(side.scale(out * turn.cos())).add(axis.cross(side).scale(out * turn.sin()))
+        let off = sanguine.vec3(u[4] * 2.0 - 1.0, u[5] * 2.0 - 1.0, u[6] * 2.0 - 1.0)
+        m.grains.push(Grain {
+            pos: at.add(e.spread.mul(off)), vel: way.scale(mix(e.speed_min, e.speed_max, u[2])),
+            age: 0.0, pace: 1.0 / mix(e.life_min, e.life_max, u[3]), e,
+        })
+        m.born += 1
+    }
+}
+
+priv fn wave(x: f32) -> f32 {
+    let t = x - x.round_ties_even()
+    t * (8.0 - 16.0 * t.abs())
+}
+priv fn waves(x: f32, phase: f32) -> f32 { wave(x + phase) + 0.55 * wave(x * 1.93 + phase) + 0.3 * wave(x * 3.72 + phase) }
+
+fn Model.step(mut m: Model, dt: f32) {
+    m.phase = (m.phase + dt * 0.1).fract()
+    for g in mut m.grains {
+        if g.e.turbulence > 0.0 {
+            let p = g.pos.scale(1.0 / g.e.swirl_size)
+            let (x, y, z) = (waves(p.x, m.phase), waves(p.y, m.phase), waves(p.z, m.phase))
+            g.vel = g.vel.add_scaled(sanguine.vec3(y + z, z + x, x + y), g.e.turbulence * dt)
+        }
+        g.vel = g.vel.add(g.e.gravity.scale(dt).add(sanguine.Vec3.splat(1e-20))).scale(1.0 / (1.0 + g.e.drag * dt))
+        g.pos = g.pos.add_scaled(g.vel, dt)
+        g.age += g.pace * dt
+    }
+    m.grains.retain { g => g.age < 1.0 }
+}
+
+/// Everything there is to see of one particle, in one number.
+priv fn sight(at: sanguine.Vec3, radius: f32, c: sanguine.Color) -> u64 {
+    let h: u64 = 0
+    for x in [at.x, at.y, at.z, radius, c.r, c.g, c.b, c.a] { h = std.rand.splitmix_mix(h ^ x.to_bits().to_u64()) }
+    h
+}
+
+/// What a pool shows, in an order that does not depend on how it keeps its particles.
+priv fn seen(p: sanguine.Particles) -> Vec<u64> {
+    let all: Vec<u64> = []
+    p.each { at, radius, color => all.push(sight(at, radius, color)) }
+    all.sort()
+    all
+}
+
+fn Model.seen(m: Model) -> Vec<u64> {
+    let all = [sight(g.pos, mix(g.e.radius_start, g.e.radius_end, g.age), sanguine.Color {
+        r: mix(g.e.color_start.r, g.e.color_end.r, g.age), g: mix(g.e.color_start.g, g.e.color_end.g, g.age),
+        b: mix(g.e.color_start.b, g.e.color_end.b, g.age), a: mix(g.e.color_start.a, g.e.color_end.a, g.age),
+    }) for g in m.grains]
+    all.sort()
+    all
+}
+
+priv fn some_vec(mut r: std.rand.Rng, most: f32) -> sanguine.Vec3 {
+    sanguine.vec3(r.range_f32(-most, most), r.range_f32(-most, most), r.range_f32(-most, most))
+}
+
+/// A sensible emitter. Half have no turbulence, and lives are short, so blocks churn.
+priv fn some_emitter(mut r: std.rand.Rng) -> sanguine.Emitter {
+    sanguine.Emitter {
+        rate: r.range_f32(0.0, 2000.0), life_min: r.range_f32(0.05, 0.3), life_max: r.range_f32(0.3, 0.8),
+        direction: some_vec(mut r, 1.0), cone_deg: r.range_f32(0.0, 180.0),
+        speed_min: r.range_f32(0.0, 5.0), speed_max: r.range_f32(5.0, 9.0), spread: some_vec(mut r, 2.0),
+        gravity: some_vec(mut r, 9.0), drag: r.range_f32(0.0, 3.0),
+        turbulence: r.range_f32(-20.0, 20.0).max(0.0), swirl_size: r.range_f32(0.2, 5.0),
+        radius_end: r.unit_f32(), color_start: sanguine.rgb(r.unit_f32(), 0.5, 2.0),
+    }
+}
+
+test "a pool shows what a plain list of particles would" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let max = 300 + r.below(1000)
+    let p = sanguine.Particles.new(seed, max)
+    let m = Model { seed, max }
+    let kinds = [some_emitter(mut r) for _ in 0..5]
+    provide { std.tasks.PoolTasks } {
+        for t in 0..120 {
+            for _ in 0..r.below(4) {
+                let k = r.below(5)
+                let at = some_vec(mut r, 50.0)
+                if r.below(8) == 0 {
+                    let n = r.below(900)
+                    p.burst(kinds[k], at, n)
+                    m.burst(kinds[k], at, n)
+                } else {
+                    let due = (kinds[k].owed + kinds[k].rate * 0.016).to_u64()
+                    p.emit(mut kinds[k], at, 0.016)
+                    m.burst(kinds[k], at, due)
+                }
+            }
+            let dt = r.range_f32(0.0, 0.03)
+            p.step(dt)
+            m.step(dt)
+            assert p.len() == m.grains.len() && p.dropped() == m.dropped
+            if t % 20 == 19 { assert m.born > 0 && seen(p) == m.seen() }
+        }
+        // Past the limit, whatever happened before.
+        p.burst(kinds[0], sanguine.Vec3 {}, 1500)
+        m.burst(kinds[0], sanguine.Vec3 {}, 1500)
+        assert p.len() == max && p.dropped() == m.dropped && m.dropped > 0 && seen(p) == m.seen()
+    }
+}
+
+test "enough particles for every core still equal the plain list, to a known fingerprint" {
+    let e = sanguine.Emitter { life_min: 0.02, life_max: 0.3, turbulence: 9.0, drag: 0.5, spread: sanguine.vec3(3.0, 3.0, 3.0) }
+    let p = sanguine.Particles.new(7, 90_000)
+    let m = Model { seed: 7, max: 90_000 }
+    p.burst(e, sanguine.vec3(1.0, 2.0, 3.0), 90_000)
+    m.burst(e, sanguine.vec3(1.0, 2.0, 3.0), 90_000)
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..5 { p.step(0.016); m.step(0.016) }
+    }
+    assert seen(p) == m.seen()
+    // The same whatever `BLOOD_THREADS` says. It changes only when how particles behave does.
+    assert sanguine.fingerprint(p) == 2816230794957138372
+}
+
+test "drag never wears a speed down to the tiny numbers processors are slow with" {
+    let p = sanguine.Particles.new(1, 300)
+    p.burst(sanguine.Emitter { drag: 100.0, gravity: sanguine.Vec3 {}, cone_deg: 180.0, life_min: 90.0, life_max: 90.0 }, sanguine.Vec3 {}, 300)
+    provide { std.tasks.PoolTasks } { for _ in 0..500 { p.step(0.016) } }
+    for b in p.blocks {
+        for axis in 0..3u64 { for i in 0..b.len { assert b.vel[axis][i].abs() > std.f32.MIN_POSITIVE && b.vel[axis][i].abs() < 1e-9 } }
+    }
+}
+
+test "particles are born at the rate asked for, however low" {
+    let dt: f32 = 0.016666668
+    for rate in [0.13f32, 7.7, 59.94, 60.0, 1000.7, 98765.4] {
+        let e = sanguine.Emitter { rate }
+        let p = sanguine.Particles.new(1, 10)
+        for _ in 0..5000 { p.emit(mut e, sanguine.Vec3 {}, dt) }
+        let want = rate.to_f64() * dt.to_f64() * 5000.0
+        assert ((p.len() + p.dropped()).to_f64() - want).abs() < 1.0 + want * 1e-6
+    }
+}
+
+test "particles fly as their emitter says" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let e = sanguine.Emitter {
+        direction: some_vec(mut r, 1.0), cone_deg: r.range_f32(1.0, 180.0), speed_min: 3.0, speed_max: 5.0,
+        spread: sanguine.vec3(0.5, 0.0, 2.0), life_min: 1.0, life_max: 2.0,
+    }
+    let at = some_vec(mut r, 9.0)
+    let axis = e.direction.unit_or(sanguine.Vec3 {})
+    let p = sanguine.Particles.new(seed, 4000)
+    p.burst(e, at, 4000)
+    let started: Vec<sanguine.Vec3> = []
+    p.each { pos, _, _ => started.push(pos) }
+    provide { std.tasks.PoolTasks } { for _ in 0..990 { p.step(0.001) } }
+    // Nobody has died yet, so the order has not changed.
+    assert p.len() == 4000
+    let i: u64 = 0
+    let mean = sanguine.Vec3 {}
+    let widest: f32 = 1.0
+    p.each { pos, _, _ =>
+        let from = started[i].sub(at)
+        assert from.x.abs() <= 0.5001 && from.y.abs() < 1e-5 && from.z.abs() <= 2.0001
+        let way = pos.sub(started[i]).sub(e.gravity.scale(0.5 * 0.99 * 0.991)).scale(1.0 / 0.99)
+        assert way.len() > 2.99 && way.len() < 5.01
+        let lean = way.scale(1.0 / way.len()).dot(axis)
+        widest = widest.min(lean)
+        mean = mean.add(way.scale(1.0 / 4000.0))
+        i += 1
+    }
+    // They fill the cone and no more, evenly about its axis.
+    let edge = (e.cone_deg * (std.f32.PI / 180.0)).cos()
+    assert widest > edge - 0.002 && widest < edge + 0.01
+    assert mean.sub(axis.scale(4.0 * (1.0 + edge) / 2.0)).len() < 0.2
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..510 { p.step(0.001) }
+        assert p.len() > 1800 && p.len() < 2200
+        for _ in 0..502 { p.step(0.001) }
+    }
+    assert p.len() == 0
+}
+
+priv fn saved(p: sanguine.Particles) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(p, mut bytes.items)
+    bytes
+}
+
+/// The pool in `bytes`, or `.None` if it is refused.
+priv fn loaded(bytes: [u8]) -> Option<sanguine.Particles> {
+    try {
+        let at = bind.reader(bytes)?
+        let p: sanguine.Particles = bind.Pack.unpack(bytes, mut at)?
+        bind.finished(bytes, at)?
+        .Some(p)
+    } catch { Malformed { .. } => .None, bind.TooLarge { .. } => .None }
+}
+
+/// A pool some way into its life: several looks, gaps in its blocks, births past its limit.
+priv fn busy(mut r: std.rand.Rng, max: u64) -> sanguine.Particles needs { std.tasks.Tasks } {
+    let p = sanguine.Particles.new(r.next(), max)
+    let kinds = [some_emitter(mut r) for _ in 0..4]
+    for _ in 0..40 {
+        p.emit(mut kinds[r.below(4)], some_vec(mut r, 9.0), 0.05)
+        p.step(0.016)
+    }
+    p
+}
+
+test "a pool saved in mid-air goes on exactly like the original" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    // Lives short enough that whole blocks empty and others move into their places.
+    let kinds = [sanguine.Emitter { life_min: 0.02, life_max: r.range_f32(0.03, 0.6), ..some_emitter(mut r) } for _ in 0..12]
+    let a = sanguine.Particles.new(seed, 5000)
+    let b = a.clone()
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..80 {
+            for _ in 0..1 + r.below(8) {
+                let (k, at, n) = (r.below(12), some_vec(mut r, 9.0), r.below(400))
+                a.burst(kinds[k], at, n)
+                b.burst(kinds[k], at, n)
+                if r.below(8) == 0 { b = loaded(saved(b)) ?? sanguine.Particles.new(0, 0) }
+            }
+            assert a == b && a.len() == b.len() && a.dropped() == b.dropped()
+            a.step(0.016)
+            assert a != b
+            b.step(0.016)
+        }
+        assert a == b && saved(a) == saved(b) && a.dropped() > 0 && a.len() > 0
+    }
+}
+
+priv fn check_sane(p: sanguine.Particles) {
+    p.each { at, radius, c =>
+        assert at.is_finite() && radius >= 0.0 && radius <= 1e6 && c.a >= 0.0 && c.a <= 1.0
+        for x in [c.r, c.g, c.b] { assert x >= 0.0 && x <= 1e6 }
+    }
+}
+
+/// Goes on with a pool for a while, then checks that it could still be saved and loaded.
+priv fn check_healthy(p: sanguine.Particles) needs { std.tasks.Tasks } {
+    check_sane(p)
+    let q = p.clone()
+    for _ in 0..30 {
+        q.burst(sanguine.Emitter {}, sanguine.Vec3 {}, 3)
+        q.step(1.0)
+    }
+    check_sane(q)
+    assert loaded(saved(q)) == .Some(q)
+}
+
+test "a damaged save is refused or still sound, and never stops the program" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    provide { std.tasks.PoolTasks } {
+        let p = busy(mut r, 600)
+        let bytes = saved(p)
+        let taken: u64 = 0
+        for _ in 0..200 {
+            let bad = bytes.clone()
+            // Mostly the counts and the first look, where every byte means a lot.
+            for _ in 0..1 + r.below(3) { bad[r.below(if r.below(3) == 0 { bad.len() } else { 120 })] = r.below(256).to_u8() }
+            if r.below(4) == 0 { bad.truncate(r.below(bad.len())) }
+            if loaded(bad) is .Some(q) {
+                taken += 1
+                assert saved(q) == bad && (p == q) == (bytes == bad)
+                check_healthy(q)
+            }
+        }
+        assert taken > 0 && taken < 200
+    }
+}
+
+/// A save that starts with these numbers and goes on with `blocks`.
+priv fn forged(max: u64, live: u64, born: u64, dropped: u64, phase: f32, count: u64, blocks: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for n in [7u64, max, live, born, dropped] { bind.Pack.pack(n, mut bytes.items) }
+    bind.Pack.pack(phase, mut bytes.items)
+    bind.Pack.pack(count, mut bytes.items)
+    for b in blocks { bytes.push(b) }
+    bytes
+}
+
+test "a save is refused if its numbers cannot be right, and does no harm if they are extreme" {
+    // As many looks as 960 particles may have, one of each.
+    let p = sanguine.Particles.new(7, 960)
+    for i in 0..79 { p.burst(sanguine.Emitter { radius_start: i.to_f32(), life_min: 2.0, life_max: 2.0 }, sanguine.Vec3 {}, 1) }
+    let all = saved(p)
+    let blocks = all[forged(960, 79, 79, 0, 0.0, 79, []).len()..]
+    assert loaded(forged(960, 79, 79, 0, 0.0, 79, blocks)) == .Some(p)
+    let huge: u64 = 4_194_304
+    assert loaded(forged(huge, 79, 79, 0, 0.99, 79, blocks)).is_some() && loaded(forged(huge + 1, 79, 79, 0, 0.99, 79, blocks)) == .None
+    assert loaded(forged(959, 79, 79, 0, 0.0, 79, blocks)) == .None
+    for live in [78u64, 80] { assert loaded(forged(960, live, 79, 0, 0.0, 79, blocks)) == .None }
+    for phase in [1.0f32, -0.1, std.f32.NAN] { assert loaded(forged(960, 79, 79, 0, phase, 79, blocks)) == .None }
+
+    // A block is 64 bytes of look, how many particles, then them. This one more has nobody in it.
+    let more = blocks.to_vec()
+    for i in 0..64u64 { more.push(blocks[i]) }
+    more.push(0)
+    assert loaded(forged(huge, 79, 79, 0, 0.0, 80, more)) == .None
+
+    // The first number is a force of 0. As -0 it would load as 0, and save to other bytes.
+    let first = blocks.to_vec()
+    first[3] = 128
+    assert loaded(forged(960, 79, 79, 0, 0.0, 79, first)) == .None
+
+    // The last number is how much of its life the last particle gets through each second.
+    let last = blocks.to_vec()
+    let n = last.len()
+    for (pace, fine) in [(0.5f32, true), (999.0, true), (1001.0, false), (0.0, false), (-0.5, false)] {
+        for k in 0..4u64 { last[n - 4 + k] = (pace.to_bits().to_u64() >> (8 * k)).to_u8() }
+        assert loaded(forged(960, 79, 79, 0, 0.0, 79, last)).is_some() == fine
+    }
+
+    let full = loaded(forged(960, 79, std.u64.MAX - 1, std.u64.MAX - 1, 0.0, 79, blocks)) ?? sanguine.Particles.new(0, 0)
+    for _ in 0..3 { full.burst(sanguine.Emitter { radius_start: 1.0, life_min: 2.0, life_max: 2.0 }, sanguine.Vec3 {}, 1000) }
+    assert full.len() == 79 + 255 && full.dropped() == std.u64.MAX
+}
+
+test "a pool at the very edge of what a save may hold stays inside it" {
+    let p = sanguine.Particles.new(1, 10)
+    let wild = sanguine.Emitter {
+        speed_min: 777.5, speed_max: 777.5, cone_deg: 0.0, direction: sanguine.vec3(1.0, 0.0, 0.0),
+        gravity: sanguine.vec3(1e30, 1e30, -1e30), turbulence: 1e30, swirl_size: 0.0, life_min: 1e30, life_max: 1e30,
+    }
+    p.burst(wild, sanguine.vec3(12345.5, -12345.5, 0.0), 1)
+    let bytes = saved(p)
+    for (old, new) in [(12345.5f32, 1e30f32), (-12345.5, -1e30), (777.5, 1e15)] {
+        for i in 0..bytes.len() - 3 {
+            if std.bytes.load_u32_le(bytes, i) != old.to_bits() { continue }
+            for k in 0..4u64 { bytes[i + k] = (new.to_bits().to_u64() >> (8 * k)).to_u8() }
+        }
+    }
+    let edge = loaded(bytes) ?? sanguine.Particles.new(0, 0)
+    assert edge.len() == 1 && edge != p
+    provide { std.tasks.PoolTasks } { check_healthy(edge) }
+}
+
+test "no emitter can break a pool" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let odd = [std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 1e30, -1e30, -1.0, 0.0, -0.0, 1e-40, std.f32.MAX, 1e7, 181.0]
+    provide { std.tasks.PoolTasks } {
+        let p = sanguine.Particles.new(seed, 2000)
+        for _ in 0..150 {
+            // One number in three is odd, wherever a number can go.
+            let x = [if r.below(3) == 0 { odd[r.below(odd.len())] } else { r.unit_f32() } for _ in 0..34]
+            let e = sanguine.Emitter {
+                rate: x[0], life_min: x[1], life_max: x[2], direction: sanguine.vec3(x[3], x[4], x[5]), cone_deg: x[6],
+                speed_min: x[7], speed_max: x[8], spread: sanguine.vec3(x[9], x[10], x[11]),
+                gravity: sanguine.vec3(x[12], x[13], x[14]), drag: x[15], turbulence: x[16], swirl_size: x[17],
+                radius_start: x[18], radius_end: x[19], color_start: sanguine.Color { r: x[20], g: x[21], b: x[22], a: x[23] },
+                color_end: sanguine.Color { r: x[24], g: x[25], b: x[26], a: x[27] }, owed: x[28],
+            }
+            let at = sanguine.vec3(x[29], x[32], x[33])
+            p.emit(mut e, at, x[30])
+            assert e.owed >= 0.0 && e.owed < 1.0
+            p.burst(e, at, r.below(20))
+            p.step(if r.below(4) == 0 { x[31] } else { 0.01 })
+            check_sane(p)
+        }
+        assert p.dropped() > 0
+        check_healthy(p)
+        // A tick is a second at most.
+        let same = p.clone()
+        p.step(50.0)
+        same.step(1.0)
+        assert p == same
+    }
+}
+
+test "thousands of different looks run out of blocks, not of memory" {
+    let p = sanguine.Particles.new(1, 1000)
+    for i in 0..3000 { p.burst(sanguine.Emitter { radius_start: i.to_f32() }, sanguine.Vec3 {}, 1) }
+    assert p.len() == 1000 / 64 + 64 && p.dropped() == 3000 - p.len()
+    // Looks already there still have room.
+    p.burst(sanguine.Emitter { radius_start: 3.0 }, sanguine.Vec3 {}, 200)
+    assert p.len() == 1000 / 64 + 264
+    provide { std.tasks.PoolTasks } { for _ in 0..3 { p.step(1.0) } }
+    assert p.len() == 0 && p.blocks.len() == 0
+}
+
+test "a particle dies on the very tick its life is over, and its place is used again" {
+    let p = sanguine.Particles.new(1, 5120)
+    let brief = sanguine.Emitter { life_min: 1.0, life_max: 1.0, cone_deg: 0.0 }
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..5 { p.burst(brief, sanguine.Vec3 {}, 100); p.burst(sanguine.Emitter { life_min: 9.0, ..brief }, sanguine.Vec3 {}, 924) }
+        // Time that does not pass changes nothing.
+        let before = p.clone()
+        for dt in [std.f32.NAN, -1.0, 0.0] { p.step(dt) }
+        assert p == before
+        for t in 0..4 { assert p.len() == 5120; p.step(0.25) }
+        assert p.len() == 4620
+        p.burst(brief, sanguine.Vec3 {}, 500)
+        assert p.len() == 5120 && p.blocks.len() == 20
+    }
+}
+
+/// One tick for a crowd of emitters of different looks. It takes 60 million steps at most, and
+/// took over 1000 million when each emitter had to search through the blocks of the others.
+@budget(max_steps: 100_000_000)
+priv fn feed_crowd(mut p: sanguine.Particles, looks: u64) needs { std.tasks.Tasks } {
+    for i in 0..looks { p.burst(sanguine.Emitter { radius_start: i.to_f32() }, sanguine.Vec3 {}, 1) }
+    p.step(0.01)
+}
+
+test "an emitter costs no more in a crowd of others" {
+    let p = sanguine.Particles.new(1, 1_000_000)
+    provide { std.tasks.PoolTasks } { for _ in 0..2 { feed_crowd(mut p, 8000) } }
+    assert p.len() == 16_000 && p.blocks.len() == 8000
+}
+
+@derive(Copy, sanguine.Component)
+pub struct Place { pub at: sanguine.Vec3 }
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Place> = [], pub emitter: Vec<sanguine.Emitter> = [] }
+@derive(Default, sanguine.Component)
+pub struct Res { pub sparks: sanguine.Particles }
+@derive(Copy, Default, sanguine.Component)
+pub struct Input {}
+
+priv fn sparkle(mut w: sanguine.World<Parts>, mut sparks: sanguine.Particles, dt: f32) needs { std.tasks.Tasks } {
+    let c = Parts.bits()
+    w.each(c.emitter | c.pos) { mut t, ids =>
+        for i in 0..ids.len() { sparks.emit(mut t.emitter[i], t.pos[i].at, dt) }
+    }
+    sparks.step(dt)
+}
+
+priv fn tick(mut s: sanguine.Sim<Parts, Res, Input>) needs { std.tasks.Tasks } {
+    sparkle(mut s.world, mut s.res.sparks, s.dt)
+}
+
+test "particles outlive the entity that made them, and a game with them can be saved" {
+    let s = sanguine.Sim.new<Parts, Res, Input>(3)
+    let flame = std.json.decode<sanguine.Emitter>(r#"{"rate":90,"life_max":1.5}"#)?
+    assert flame == sanguine.Emitter { rate: 90.0, life_max: 1.5 }
+    let e = s.world.spawn(Parts { pos: [Place { at: sanguine.vec3(1.0, 2.0, 3.0) }], emitter: [flame] })
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..30 { s.step(tick) }
+        assert s.world.despawn(e) && s.res.sparks.len() == 45
+        let bytes: Vec<u8> = []
+        bind.Pack.pack(s, mut bytes.items)
+        let at = bind.reader(bytes)?
+        let back: sanguine.Sim<Parts, Res, Input> = bind.Pack.unpack(bytes, mut at)?
+        for _ in 0..30 { s.step(tick); back.step(tick) }
+        assert back == s && s.res.sparks.len() == 45
+        for _ in 0..90 { s.step(tick) }
+        assert s.res.sparks.len() == 0
+    }
+}
+
+test "a pool in json is its seed, limit and counts" {
+    let p = sanguine.Particles.new(9, 20)
+    p.burst(sanguine.Emitter {}, sanguine.Vec3 {}, 25)
+    let text = std.json.encode(p)
+    assert text == r#"{"seed":9,"max":20,"live":20,"born":20,"dropped":5}"#
+    let vast = std.json.decode<sanguine.Particles>(r#"{"max":99999999999}"#)?
+    assert vast.tally.max == 4_194_304 && sanguine.Particles.new(1, 99_999_999_999).tally.max == 4_194_304
+    let back: sanguine.Particles = std.json.decode(text)?
+    assert back.len() == 0 && back.dropped() == 5
+    back.burst(sanguine.Emitter {}, sanguine.Vec3 {}, 25)
+    assert back.len() == 20
+}

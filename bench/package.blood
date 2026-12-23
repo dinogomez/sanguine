@@ -3,6 +3,6 @@ Package {
     name: "bench"
     entry: "bench.main"
     src: "."
-    caps: [.Stdio, .Scheduler]
+    caps: [.Stdio, .Env, .Scheduler]
     deps: [Dep { name: "sanguine" }]
 }
