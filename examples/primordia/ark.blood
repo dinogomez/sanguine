@@ -1,7 +1,7 @@
 /// The living, their water and nothing else: a world to go on from that is small enough to be sent around.
 /// Everything that follows from the genes is left out and worked out again. What is lost is who descends
-/// from whom, and the order in which things happen, so it goes on alike but not the same; `sanguine.save`
-/// keeps all of it.
+/// from whom, what everybody was just about to do, and the order in which things happen, so it goes on alike
+/// but not the same; `sanguine.save` keeps all of it. What they have learnt they keep.
 namespace primordia
 
 @derive(sanguine.Component)
@@ -26,14 +26,14 @@ priv const ARK: u64 = 1002
 pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Malformed } {
     let a: Ark = sanguine.load(ARK, bytes)?
     let ok = a.soil.len() == SOIL * SOIL * SOIL && a.genes.len() == a.lives.len() * GENES && a.tick < 1 << 31
-    // Far more than there ever is, and far too little for any sum of it to overflow.
+    // Far more than anybody ever has, and far too little for any sum of it to overflow.
     for v in a.soil { ok = ok && v < 1 << 16 }
     for m in a.motes { ok = ok && inside(m.at) && m.wide >= 0.0 && m.wide < 10.0 && m.fuel < 1 << 28 && m.bulk < 1 << 16 }
     for l in a.lives {
         let q = l.turn
-        for v in [l.diet.light, l.diet.plants, l.diet.animals, l.diet.remains] { ok = ok && v < 1 << 30 }
         ok = ok && (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.0).abs() < 0.01
         ok = ok && inside(l.at) && l.phase >= 0.0 && l.phase < 1.0 && l.energy < 1 << 28 && l.matter < 1 << 16 && l.born.to_u64() <= a.tick
+        ok = ok && l.mind.side.len() < 3.01 && l.mind.up.len() < 3.01 && l.stroke.side.len() < 1.01
     }
     // `inside` and these comparisons are false for whatever is not a number.
     if !ok { fail std.Malformed { at: 0 } }
@@ -53,10 +53,12 @@ pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Mal
             for v in g.gene { s.res.founders.push(v) }
         }
         l.push = sanguine.Vec3 {}
-        l.mind = Mind {}
+        l.mind = Mind { side: l.mind.side, up: l.mind.up }
         l.tired = 0.0
         if !join(mut s, g, l) { fail std.Malformed { at: 0 } }
     }
+    // All of it may end up in one place.
+    if matter(s) >= 1 << 31 { fail std.Malformed { at: 0 } }
     s.res.water.came = energy(s)
     s
 }

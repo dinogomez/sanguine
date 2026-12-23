@@ -43,6 +43,9 @@ pub fn cell_of(p: sanguine.Vec3) -> u64 { (along(p.y) * GRID + along(p.z)) * GRI
 @inline
 pub fn soil_of(p: sanguine.Vec3) -> u64 { (along(p.y) / 2 * SOIL + along(p.z) / 2) * SOIL + along(p.x) / 2 }
 
+/// The nearest place to `p` that is inside.
+pub fn caged(p: sanguine.Vec3) -> sanguine.Vec3 { p.max(sanguine.Vec3.splat(0.0)).min(sanguine.Vec3.splat(SIDE - 0.01)) }
+
 pub fn inside(p: sanguine.Vec3) -> bool { p.x >= 0.0 && p.y >= 0.0 && p.z >= 0.0 && p.x < SIDE && p.y < SIDE && p.z < SIDE }
 
 /// Light falls from the top. The water takes a little of it in every layer, and whatever has spread out in

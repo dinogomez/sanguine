@@ -5,7 +5,7 @@ namespace primordia
 fn alone(g: primordia.Genome) -> primordia.Life {
     let b = primordia.Body.of(g)
     let l = primordia.Life { at: sanguine.Vec3.splat(104.0), has: whole(b) }
-    l.stroke = b.stroke(l.has)
+    l.stroke = b.stroke(l.has, sanguine.Vec3 {})
     l
 }
 
@@ -75,6 +75,39 @@ test "every piece is where its body, bent and in the middle of a beat, has it" {
         }
     }
     assert still > 50 && bent > 10
+}
+
+test "between ticks a film shows everybody on the way to where they are next, also those who move only now and then" {
+    let s = primordia.world(1)
+    let g = frond(3)
+    g.gene[primordia.FLOAT] = 200
+    assert primordia.place(mut s, g, sanguine.Vec3.splat(104.0), 12000, mut std.rand.seeded(1))
+    let there = sanguine.Vec3 {}
+    for t in 0u64..12 {
+        s.step { mut s => primordia.tick_alone(mut s) }
+        let (all, lives) = everybody(mut s)
+        let (now, next) = (lives[0], lives[0])
+        now.drift(all[0].index.to_u64(), s.tick, 0.0, 128, 200)
+        next.drift(all[0].index.to_u64(), s.tick, 1.0, 128, 200)
+        assert next.at.y > now.at.y + 0.005 && (t < 4 || now.at.sub(there).len() < 0.001)
+        there = next.at
+    }
+}
+
+test "whoever grows still knows which side is which" {
+    let s = eden(4)
+    for _ in 0..80 { s.step { mut s => primordia.tick_alone(mut s) } }
+    s.world.each(primordia.Parts.bits().life) { mut t, ids => for k in 0..ids.len() { let l = t.life[k]; l.stroke.side = l.stroke.up(); l.stale = true; t.life[k] = l } }
+    let (all, was) = everybody(mut s)
+    for _ in 0..40 { s.step { mut s => primordia.tick_alone(mut s) } }
+    let same: u64 = 0
+    for k in 0..all.len() {
+        let .Some(now) = s.world.get(all[k], primordia.Parts.bits().life) { t, row => t.life[row] } else { continue }
+        if now.stale || now.has != was[k].has || !now.swims() { continue }
+        assert now.stroke.side.sub(was[k].stroke.side).len() < 0.01
+        same += 1
+    }
+    assert same > 10
 }
 
 test "who holds on to a wish longer changes its mind more slowly" {

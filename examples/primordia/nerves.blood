@@ -91,7 +91,7 @@ priv fn Cube.sense(s: Cube, c: Crowd, i: u64, mut life: Life, turn: bool, now: u
             if life.has.has(k) && tissue_of(s.info[first + k]) == LEAF { life.lit += c.light[cell_of(s.at(first + k))] * s.shows[first + k] }
         }
         if life.stale && (life.sum.pieces < 6 || (now + i) / TURN % 8 == 0) {
-            life.stroke = s.body(i).stroke(life.has)
+            life.stroke = s.body(i).stroke(life.has, life.stroke.side)
             life.stale = false
         }
     }

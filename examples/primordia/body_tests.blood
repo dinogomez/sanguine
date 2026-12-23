@@ -29,7 +29,7 @@ test "a wave along a thread swims along it, and the other way if it runs the oth
     for (i, lag) in [(0u64, 80u8), (1, 176), (2, 128)] {
         let b = primordia.Body.of(eel(lag))
         assert b.len == 10
-        let s = b.stroke(whole(b))
+        let s = b.stroke(whole(b), sanguine.Vec3 {})
         assert s.work > 0.0
         speed[i] = s.go.z
     }
@@ -45,9 +45,33 @@ test "a limb that can only open and close gets nowhere, and one with something l
         for (what, v) in [(primordia.TISSUE, 32 * primordia.FAT), (primordia.SHAPE, 64 * primordia.BOX), (primordia.GIRTH, 10), (primordia.COUNT, 80)] { g.gene[2 * primordia.LIMB + what] = v }
         let b = primordia.Body.of(g)
         assert b.len == if tail { 8 } else { 2 }
-        let s = b.stroke(whole(b))
+        let s = b.stroke(whole(b), sanguine.Vec3 {})
         assert s.work > 0.0 && (s.go.len() > 0.02) == swims
+        if tail { continue }
+        // At whatever moment of its beat it starts.
+        for lag in 0u64..256 { g.gene[primordia.LAG] = lag.to_u8(); assert primordia.Body.of(g).stroke(whole(b), sanguine.Vec3 {}).go.len() < 0.001 }
     }
+}
+
+test "a body pays for the pieces it has, and turns the way it sees itself only as far as its course turns" {
+    let r = std.rand.seeded(6)
+    let swim: u64 = 0
+    for _ in 0..600 {
+        let g = primordia.Genome.chance(mut r)
+        for _ in 0..30 { g = g.copied(mut r) }
+        let b = primordia.Body.of(g)
+        let part = b
+        part.len = 1 + r.below(b.len)
+        let (s, all) = (part.stroke(whole(part), sanguine.Vec3 {}), b.stroke(whole(part), sanguine.Vec3 {}))
+        assert (s.bend - all.bend).abs() <= 0.001 * s.bend
+        let ahead = s.course().unit_or(sanguine.Vec3 {})
+        if s.work == 0.0 || s.course().len() < 0.001 { continue }
+        swim += 1
+        let way = ahead.cross(sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0))).unit_or(s.side)
+        for was in [way, way.add_scaled(ahead, 0.5)] { assert part.stroke(whole(part), was).side.dot(way) > 0.99 }
+        assert part.stroke(whole(part), ahead).side.dot(ahead).abs() < 0.01
+    }
+    assert swim > 20
 }
 
 /// The force and the torque of the water on a body that itself goes by `v` and turns by `w` while its limbs

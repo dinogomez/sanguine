@@ -204,19 +204,24 @@ priv const MOMENTS: u64 = 12
 /// the body goes and turns just so that all these forces cancel. A limb that only flaps to and fro gets
 /// nowhere; a wave running along it does. Nor does anything say that it can steer: one that holds itself bent
 /// while it beats is turned by the same forces.
-pub fn Body.stroke(b: Body, has: Bits) -> Stroke {
+///
+/// `was` is the `side` of its last stroke, if it had one. What it has learnt is told from there, so the new one
+/// stays as near to that as it can.
+pub fn Body.stroke(b: Body, has: Bits, was: sanguine.Vec3) -> Stroke {
     let s = b.beat(has)
     let course = s.course()
     if s.work == 0.0 || course.len() < 0.001 { return s }
     let ahead = course.unit_or(sanguine.Vec3 {})
-    let x = if ahead.x.abs() < 0.9 { sanguine.vec3(1.0, 0.0, 0.0) } else { sanguine.vec3(0.0, 0.0, 1.0) }
+    let x = if was.cross(ahead).len() > 0.1 { was } else if ahead.x.abs() < 0.9 { sanguine.vec3(1.0, 0.0, 0.0) } else { sanguine.vec3(0.0, 0.0, 1.0) }
     s.side = x.sub(ahead.scale(x.dot(ahead))).unit_or(x)
     let held = b
+    let there: u64 = 0
+    for i in 0..b.len { if has.has(i) { there += 1 } }
     for up in [false, true] {
         let to = if up { s.up() } else { s.side }
         bent(b.piece[0..b.len], to, mut held.piece[0..b.len])
         let one = held.beat(has).turn
-        for i in 0..b.len { if has.has(i) { s.bend += held.piece[i].at.sub(b.piece[i].at).len_sq() * s.drag / (b.len.to_f32() * 2.0 * TAU) } }
+        for i in 0..b.len { if has.has(i) { s.bend += held.piece[i].at.sub(b.piece[i].at).len_sq() * s.drag / (there.to_f32() * 2.0 * TAU) } }
         bent(b.piece[0..b.len], to.scale(-1.0), mut held.piece[0..b.len])
         let by = one.sub(held.beat(has).turn).scale(0.5)
         if up { s.by_up = by } else { s.by_side = by }
@@ -241,7 +246,7 @@ priv fn Body.beat(b: Body, has: Bits) -> Stroke {
     for m in 0..MOMENTS {
         let now = b.moment(has, m.to_f32() * step)
         if m == 0 { drag = now.drag; hold = now.hold }
-        if now.still && m == 1 { break }
+        if now.still { break }
         work += now.work * step
         let (go, turn) = (now.go.scale(step), now.turn.scale(step))
         // Half the turn before the step and half after it, so that a beat that goes back the way it came ends
@@ -270,7 +275,8 @@ priv fn Body.moment(b: Body, has: Bits, angle: f32) -> Moment {
         let w = b.piece[i]
         let p = w.now(cos, sin)
         let v = w.b.scale(cos).sub(w.a.scale(sin))
-        if v.len_sq() > 1.0e-6 { still = false }
+        // Every limb is at rest at some moment of its beat, so this asks for the whole of it.
+        if w.a.len_sq() + w.b.len_sq() > 1.0e-6 { still = false }
         // Drag is `d v` less `h t (t v)`: less along a rod, more across a plate.
         let whole = 0.2 + w.solid().1
         let t = w.turned(if w.shape == PLATE { w.flat } else { w.ahead }, cos, sin)

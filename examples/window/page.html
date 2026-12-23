@@ -87,14 +87,16 @@ const HEAD = 12, BODY = 20, PIECE = 13, MOVED = 25, MOTE = 4, COUNT = 17, ONE = 
 
 // The world runs in here, away from the page, so that neither has to wait for the other.
 function work() {
-  let e, world = 0n, box = 0, room = 0, told = 0, rate = 0, due = 0, last = 0, shown = true, stale = true, cost = 100, one = null, noted = -1
+  let e, world = 0n, box = 0, room = 0, told = 0, rate = 0, due = 0, last = 0, shown = true, stale = true, cost = 100, one = null, era = 0
   const numbers = n => new Float64Array(e.memory.buffer, told, n).slice()
+  // Who is asked about, by index and birth, and then what world_one says.
+  const about = () => { if (one && !e.world_one(world, ...one, told, 23)) one = null; return one && [...one, ...numbers(23)] }
   const look = () => {
     let size = e.world_look(world, box, room)
     if (size > room) { room = size + (size >> 2); box = e.blood_alloc(room * 4, 16) >>> 0; size = e.world_look(world, box, room) }
-    const all = new Uint32Array(e.memory.buffer, box, size).slice(), out = { all, rate, cost }
+    const all = new Uint32Array(e.memory.buffer, box, size).slice(), out = { all, rate, cost, era }
     e.world_count(world, told, 17); out.count = numbers(17)
-    if (one) { out.one = e.world_one(world, ...one, told, 23) ? numbers(23) : null; if (!out.one) one = null }
+    out.one = about()
     shown = stale = false
     postMessage(out, [all.buffer])
   }
@@ -105,20 +107,21 @@ function work() {
     else if (due >= 1) { e.world_run(world, 1); due--; stale = true; cost = cost * .8 + .2 * (performance.now() - now) }
     setTimeout(turn, rate && (due >= 1 || stale && shown) ? 0 : 6)
   }
-  const open = w => { if (world) e.world_drop(world); else setTimeout(turn); world = w; one = null; stale = shown = true; due = 0 }
+  const open = w => { if (world) e.world_drop(world); else setTimeout(turn); world = w; era++; one = null; stale = shown = true; due = 0 }
   const does = {
     async wasm(bytes) { e = (await WebAssembly.instantiate(bytes)).instance.exports; e.__wasm_call_ctors?.(); told = e.blood_alloc(1024, 16) >>> 0 },
     ark(bytes) {
       const at = e.blood_alloc(bytes.length, 16) >>> 0
       new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes)
       const w = e.world_open(at, bytes.length)
+      e.blood_free(at, bytes.length)
       if (!w) throw Error('This world cannot be read.')
       open(w)
     },
     seed(n) { open(e.world_new(BigInt(n))) },
     step(n) { e.world_run(world, n); stale = shown = true },
     rate(n) { rate = n; due = 0; last = performance.now() },
-    follow(who) { one = who; stale = true },
+    follow(who) { one = who; postMessage({ one: about() }) },
     shown() { shown = true },
   }
   let queue = Promise.resolve()
@@ -487,9 +490,10 @@ const target = (w, h, inner, filter, at) => {
   return { t, f, w, h, drop() { gl.deleteTexture(t); gl.deleteFramebuffer(f) } }
 }
 
-// The look on the screen, when it came, and how long the way there from the one before is made to take.
+// The look on the screen, when it was taken in, and how long the way there from the one before is made to take. When the
+// world was last asked for more. And how many worlds there have been: a look at an old one may still be on its way.
 const clock = () => window.CLOCK ?? performance.now()
-let now = null, next = null, came = 0, every = 300, one = null, wanted = null
+let now = null, next = null, came = 0, every = 300, asked = 0, era = 1, one = null, wanted = null
 // From where all of the cube is seen.
 const HOME = SIDE * 2.55
 const camera = { yaw: .5, pitch: .3, far: 1, at: [SIDE / 2, SIDE / 2, SIDE / 2] }, aim = { yaw: .5, pitch: .3, far: HOME, at: [...camera.at] }
@@ -504,12 +508,13 @@ const send = p => { gl.bindTexture(gl.TEXTURE_2D, p.t); gl.texImage2D(gl.TEXTURE
 let looks = 0, had = [], went = new Float32Array(1 << 17)
 
 /// Takes a look in: `all` as world_look in window.blood writes it.
-function adopt({ all, count, one: told, rate }) {
-  const time = performance.now()
-  if (now) every = Math.min(1500, Math.max(33, time - came))
-  came = time
-  const fresh_ = now?.all != all
+function adopt({ all, count, one: told, rate, got }) {
+  const first = !now, fresh_ = now?.all != all
   if (fresh_) enter(all)
+  // As long as a tick should take, or as long as the world took to answer if that is more. Neither how long the look
+  // before was shown nor how many ticks there were meanwhile counts: both would only make each other grow.
+  if (fresh_) every = first ? 33 : within(Math.max(got - asked, rate && 1000 / rate), 33, 1500)
+  came = asked = performance.now()
   now.count = count
   gl.bindTexture(gl.TEXTURE_2D, poses)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ROW * 6, now.table.length / (ROW * 24), 0, gl.RGBA, gl.FLOAT, now.table)
@@ -527,7 +532,8 @@ function adopt({ all, count, one: told, rate }) {
   if (eyed) { eyed.row = find(eyed.index, eyed.born); if (eyed.row < 0) eyed = null }
   if (fresh_) draw(one ?? eyed)
   send(tails); send(trace)
-  report(count, told)
+  report(count)
+  about(told)
   if (wanted) { const row = wanted(); wanted = null; if (row >= 0) follow(row) }
 }
 /// A new look: works out the table of bodies, and where the swimmers have been.
@@ -535,7 +541,7 @@ function enter(all) {
   const n = all[1], floats = new Float32Array(all.buffer), half = new Int16Array(all.buffer), table = new Float32Array((Math.ceil(n / ROW) || 1) * ROW * 24)
   if (!now || all[0] < now.tick) { went.fill(0); tails.of.clear(); tails.table.fill(0); trace.table.fill(0) }
   // `span`: how many ticks lie between this look and the one before.
-  now = { all, floats, n, tick: all[0], table, span: Math.max(1, all[0] - (now?.tick ?? 0)) }; looks++
+  now = { all, floats, n, tick: all[0], table, span: Math.max(1, all[0] - (now?.tick ?? all[0])) }; looks++
   let at = HEAD + n * BODY
   shapes.forEach(({ size }, k) => { for (const end = at + all[3 + k] * size; at < end;) {
     at += size; const o = (at - PIECE) * 2, to = (all[at - 1] & 0xffffff) * 24 + 19, x = half[o], y = half[o + 1], z = half[o + 2]
@@ -583,8 +589,10 @@ function draw(who) {
   if (!who) return
   const all = shapes.flatMap(s => { const [first, many] = span_(s, who.row); return Array.from({ length: many }, (_, k) => ({ s, k, nth: first + k })) }), at = (p, t) => arm(who.row, p.s, p.nth, t), sum = (a, b) => a.map((v, k) => v + b[k])
   if (!all.length) return
-  if (who.many != all.length) { who.many = all.length; who.tip = all.map(p => ({ far: Math.hypot(...at(p, 1)), s: p.s, k: p.k })).reduce((a, b) => b.far > a.far ? b : a) }
-  const middle = t => all.map(p => at(p, t)).reduce(sum).map(v => v / all.length), tip = all.find(p => p.s == who.tip.s && p.k == who.tip.k)
+  // It is looked for in other lists once it starts or stops to swim, and in new ones when the graphics card was lost.
+  let tip = who.many == all.length && all.find(p => p.s == who.tip.s && p.k == who.tip.k)
+  if (!tip) { who.many = all.length; tip = who.tip = all.map(p => ({ ...p, far: Math.hypot(...at(p, 1)) })).reduce((a, b) => b.far > a.far ? b : a) }
+  const middle = t => all.map(p => at(p, t)).reduce(sum).map(v => v / all.length)
   who.to = middle(1); who.been ??= []
   if (who.drawn != looks) for (let j = 1; j < 5; j++) { const heart = place(who.row, j / 4); who.been.push(sum(heart, middle(j / 4))); mark(trace, 1, (looks - 1) * 4 + j, sum(heart, at(tip, j / 4))) }
   const been = who.been = who.been.slice(-TRACE), last = been.length - 1, o = who.row * 24, beat = Math.min(4 / Math.max(now.table[o + 11] - now.table[o + 3], .1), 24)
@@ -730,8 +738,14 @@ canvas.onpointerup = canvas.onpointercancel = e => {
   const alone = fingers.size == 1
   fingers.delete(e.pointerId); held = fingers.size
   if (e.type != 'pointerup' || !alone || moved > 8 || !now) return
-  const { cam } = lens(), t = moment(); let best = -1, least = 34
-  for (let i = 0; i < now.n; i++) { const [x, y, w] = project(cam, place(i, t)); if (w < 1) continue; const d = Math.hypot(x - e.clientX, y - e.clientY) + w * .05; if (d < least) { least = d; best = i } }
+  // The nearest to the finger, and of two the one in front. From afar plants are only haze, and nobody means one of them.
+  const { cam } = lens(), t = moment(), haze = 40 * within((camera.far - 110) / 130, 0, 1); let best = -1, least = 34
+  for (let i = 0; i < now.n; i++) {
+    const [x, y, w] = project(cam, place(i, t)), food = now.table[i * 24 + 20]
+    if (w < 1) continue
+    const d = Math.hypot(x - e.clientX, y - e.clientY) + (w - camera.far) * .05 + (food > 0 && food < 4 ? 0 : haze)
+    if (d < least) { least = d; best = i }
+  }
   if (best >= 0) follow(best); else if (one) leave()
 }
 canvas.addEventListener('wheel', e => { e.preventDefault(); closer(Math.exp(-within(e.deltaY, -120, 120) * .0022)) }, { passive: false })
@@ -754,7 +768,7 @@ function swimmer() {
     const at = HEAD + i * BODY, way = now.all[at + 18], who = `${now.all[at + 16]} ${now.all[at + 17]}`
     if (met.has(who)) continue
     const f = now.floats, went = Math.hypot(f[at] - f[at + 8], f[at + 1] - f[at + 9], f[at + 2] - f[at + 10]) / now.span
-    const d = Math.min(went, .4) * now.table[i * 24 + 19] * (way > 0 && way < 4 ? 3 : 1) * (now.tick - now.all[at + 17] > 300 ? 1 : .1)
+    const d = Math.min(went + .001, .4) * now.table[i * 24 + 19] * (way > 0 && way < 4 ? 3 : 1) * (now.tick - now.all[at + 17] > 300 ? 1 : .1)
     if (d > most) { most = d; best = i }
   }
   if (best >= 0) met.add(`${now.all[HEAD + best * BODY + 16]} ${now.all[HEAD + best * BODY + 17]}`)
@@ -764,9 +778,9 @@ $('meet').onclick = () => { const i = now ? swimmer() : -1; if (i >= 0) { follow
 
 const RATES = { pause: 0, slow: 4, fast: 16, full: 1000 }
 let speed = 'fast', earlier = 'fast'
-function go(name) { if (name != 'pause') earlier = name; speed = name; tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
+function go(name) { if (name != 'pause') earlier = name; speed = name; asked = performance.now(); tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
 for (const k in RATES) $(k).onclick = () => go(k)
-const fresh = () => { past.length = 0; if (one) leave(); now = next = null; $('age').textContent = 'A new cube' }
+const fresh = () => { past.length = 0; if (one) leave(); now = next = null; era++; $('age').textContent = 'A new cube' }
 $('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').value = seed; fresh(); tell({ seed }); go('full') }
 $('old').onclick = () => { fresh(); tell({ ark: evolved }); go(earlier) }
 onkeydown = e => {
@@ -793,11 +807,11 @@ for (const [name, use, colour] of TISSUES) { const s = el('span', { className: '
 const light_ = colours => new Float32Array(colours.flatMap(c => [1, 3, 5].map(k => (parseInt(c.trim().slice(k, k + 2), 16) / 255) ** 2.2)))
 const PAINT = light_(TISSUES.map(t => t[2]))
 const FOOD = ['light', 'plants', 'animals', 'remains', 'new'], WAYS = ['Light', 'Plants', 'Animals', 'Remains', 'Nothing yet']
-const eaters = c => Math.max(1, c[2] + c[3] + c[4]), past = []
+const eaters = c => c[2] + c[3] + c[4], past = []
 const WAYLIGHT = light_(FOOD.map(k => getComputedStyle(document.documentElement).getPropertyValue('--' + k)))
 const rows = [
   ...WAYS.map((name, k) => ['food', name, FOOD[k], c => c[1 + k], number]),
-  ['skill', 'Swim', 0, c => c[9] / eaters(c), share], ['skill', 'Aim', 0, c => Math.max(0, c[16]), share], ['skill', 'Pieces', 0, c => c[11], v => v.toFixed(1)], ['skill', 'Muscle', 0, c => c[12], share],
+  ['skill', 'Swim', 0, c => c[9] / Math.max(1, eaters(c)), share], ['skill', 'Aim', 0, c => Math.max(0, c[16]), share], ['skill', 'Pieces', 0, c => c[11], v => v.toFixed(1)], ['skill', 'Muscle', 0, c => c[12], share],
   ['skill', 'Shell', 0, c => c[13], share], ['skill', 'Spines', 0, c => c[14], share], ['skill', 'Feelers', 0, c => c[15], share],
 ].map(([place, name, colour, is, say]) => {
   const label = el('span', { textContent: name, className: colour ? 'mark' : '' }), curve = el('canvas', { role: 'img', ariaLabel: `${name} over time` }), value = el('b')
@@ -805,7 +819,7 @@ const rows = [
   $(place).append(label, curve, value)
   return { is, say, curve, value, colour: colour ? getComputedStyle(document.documentElement).getPropertyValue('--' + colour) : '#a3a5ad' }
 })
-function report(count, told) {
+function report(count) {
   if (!past.length || count[0] > past[past.length - 1][0]) past.push(count)
   // Half as many, evenly, when there are too many to draw.
   if (past.length > 1200) for (let i = past.length - 2; i > 0; i -= 2) past.splice(i, 1)
@@ -819,11 +833,14 @@ function report(count, told) {
     for (const c of past) g.lineTo((c[0] - first) / long * (w - 4) + 2, h - 4 - r.is(c) / most * (h - 8))
     g.stroke()
   }
-  $('one').hidden = !one || !told
-  if (!one || !told) return
-  const [energy, light, plants, animals, remains, pace, has, full, ...rest] = told, food = [light, plants, animals, remains], most = food.indexOf(Math.max(...food))
+}
+/// What the world says about who is followed. It may still be about the one before.
+function about(told) {
+  if (!one || !told || told[0] != one.index || told[1] != one.born) return
+  $('one').hidden = false
+  const [, , energy, light, plants, animals, remains, pace, has, full, ...rest] = told, food = [light, plants, animals, remains], most = food.indexOf(Math.max(...food))
   $('name').textContent = energy && Math.max(...food) ? `Lives on ${WAYS[most].toLowerCase()}` : 'Has not eaten yet'
-  $('life').textContent = `${has} of ${full} pieces. Born ${years(count[0] - one.born)} ago. ${pace > .05 ? `Swims up to ${pace.toFixed(2)} a tick` : 'Drifts'}. ${number(rest[9])} of its kind.`
+  $('life').textContent = `${has} of ${full} pieces. Born ${years(now.tick - one.born)} ago. ${pace > .05 ? `Swims up to ${pace.toFixed(2)} a tick` : 'Drifts'}. ${number(rest[9])} of its kind.`
   // How it goes just now jumps with every beat, so what is told is the mean of a while. The wish turns as smoothly.
   const wish = rest.slice(10, 13), wants = Math.hypot(...wish) > .05
   one.wish = pace > .05 ? wish.map((v, i) => one.wish ? one.wish[i] * .8 + v * .2 : v) : null
@@ -838,6 +855,9 @@ let evolved
 const unpack = async id => { const text = $(id).textContent.trim(), raw = Uint8Array.from(atob(text), c => c.charCodeAt(0)); return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }
 worker.onmessage = ({ data }) => {
   if (data.broken) { console.error(data.broken); return sorry('The world has stopped with an error. Reload the page to begin again.') }
+  if (!data.all) return about(data.one)
+  if (data.era != era) return
+  data.got = performance.now()
   if (now) next = data; else { adopt(data); tell({ shown: 1 }) }
 }
 if (!gl) sorry('This page needs WebGL 2, which this browser does not offer.')

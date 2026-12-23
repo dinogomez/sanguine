@@ -243,8 +243,7 @@ priv fn act(mut s: sanguine.Sim<Parts, Cube, Input>, all: Vec<sanguine.Entity>, 
     if s.input.genes.len() == GENES {
         let g = Genome { gene: [0; 238] }
         for i in 0..GENES { g.gene[i] = s.input.genes[i] }
-        let p = s.input.at.max(sanguine.Vec3.splat(0.0)).min(sanguine.Vec3.splat(SIDE - 0.01))
-        let _ = place(mut s, g, p, 20000, mut r)
+        let _ = place(mut s, g, caged(s.input.at), 20000, mut r)
     }
     if now % TURN == 0 { s.res.water.rot(mut r); s.res.water.spread(mut r, now / TURN) }
     spark(mut s, mut r)
@@ -321,8 +320,10 @@ priv fn Moved.move_one(mut m: Moved, s: Cube, i: u64, row: u64, life: Life, tick
         low = low.min(p)
         high = high.max(p.sub(sanguine.Vec3.splat(SIDE - 0.01)))
     }
-    let back = low.add(high)
-    l.at = l.at.sub(back)
+    // Whoever is longer than the cube sticks out somewhere, but not with its heart.
+    let at = caged(l.at.sub(low.add(high)))
+    let back = l.at.sub(at)
+    l.at = at
     let way = l.turn.rotate(l.stroke.course())
     let to = way
     if way.x * back.x > 0.0 { to.x = -way.x }
@@ -359,7 +360,7 @@ priv fn feed(mut s: Cube, c: Crowd, mut lives: Vec<Life>, row: u64, now: u64, mu
     if life.energy < life.hold() {
         let got = if turn { (life.lit * digests(s.genes[i * GENES + GUT], -STEP).to_f32() * FEAST / 256.0).to_u32() } else { 0 }
         life.energy += got
-        life.diet.light += got
+        life.diet.light = life.diet.light.saturating_add(got)
         s.water.came += got.to_u64()
         // Only so many can chew at once.
         let chew: u32 = 12
@@ -410,7 +411,7 @@ priv fn bite(mut s: Cube, c: Crowd, mut lives: Vec<Life>, mut life: Life, row: u
                 if m.bulk == 0 || m.at.sub(p).len_sq() > (mine + m.wide) * (mine + m.wide) { continue }
                 let good = digests(gut, m.gut.to_i32())
                 if good < WORTH { continue }
-                life.diet.remains += life.digest(mut s.water, m.fuel, good)
+                life.diet.remains = life.diet.remains.saturating_add(life.digest(mut s.water, m.fuel, good))
                 life.matter += m.bulk
                 m.fuel = 0
                 m.bulk = 0
@@ -459,7 +460,7 @@ priv fn bite(mut s: Cube, c: Crowd, mut lives: Vec<Life>, mut life: Life, row: u
             lives[other] = prey
             life.matter += bulk
             let got = life.digest(mut s.water, bulk * BOUND + share, good)
-            if plant { life.diet.plants += got } else { life.diet.animals += got }
+            if plant { life.diet.plants = life.diet.plants.saturating_add(got) } else { life.diet.animals = life.diet.animals.saturating_add(got) }
             return
         }
     }
@@ -473,8 +474,9 @@ priv fn near_cell(p: sanguine.Vec3, which: u64) -> u64 {
 }
 
 /// Burns what was eaten; how much good that does depends on the gut.
-priv fn Life.digest(mut life: Life, mut w: Water, amount: u32, good: u32) -> u32 {
-    let got = amount * good / 320
+fn Life.digest(mut life: Life, mut w: Water, amount: u32, good: u32) -> u32 {
+    // More than anybody can hold is of no use, and without this what an ark says there is could overflow.
+    let got = std.num.min(amount.to_u64() * good.to_u64() / 320, (1u64 << 28).saturating_sub(life.energy.to_u64())).to_u32()
     life.energy += got
     w.left += (amount - got).to_u64()
     got
@@ -540,7 +542,7 @@ priv fn Cube.leave(mut c: Cube, i: u64, j: u64, extra: u32) {
     let info = c.info[n]
     let bulk = bulk_of(info)
     let look = tissue_of(info).to_u32() | c.genes[i * GENES + limb_of(info) * LIMB + TINT].to_u32() << 8
-    c.water.motes.push(Mote { at: c.at(n), wide: c.wide[n], fuel: bulk * BOUND + extra, bulk, gut: c.genes[i * GENES + GUT], look })
+    c.water.motes.push(Mote { at: caged(c.at(n)), wide: c.wide[n], fuel: bulk * BOUND + extra, bulk, gut: c.genes[i * GENES + GUT], look })
 }
 
 /// The end of a creature: what is left of it from piece `first` on floats away. `tick` takes it out of the world.
@@ -657,7 +659,7 @@ priv fn join(mut s: sanguine.Sim<Parts, Cube, Input>, g: Genome, l: Life) -> boo
         life.sum.end = k.to_u32() + 1
     }
     if !ok { return false }
-    life.stroke = b.stroke(life.has)
+    life.stroke = b.stroke(life.has, life.stroke.side)
     life.stale = false
     let kind = life.kind.to_u64()
     s.res.kinds[kind].alive += 1

@@ -5,7 +5,8 @@
 ///
 /// `primordia SEED STEP...` runs a world. A step is a number of ticks, and after every EVERY of them a line
 /// says what lives there; or a file to write: `.world` saves the world, and in place of the seed such a file
-/// goes on from there; `.ark` keeps only the living, for the window; `.png` draws the commonest kinds.
+/// goes on from there; `.ark` keeps only the living, for the window; `.png` draws the commonest kinds. Whether an
+/// ark makes sense is checked, so it can come from anybody; a `.world` is taken as it is, so use only your own.
 ///
 ///     primordia 4 20000 now.world kinds.png
 ///     primordia now.world 1000 then.png

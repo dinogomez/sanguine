@@ -6,6 +6,8 @@ pub struct World {
     pub sim: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>,
     /// By entity index, what the last look showed.
     seen: Vec<Seen> = [],
+    /// A look that whoever asked had no room for.
+    kept: Vec<u32> = [],
 }
 
 pub fn World.of(move sim: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>) -> World { World { sim } }
@@ -44,7 +46,7 @@ pub const MOVED: u64 = 25
 pub const MOTE: u64 = 4
 
 /// Everything there is to see, and how many numbers that takes. If there is no room for all of them nothing
-/// is written, and whoever asks comes back with more. First the tick, how many bodies and motes there are,
+/// is written, and whoever asks comes back with more and gets the same look. First the tick, how many bodies and motes there are,
 /// and how many pieces of each shape, first of those who keep still, then of those who swim. Then for each body
 /// where it was in the look before and where it is now (place, moment of its beat, turn; what is new was where
 /// it is), its entity index, when it was born, what it lives on and its kind; then all pieces, sorted like that.
@@ -53,9 +55,10 @@ pub const MOTE: u64 = 4
 /// Then the motes: place, and their size below what `code_of` says.
 @export("world_look")
 pub fn look(world: u64, mut out: [u32]) -> u32 {
-    let all = std.hot.with_box_mut<World, Vec<u32>>(world) { mut w => w.look() }
-    if all.len() <= out.len { for i in 0..all.len() { out[i] = all[i] } }
-    all.len().to_u32()
+    let all = std.hot.with_box_mut<World, Vec<u32>>(world) { mut w => if w.kept.is_empty() { w.look() } else { std.mem.take(mut w.kept) } }
+    let size = all.len()
+    if size <= out.len { for i in 0..size { out[i] = all[i] } } else { std.hot.with_box_mut<World, ()>(world) { mut w => w.kept = all.clone() } }
+    size.to_u32()
 }
 
 pub fn World.look(mut w: World) -> Vec<u32> {

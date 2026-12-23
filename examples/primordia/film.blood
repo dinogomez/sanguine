@@ -66,6 +66,12 @@ priv fn Film.around(mut f: Film, s: sanguine.Sim<Parts, Cube, Input>, part: f32)
     f.show(s, part, sanguine.Camera { eye, target: middle.sub(sanguine.vec3(0.0, 14.0, 0.0)), fov_deg: 41.0 }, sanguine.Entity.none())?
 }
 
+/// Where the creature with entity index `i` is `part` of a tick after the last. Who does not swim was moved for
+/// some ticks at once when it last had its turn.
+fn Life.drift(mut l: Life, i: u64, now: u64, part: f32, beat: u8, float: u8) {
+    l.swim(beat, float, if l.swims() { part } else { ((i + now + TURN - 1) % TURN).to_f32() + part })
+}
+
 /// The picture with everybody in it.
 priv fn Film.show(mut f: Film, s: sanguine.Sim<Parts, Cube, Input>, part: f32, camera: sanguine.Camera, hero: sanguine.Entity) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     f.studio.scene.clear()
@@ -82,7 +88,7 @@ priv fn Film.show(mut f: Film, s: sanguine.Sim<Parts, Cube, Input>, part: f32, c
             let way = l.at.sub(camera.eye)
             if way.dot(ahead) < -20.0 { continue }
             let g = s.res.genome(i)
-            l.swim(g.gene[BEAT], g.gene[FLOAT], part)
+            l.drift(i, s.tick, part, g.gene[BEAT], g.gene[FLOAT])
             // Those between the camera and the one it looks at are left out.
             if ids[k] != hero && !hero.is_none() && l.at.sub(camera.eye).len() < camera.target.sub(camera.eye).len() * 0.55 { continue }
             // The one it looks at stands out from the crowd.
@@ -139,7 +145,7 @@ priv fn Film.near(mut f: Film, mut s: sanguine.Sim<Parts, Cube, Input>, shot: Sh
             let i = who.index.to_u64()
             if s.res.knows(who) {
                 let l = s.world.get(who, Parts.bits().life) { t, row => t.life[row] } ?? Life {}
-                l.swim(s.res.genes[i * GENES + BEAT], s.res.genes[i * GENES + FLOAT], part)
+                l.drift(i, s.tick, part, s.res.genes[i * GENES + BEAT], s.res.genes[i * GENES + FLOAT])
                 let (low, high) = (sanguine.Vec3.splat(1.0e9), sanguine.Vec3.splat(-1.0e9))
                 for j in 0..l.sum.end.to_u64() {
                     if !l.has.has(j) { continue }

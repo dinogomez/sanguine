@@ -19,7 +19,8 @@ out/primordia film now.world 1280 720 lapse:600/2 near:5/30/1 |
 ```
 
 Without arguments the program speaks the protocol of `serve`. An agent can look at everything, and let go of
-a creature of its own making: 238 genes and a place.
+a creature of its own making: 238 genes and a place. One that changes a body or the water with `set` has to leave
+them consistent, or the program ends: see `sound` in census.blood.
 
 ## What is put in
 
