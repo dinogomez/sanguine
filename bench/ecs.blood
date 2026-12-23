@@ -1,5 +1,9 @@
 /// The workloads of the Rust `ecs_bench_suite`, on the same data: 10,000 entities with a 4x4
 /// matrix and three vectors.
+///
+/// The `peak RSS` that `blood bench` prints is about 1 GiB for an empty function too: Linux lets a
+/// new process start from its parent's peak, and the parent is the compiler. A world of 10,000
+/// entities with physics and 80,000 particles runs in about 15 MiB.
 namespace bench
 
 @derive(Copy, sanguine.Component)
