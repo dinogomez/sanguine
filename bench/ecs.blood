@@ -1,0 +1,149 @@
+/// The workloads of the Rust `ecs_bench_suite`, on the same data: 10,000 entities with a 4x4
+/// matrix and three vectors.
+namespace bench
+
+@derive(Copy, sanguine.Component)
+pub struct Mat { pub x: sanguine.Quat, pub y: sanguine.Quat, pub z: sanguine.Quat, pub w: sanguine.Quat }
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub at: sanguine.Vec3 }
+@derive(Copy, sanguine.Component)
+pub struct Rot { pub at: sanguine.Vec3 }
+@derive(Copy, sanguine.Component)
+pub struct Vel { pub by: sanguine.Vec3 }
+@derive(Copy, sanguine.Component)
+pub struct A { pub v: f32 }
+@derive(Copy, sanguine.Component)
+pub struct B { pub v: f32 }
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts {
+    pub mat: Vec<Mat> = [], pub pos: Vec<Pos> = [], pub rot: Vec<Rot> = [], pub vel: Vec<Vel> = [],
+    pub a: Vec<A> = [], pub b: Vec<B> = [],
+}
+
+const N: u64 = 10_000
+
+priv fn mat() -> Mat { Mat { x: sanguine.Quat {}, y: sanguine.Quat {}, z: sanguine.Quat {}, w: sanguine.Quat {} } }
+priv fn unit() -> sanguine.Vec3 { sanguine.vec3(1.0, 0.0, 0.0) }
+
+priv fn full(n: u64) -> Parts {
+    Parts {
+        mat: [mat() for _ in 0..n], pos: [Pos { at: unit() } for _ in 0..n],
+        rot: [Rot { at: unit() } for _ in 0..n], vel: [Vel { by: unit() } for _ in 0..n],
+    }
+}
+
+pub fn bench_insert_batch(mut b: std.perf.Bencher) -> u64 {
+    let n: u64 = 0
+    while b.step() {
+        let w = sanguine.World.new<Parts>()
+        let _ = w.spawn_many(N, full(N))
+        n += w.len()
+    }
+    n
+}
+
+pub fn bench_insert_one_by_one(mut b: std.perf.Bencher) -> u64 {
+    let n: u64 = 0
+    while b.step() {
+        let w = sanguine.World.new<Parts>()
+        for _ in 0..N { let _ = w.spawn(full(1)) }
+        n += w.len()
+    }
+    n
+}
+
+@inline(never)
+priv fn drift(mut t: Parts) {
+    for i in 0..t.pos.len() { t.pos[i].at = t.pos[i].at.add(t.vel[i].by) }
+}
+
+@inline(never)
+priv fn drift_slices(mut pos: [Pos], vel: [Vel]) requires vel.len >= pos.len {
+    for i in 0..pos.len { pos[i].at = pos[i].at.add(vel[i].by) }
+}
+
+pub fn bench_iter(mut b: std.perf.Bencher) -> u64 {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let _ = w.spawn_many(N, full(N))
+    while b.step() { w.each(c.pos | c.vel) { mut t, _ => drift(mut t) } }
+    sanguine.fingerprint(w)
+}
+
+pub fn bench_iter_slices(mut b: std.perf.Bencher) -> u64 {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let _ = w.spawn_many(N, full(N))
+    while b.step() { w.each(c.pos | c.vel) { mut t, _ => drift_slices(mut t.pos, t.vel) } }
+    sanguine.fingerprint(w)
+}
+
+pub fn bench_add_remove(mut b: std.perf.Bencher) -> u64 {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let ids = w.spawn_many(N, Parts { a: [A { v: 0.0 } for _ in 0..N] })
+    while b.step() {
+        for e in ids { let _ = w.insert(e, Parts { b: [B { v: 0.0 }] }) }
+        for e in ids { let _ = w.remove(e, c.b) }
+    }
+    sanguine.fingerprint(w)
+}
+
+pub fn bench_spawn_despawn(mut b: std.perf.Bencher) -> u64 {
+    let w = sanguine.World.new<Parts>()
+    let n: u64 = 0
+    while b.step() {
+        let ids = w.spawn_many(N, Parts { pos: [Pos { at: unit() } for _ in 0..N], vel: [Vel { by: unit() } for _ in 0..N] })
+        for e in ids { let _ = w.despawn(e) }
+        n += w.len()
+    }
+    n
+}
+
+pub fn bench_random_get(mut b: std.perf.Bencher) -> u64 {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let ids = w.spawn_many(N, full(N))
+    let r = std.rand.seeded(1)
+    r.shuffle(mut ids)
+    let sum: f32 = 0.0
+    while b.step() {
+        for e in ids { sum += w.get(e, c.pos) { t, i => t.pos[i].at.x } ?? 0.0 }
+    }
+    sum.to_bits().to_u64()
+}
+
+pub fn bench_hash_10k(mut b: std.perf.Bencher) -> u64 {
+    let w = sanguine.World.new<Parts>()
+    let _ = w.spawn_many(N, full(N))
+    let h: u64 = 0
+    while b.step() { h ^= sanguine.fingerprint(w) }
+    h
+}
+
+pub fn bench_snapshot_10k(mut b: std.perf.Bencher) -> u64 {
+    let w = sanguine.World.new<Parts>()
+    let _ = w.spawn_many(N, full(N))
+    let n: u64 = 0
+    while b.step() { let s = w.clone(); n += s.len() }
+    n
+}
+
+pub fn bench_insert_in_place(mut b: std.perf.Bencher) -> u64 {
+    let c = Parts.bits()
+    let n: u64 = 0
+    while b.step() {
+        let w = sanguine.World.new<Parts>()
+        for _ in 0..N {
+            let _ = w.spawn_with(c.mat | c.pos | c.rot | c.vel) { mut t =>
+                t.mat.push(mat())
+                t.pos.push(Pos { at: unit() })
+                t.rot.push(Rot { at: unit() })
+                t.vel.push(Vel { by: unit() })
+            }
+        }
+        n += w.len()
+    }
+    n
+}

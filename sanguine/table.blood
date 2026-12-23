@@ -18,7 +18,7 @@ pub struct Column {
     uses: [
         std.Vec, std.Vec.len, sanguine.Columns, sanguine.Column,
         sanguine.internal.column, sanguine.internal.append, sanguine.internal.append_rows,
-        sanguine.internal.drop_cell, sanguine.internal.move_cell, sanguine.internal.put_cell, sanguine.internal.copy_cell,
+        sanguine.internal.take_cell, sanguine.internal.put_cell, sanguine.internal.copy_cell,
         sanguine.internal.write_cell, sanguine.internal.read_cell,
     ],
 )
@@ -35,11 +35,9 @@ pub trait Columns {
     fn append(mut t: Self, mut from: Self)
     /// Copies rows `at..at + n` of `from` to the end of `t`.
     fn append_rows(mut t: Self, from: Self, at: u64, n: u64)
-    /// Drops `row`; the last row takes its place.
-    fn swap_remove(mut t: Self, row: u64)
-    /// Moves `row` to the end of `to`, dropping the cells of columns outside `keep`. The last row
-    /// takes its place.
-    fn move_row(mut t: Self, row: u64, mut to: Self, keep: u64)
+    /// Takes row `row` out of chunk `c`: its cells in the columns of `keep` go to the end of `to`,
+    /// the others are dropped, and the last row of chunk `tail` fills the hole.
+    fn take_row(mut chunks: Vec<Chunk<Self>>, tail: u64, c: u64, row: u64, mut to: Self, keep: u64)
     /// Moves the last row of `from` over `row`. A column that ends just short of `row` grows.
     fn put(mut t: Self, row: u64, mut from: Self)
     /// A one-row table holding a copy of `row`.

@@ -24,9 +24,5 @@ test "generated table ops keep rows together" {
     let more = Parts { pos: [Pos { x: 3.0 }], label: [Label { text: "c" }] }
     t.append(mut more)
     assert t.even(3, 3) && more == Parts {}
-    t.swap_remove(0)
-    assert t.pos == [Pos { x: 3.0 }, Pos { x: 2.0 }] && t.label[0].text == "c"
-    let to = Parts {}
-    t.move_row(0, mut to, c.pos)
-    assert to == Parts { pos: [Pos { x: 3.0 }] } && t.copy_row(0) == t && t.even(3, 1)
+    assert t.copy_row(1) == Parts { pos: [Pos { x: 2.0 }], label: [Label { text: "b" }] }
 }

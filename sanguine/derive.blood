@@ -82,6 +82,7 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
     let p2 = std.meta.param(mut b, 2)
     let p3 = std.meta.param(mut b, 3)
     let p4 = std.meta.param(mut b, 4)
+    let p5 = std.meta.param(mut b, 5)
 
     let bit_fields: Vec<std.meta.StructField> = []
     let bit_inits: Vec<std.meta.FieldInit> = []
@@ -90,7 +91,6 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
     let infos: Vec<std.meta.Expr> = []
     let appends: Vec<std.meta.Expr> = []
     let copies_of: Vec<std.meta.Expr> = []
-    let drops: Vec<std.meta.Expr> = []
     let moves: Vec<std.meta.Expr> = []
     let puts: Vec<std.meta.Expr> = []
     let mask = quote { 0u64 }
@@ -110,8 +110,11 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
         infos.push(quote { sanguine.internal.column::<$elem>($name, $tname, $bit) })
         appends.push(quote { sanguine.internal.append(mut $p0.$name, mut $p1.$name) })
         copies_of.push(quote { sanguine.internal.append_rows(mut $p0.$name, $p1.$name, $p2, $p3) })
-        drops.push(quote { sanguine.internal.drop_cell(mut $p0.$name, $p1) })
-        moves.push(quote { sanguine.internal.move_cell(mut $p0.$name, $p1, mut $p2.$name, $p3 & $bit != 0u64) })
+        moves.push(quote {
+            sanguine.internal.take_cell(
+                std.Vec.try_pop(mut $p0[$p1].parts.$name), mut $p0[$p2].parts.$name, $p3, mut $p4.$name, $p5 & $bit != 0u64,
+            )
+        })
         puts.push(quote { sanguine.internal.put_cell(mut $p0.$name, $p1, mut $p2.$name) })
         mask = quote { $mask | (if std.Vec.len($p0.$name) == 0u64 { 0u64 } else { $bit }) }
         even = quote { $even && std.Vec.len($p0.$name) == (if $p1 & $bit == 0u64 { 0u64 } else { $p2 }) }
@@ -131,8 +134,7 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
             op("even", even),
             op("append", quote { ..$appends; }),
             op("append_rows", quote { ..$copies_of; }),
-            op("swap_remove", quote { ..$drops; }),
-            op("move_row", quote { ..$moves; }),
+            op("take_row", quote { ..$moves; }),
             op("put", quote { ..$puts; }),
             op("copy_row", quote { $table { ..$copies } }),
             op("columns", quote { [..$infos] }),

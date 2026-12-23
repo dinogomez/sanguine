@@ -4,14 +4,14 @@
 /// `f32` arithmetic in a fixed order, so results are the same on every machine and thread count.
 namespace sanguine
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
 
 /// A rotation, `w` last. Keep it unit length; `normalize` restores that after many products.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub struct Quat { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
 
 @inline

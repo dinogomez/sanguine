@@ -1,0 +1,14 @@
+namespace bench
+
+/// One workload on repeat, for a profiler: `blood build bench.main --symbols`.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let ids = w.spawn_many(N, Parts { a: [A { v: 0.0 } for _ in 0..N] })
+    for _ in 0..1000 {
+        for e in ids { let _ = w.insert(e, Parts { b: [B { v: 0.0 }] }) }
+        for e in ids { let _ = w.remove(e, c.b) }
+    }
+    std.sys.Stdio.eprintln("${sanguine.fingerprint(w)}")
+    0
+}

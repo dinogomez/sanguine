@@ -1,0 +1,46 @@
+namespace sanguine.app_tests
+
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub x: f32 = 0.0 }
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [] }
+@derive(Default, sanguine.Component)
+pub struct Res { pub score: u32 = 0 }
+@derive(Default, sanguine.Component)
+pub struct Input { pub push: f32 = 0.0 }
+
+priv fn setup(mut s: sanguine.Sim<Parts, Res, Input>) {
+    for i in 0..3 { let _ = s.world.spawn(Parts { pos: [Pos { x: i.to_f32() }] }) }
+}
+
+priv fn tick(mut s: sanguine.Sim<Parts, Res, Input>) needs { std.tasks.Tasks } {
+    let r = s.random(1)
+    let push = s.input.push + r.range_f32(-0.1, 0.1)
+    s.world.par_each(Parts.bits().pos) { _, mut group =>
+        for i in 0..group[0].parts.pos.len() { group[0].parts.pos[i].x += push }
+    }
+    s.res.score += 1
+    if s.tick == 2 { s.note("third", sanguine.Entity.none(), push) }
+}
+
+test "a sim restored from its save goes on exactly like the original" {
+    provide { std.tasks.PoolTasks } {
+        let s = sanguine.Sim.new<Parts, Res, Input>(7)
+        setup(mut s)
+        s.input.push = 1.0
+        for _ in 0..5 { s.step(tick) }
+        let bytes: Vec<u8> = []
+        bind.Pack.pack(s, mut bytes.items)
+        let at = bind.reader(bytes)?
+        let back: sanguine.Sim<Parts, Res, Input> = bind.Pack.unpack(bytes, mut at)?
+        bind.finished(bytes, at)?
+        assert back == s && s.tick == 5 && s.res.score == 5
+        s.step(tick)
+        assert back != s
+        back.step(tick)
+        assert back == s && sanguine.fingerprint(back) == sanguine.fingerprint(s)
+        let notes = s.take_notes()
+        assert notes.list.len() == 1 && notes.list[0].tick == 2 && notes.list[0].kind == "third"
+        assert s.take_notes().list.len() == 0
+    }
+}

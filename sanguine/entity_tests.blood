@@ -1,6 +1,6 @@
 namespace sanguine.entity_tests
 
-priv fn at(row: u32) -> sanguine.Place { sanguine.Place { table: 0, row } }
+priv fn at(row: u64) -> sanguine.Place { sanguine.Place { table: 0, row } }
 
 test "a released handle never reaches the slot's next tenant" {
     let es = sanguine.Entities.new()

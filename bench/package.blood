@@ -1,0 +1,8 @@
+/// Benchmarks of the engine's hot paths: `blood bench`.
+Package {
+    name: "bench"
+    entry: "bench.main"
+    src: "."
+    caps: [.Stdio, .Scheduler]
+    deps: [Dep { name: "sanguine" }]
+}

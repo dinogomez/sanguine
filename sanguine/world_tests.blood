@@ -42,6 +42,21 @@ test "insert and remove move an entity and leave its neighbours alone" {
     assert w.get(ids[3], c.pos) { t, i => t.pos[i].x } == .Some(7.0)
 }
 
+test "filling a row in place equals handing over a table" {
+    let c = Parts.bits()
+    let a = sanguine.World.new<Parts>()
+    let b = sanguine.World.new<Parts>()
+    for i in 0..3 {
+        let x = i.to_f32()
+        let e = a.spawn(Parts { pos: [Pos { x }], vel: [Vel {}] })
+        assert b.spawn_with(c.pos | c.vel) { mut t =>
+            t.pos.push(Pos { x })
+            t.vel.push(Vel {})
+        } == e
+    }
+    assert a == b && b.sound()
+}
+
 /// The slowest possible world: a list of entities and their parts.
 struct Naive { rows: Vec<(sanguine.Entity, Parts)> = [] }
 

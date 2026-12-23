@@ -67,7 +67,7 @@ impl std.Json for Entity {
 
 /// Where an entity's row lives.
 @derive(Copy, Eq, Show)
-pub struct Place { pub table: u32, pub row: u32 }
+pub struct Place { pub table: u64, pub row: u64 }
 
 @derive(Copy, Eq, bind.Pack)
 priv struct Slot { gen: u32, live: bool, table: u32, row: u32 }
@@ -107,12 +107,12 @@ pub fn Entities.alloc(mut es: Entities, place: Place) -> Entity {
         .Some(index) => {
             let i = index.to_u64()
             let gen = es.slots[i].gen
-            es.slots[i] = Slot { gen, live: true, table: place.table, row: place.row }
+            es.slots[i] = Slot { gen, live: true, table: place.table.to_u32(), row: place.row.to_u32() }
             Entity { index, gen }
         }
         .None => {
             let index = es.slots.len().to_u32()
-            es.slots.push(Slot { gen: 1, live: true, table: place.table, row: place.row })
+            es.slots.push(Slot { gen: 1, live: true, table: place.table.to_u32(), row: place.row.to_u32() })
             Entity { index, gen: 1 }
         }
     }
@@ -124,15 +124,15 @@ pub fn Entities.place(es: Entities, e: Entity) -> Option<Place> {
     let i = e.index.to_u64()
     if i >= es.slots.len() { return .None }
     let s = es.slots[i]
-    if s.gen == e.gen && s.live { .Some(Place { table: s.table, row: s.row }) } else { .None }
+    if s.gen == e.gen && s.live { .Some(Place { table: s.table.to_u64(), row: s.row.to_u64() }) } else { .None }
 }
 
 /// Moves a living entity's record. The caller has just moved its row.
 @inline
 pub fn Entities.set_place(mut es: Entities, e: Entity, place: Place) {
     let i = e.index.to_u64()
-    es.slots[i].table = place.table
-    es.slots[i].row = place.row
+    es.slots[i].table = place.table.to_u32()
+    es.slots[i].row = place.row.to_u32()
 }
 
 /// Ends an entity and returns where its row was. A slot whose generation is used up is retired

@@ -1,0 +1,91 @@
+namespace sanguine
+
+priv const SIXTIETH: f32 = 0.016666668
+
+/// All there is to a running game: the entities `T`, your own resources `R`, the player's input
+/// `I`, and which tick it is. A rule is a function of nothing but this:
+///
+///     pub fn tick(mut s: sanguine.Sim<Parts, Pong, Input>) needs { std.tasks.Tasks } { .. }
+///
+/// so equal sims stay equal forever, a clone is a snapshot, and `fingerprint` tells two apart.
+/// `needs { std.tasks.Tasks }` lets a rule use every core. The compiler refuses a clock, a file
+/// or a socket unless its signature admits to one.
+pub struct Sim<T, R, I> {
+    /// Ticks run so far.
+    pub tick: u64 = 0,
+    pub seed: u64,
+    /// Seconds per tick. Change it in `setup` if 1/60 does not suit the game.
+    pub dt: f32 = SIXTIETH,
+    pub world: World<T>,
+    pub res: R,
+    /// What the player is doing. It holds until someone changes it, like a key held down.
+    pub input: I,
+    /// What happened lately, for whoever is watching. Not state: never saved, hashed or compared.
+    priv notes: Notes = Notes {},
+}
+
+/// An empty sim at tick 0, before its setup.
+pub fn Sim.new<T: Columns, R: Default, I: Default>(seed: u64) -> Sim<T, R, I> {
+    let res: R = Default.default()
+    let input: I = Default.default()
+    Sim { seed, world: World.new<T>(), res: move res, input: move input }
+}
+
+/// Advances one tick by your rules: `s.step(tick)`.
+pub fn Sim.step<T, R, I>(mut s: Sim<T, R, I>, rules: |mut Sim<T, R, I>| -> () from {}) needs { std.tasks.Tasks } {
+    rules(mut s)
+    s.tick += 1
+}
+
+/// The random numbers for this tick and one use of them. Give each use its own `stream`, and
+/// adding one never changes what the others roll.
+pub fn Sim.random<T, R, I>(s: Sim<T, R, I>, stream: u64) -> std.rand.Rng { sanguine.random(s.seed, s.tick, stream) }
+
+/// Something worth telling the player, the test or the agent about.
+@derive(Component)
+pub struct Note { pub tick: u64, pub kind: str, pub entity: Entity = Entity.none(), pub value: f32 = 0.0 }
+
+/// Notes not yet taken, and how many more there was no room for.
+@derive(Default, Component)
+pub struct Notes { pub list: Vec<Note> = [], pub dropped: u64 = 0 }
+
+priv const MAX_NOTES: u64 = 256
+
+/// Reports that something happened: `s.note("goal", ball, speed)`. An agent reads it in the reply
+/// to its `step`. Past 256 notes nobody has taken, later ones are only counted.
+pub fn Sim.note<T, R, I>(mut s: Sim<T, R, I>, kind: str, entity: Entity, value: f32) {
+    if s.notes.list.len() >= MAX_NOTES { s.notes.dropped += 1; return }
+    s.notes.list.push(Note { tick: s.tick, kind: kind.clone(), entity, value })
+}
+
+/// Hands over the notes made since the last call.
+pub fn Sim.take_notes<T, R, I>(mut s: Sim<T, R, I>) -> Notes { std.mem.take(mut s.notes) }
+
+impl<T: Eq, R: Eq, I: Eq> Eq for Sim<T, R, I> {
+    fn eq(a: Sim<T, R, I>, b: Sim<T, R, I>) -> bool {
+        a.tick == b.tick && a.seed == b.seed && a.dt.to_bits() == b.dt.to_bits() && a.world == b.world && a.res == b.res && a.input == b.input
+    }
+}
+
+/// The save format of a whole game.
+impl<T: bind.Pack + Columns, R: bind.Pack, I: bind.Pack> bind.Pack for Sim<T, R, I> {
+    fn pack(s: Sim<T, R, I>, mut out: buf<u8>) {
+        bind.Pack.pack(s.tick, mut out)
+        bind.Pack.pack(s.seed, mut out)
+        bind.Pack.pack(s.dt, mut out)
+        bind.Pack.pack(s.world, mut out)
+        bind.Pack.pack(s.res, mut out)
+        bind.Pack.pack(s.input, mut out)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Sim<T, R, I> fails { Malformed } {
+        let start = r.at
+        let tick: u64 = bind.Pack.unpack(bytes, mut r)?
+        let seed: u64 = bind.Pack.unpack(bytes, mut r)?
+        let dt: f32 = bind.Pack.unpack(bytes, mut r)?
+        if !(dt > 0.0 && dt <= 1.0) { fail Malformed { at: start } }
+        let world: World<T> = bind.Pack.unpack(bytes, mut r)?
+        let res: R = bind.Pack.unpack(bytes, mut r)?
+        let input: I = bind.Pack.unpack(bytes, mut r)?
+        Sim { tick, seed, dt, world: move world, res: move res, input: move input }
+    }
+}

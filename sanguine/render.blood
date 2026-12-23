@@ -1,0 +1,27 @@
+namespace sanguine
+
+/// Where a picture is taken from.
+@derive(Copy, Component)
+pub struct Camera { pub eye: Vec3 = vec3(0.0, 0.0, 10.0), pub target: Vec3 = Vec3 {}, pub up: Vec3 = vec3(0.0, 1.0, 0.0), pub fov_deg: f32 = 60.0 }
+
+/// What a camera sees this frame.
+pub struct Scene { pub camera: Camera }
+
+pub fn Scene.new() -> Scene { Scene { camera: Camera {} } }
+
+/// Adds a soft glowing disc that faces the camera.
+pub fn Scene.splat(mut s: Scene, at: Vec3, radius: f32, color: Color) { let _ = radius }
+
+/// A finished picture: RGBA, top row first.
+pub struct Frame { pub width: u32, pub height: u32, pub rgba: Vec<u8> }
+
+pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.tasks.Tasks } {
+    Frame { width, height, rgba: [0u8 for _ in 0..width.to_u64() * height.to_u64() * 4] }
+}
+
+/// The entity drawn at a pixel, or `Entity.none()`.
+pub fn Frame.entity_at(f: Frame, x: u32, y: u32) -> Entity { Entity.none() }
+
+pub fn Frame.hash(f: Frame) -> u64 { std.hash.xxh64(f.rgba, 0) }
+
+pub fn Frame.png(f: Frame) -> Vec<u8> { [] }

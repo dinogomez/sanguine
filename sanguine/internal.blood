@@ -17,16 +17,13 @@ pub fn append_rows<C: Clone>(mut to: Vec<C>, from: Vec<C>, at: u64, n: u64) {
     for i in at..at + n { to.push(from[i].clone()) }
 }
 
+/// Takes the cell at `row` out of `col` and adds it to `to` if `keep`. `last` is the archetype's
+/// last cell, already popped: it fills the hole, or is itself the cell to take if there is none.
 @inline
-pub fn drop_cell<C>(mut col: Vec<C>, row: u64) {
-    if row < col.len() { let _ = col.swap_remove(row) catch { std.NotFound { .. } => return } }
-}
-
-@inline
-pub fn move_cell<C>(mut from: Vec<C>, row: u64, mut to: Vec<C>, keep: bool) {
-    if row >= from.len() { return }
-    let cell = from.swap_remove(row) catch { std.NotFound { .. } => return }
-    if keep { to.push(move cell) }
+pub fn take_cell<C: std.Storable>(move last: Option<C>, mut col: Vec<C>, row: u64, mut to: Vec<C>, keep: bool) {
+    let .Some(cell) = move last else { return }
+    let out = if row < col.len() { std.mem.replace(mut col[row], move cell) } else { move cell }
+    if keep { to.push(move out) }
 }
 
 @inline

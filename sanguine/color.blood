@@ -1,0 +1,7 @@
+namespace sanguine
+
+/// Light, linear: 1 is as bright as paper in the sun, and more is allowed.
+@derive(Copy, Component)
+pub struct Color { pub r: f32 = 1.0, pub g: f32 = 1.0, pub b: f32 = 1.0, pub a: f32 = 1.0 }
+
+pub fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
