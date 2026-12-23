@@ -332,6 +332,24 @@ test "a save is refused if its numbers cannot be right, and does no harm if they
     assert full.len() == 79 + 255 && full.dropped() == std.u64.MAX
 }
 
+test "blocks of any size are read and written like one number after the other" {
+    let r = std.rand.seeded(3)
+    let look = saved({ let p = sanguine.Particles.new(7, 960); p.burst(sanguine.Emitter {}, sanguine.Vec3 {}, 1); p })
+    let head = forged(960, 1, 1, 0, 0.0, 1, []).len()
+    for n in 1..257u64 {
+        let blocks = look[head..head + 64].to_vec()
+        bind.Pack.pack(n, mut blocks.items)
+        for _ in 0..8 * n { bind.Pack.pack(r.range_f32(0.01, 0.99), mut blocks.items) }
+        let bytes = forged(960, n, n, 0, 0.0, 1, blocks)
+        assert saved(loaded(bytes) ?? sanguine.Particles.new(0, 0)) == bytes
+        // One number that no column may hold is found where it is.
+        let bad = bytes.len() - 4 * (1 + r.below(8 * n))
+        for k in 0..4u64 { bytes[bad + k] = 255 }
+        let at = bind.reader(bytes)?
+        assert (try { let _: sanguine.Particles = bind.Pack.unpack(bytes, mut at)?; 0 } catch { Malformed { at } => at }) == bad
+    }
+}
+
 test "a pool at the very edge of what a save may hold stays inside it" {
     let p = sanguine.Particles.new(1, 10)
     let wild = sanguine.Emitter {

@@ -4,14 +4,14 @@
 /// `f32` arithmetic in a fixed order, so results are the same on every machine and thread count.
 namespace sanguine
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Show)
 pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Show)
 pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
 
 /// A rotation, `w` last. Keep it unit length; `normalize` restores that after many products.
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Show)
 pub struct Quat { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
 
 @inline
@@ -212,4 +212,43 @@ impl std.Json for Quat {
         std.Json.from_json(bytes, mut at)?
     }
     fn absent() -> Quat fails { std.json.Bad } { Quat {} }
+}
+
+/// Two numbers as the eight bytes that a save holds them in. Vectors are packed like that and not by
+/// a derived `bind.Pack`, which writes the same bytes with a call for each number and makes hashing
+/// a world take twice as long.
+@inline
+priv fn two(a: f32, b: f32) -> u64 { a.to_bits().to_u64() | (b.to_bits().to_u64() << 32) }
+
+impl bind.Pack for Vec2 {
+    @inline
+    fn pack(v: Vec2, mut out: buf<u8>) { out.push_le(two(v.x, v.y), 8) }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Vec2 fails { Malformed } {
+        let (x, y): (f32, f32) = bind.Pack.unpack(bytes, mut r)?
+        Vec2 { x, y }
+    }
+}
+
+impl bind.Pack for Vec3 {
+    @inline
+    fn pack(v: Vec3, mut out: buf<u8>) {
+        out.push_le(two(v.x, v.y), 8)
+        bind.Pack.pack(v.z, mut out)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Vec3 fails { Malformed } {
+        let (x, y, z): (f32, f32, f32) = bind.Pack.unpack(bytes, mut r)?
+        Vec3 { x, y, z }
+    }
+}
+
+impl bind.Pack for Quat {
+    @inline
+    fn pack(q: Quat, mut out: buf<u8>) {
+        out.push_le(two(q.x, q.y), 8)
+        out.push_le(two(q.z, q.w), 8)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Quat fails { Malformed } {
+        let ((x, y), (z, w)): ((f32, f32), (f32, f32)) = bind.Pack.unpack(bytes, mut r)?
+        Quat { x, y, z, w }
+    }
 }

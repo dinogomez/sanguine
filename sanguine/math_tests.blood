@@ -47,3 +47,29 @@ test "a long array of vectors survives the encoder's sizing pass" {
     let vs = [draw(mut r) for _ in 0..500]
     assert std.json.decode<Vec<sanguine.Vec3>>(std.json.encode(vs))? == vs
 }
+
+priv fn packed<T: bind.Pack>(x: T) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(x, mut bytes.items)
+    bytes
+}
+priv fn unpacked<T: bind.Pack>(bytes: [u8]) -> T fails { Malformed, bind.TooLarge } {
+    let at = bind.reader(bytes)?
+    let x: T = bind.Pack.unpack(bytes, mut at)?
+    bind.finished(bytes, at)?
+    x
+}
+
+test "a vector is saved as its numbers one after the other, whatever their bits" {
+    let r = std.rand.seeded(8)
+    for _ in 0..500 {
+        let x = [std.f32.from_bits((r.next() >> 32).to_u32()) for _ in 0..4]
+        let two = packed((x[0], x[1]))
+        let three = packed((x[0], (x[1], x[2])))
+        let four = packed(((x[0], x[1]), (x[2], x[3])))
+        assert packed(sanguine.Vec2 { x: x[0], y: x[1] }) == two && packed(unpacked<sanguine.Vec2>(two)?) == two
+        assert packed(sanguine.vec3(x[0], x[1], x[2])) == three && packed(unpacked<sanguine.Vec3>(three)?) == three
+        assert packed(sanguine.Quat { x: x[0], y: x[1], z: x[2], w: x[3] }) == four && packed(unpacked<sanguine.Quat>(four)?) == four
+        assert (try { let _ = unpacked<sanguine.Vec3>(two)?; false } catch { Malformed { .. } => true, bind.TooLarge { .. } => false })
+    }
+}
