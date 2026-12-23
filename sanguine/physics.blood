@@ -106,7 +106,7 @@ pub struct Contact {
 priv fn comes_before(c: Contact, p: Entity, q: Entity) -> bool { c.a < p || (c.a == p && c.b < q) }
 
 /// The settings, and who touches whom.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, Inspect)
 pub struct Physics {
     /// Metres per second squared, up to 10,000.
     pub gravity: Vec3 = vec3(0.0, -10.0, 0.0),

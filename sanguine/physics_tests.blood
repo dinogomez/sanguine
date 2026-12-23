@@ -862,3 +862,9 @@ test "a sim with physics runs as the header shows and survives a save" {
         assert back == s
     }
 }
+
+test "an agent that changes one setting changes no other" {
+    let p = sanguine.Physics { gravity: sanguine.Vec3 {}, substeps: 9 }
+    let q = sanguine.patched("physics", p, r#"{"gravity":[0,-5,0]}"#)?
+    assert q == sanguine.Physics { gravity: sanguine.vec3(0.0, -5.0, 0.0), substeps: 9 }
+}

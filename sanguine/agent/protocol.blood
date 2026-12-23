@@ -43,7 +43,7 @@ priv fn methods() -> Vec<Method> {
         Method { method: "schema", does: "the type of every component, the resources and the input, each with an example", params: "{}" },
         Method { method: "reset", does: "start again at tick 0 from a seed (left out: the one in use); slots stay", params: r#"{"seed":7}"# },
         Method { method: "spawn", does: "add `count` equal entities; a field left out takes its default", params: r#"{"components":{"<C>":<V>},"count":1}"# },
-        Method { method: "set", does: "give an entity components or change them; a field left out keeps its value, but a list, a map or an enum is replaced whole", params: r#"{"entity":"0v1","components":{"<C>":<V>}}"# },
+        Method { method: "set", does: "give an entity components or change them; a field left out keeps its value, but a list, a map, an enum or a type that `schema` calls by name is replaced whole", params: r#"{"entity":"0v1","components":{"<C>":<V>}}"# },
         Method { method: "unset", does: "take components off an entity", params: r#"{"entity":"0v1","components":["<C>"]}"# },
         Method { method: "despawn", does: "remove entities", params: r#"{"entities":["0v1"]}"# },
         Method { method: "query", does: "entities that have all of `get` and `with` and none of `without`, showing `get` (left out: everything). `next`, if present, is the `after` that continues; an entity that lives and matches throughout is seen exactly once, whatever changes between pages. `entities` asks for some by id instead", params: r#"{"get":["<C>"],"with":[],"without":[],"limit":50}"# },
