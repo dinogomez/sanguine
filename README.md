@@ -61,6 +61,23 @@ begins with the commands that set up a game of your own.
 | `examples/window` | the same world in a browser, by way of WebAssembly |
 | `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
 
+## How fast it is
+
+One thread of a cloud machine, medians of three rounds, 10,000 entities, in millionths of a second. The Rust
+libraries ran the same work in turn with ours.
+
+| Work | Sanguine | bevy_ecs 0.20 | hecs 0.11 |
+|---|---:|---:|---:|
+| add one column to another | 10.8 | 25.6 (11.0 without its change detection) | 14.1 |
+| spawn, all at once | 260 | 702 | 382 |
+| spawn, one by one | 826 | 1,143 | 557 |
+| add a component and take it away | 817 | 1,007 | 534 |
+| look up entities in mixed order | 54 | 75 | |
+| spawn and despawn | 543 | 1,140 | |
+
+Sanguine has no change detection. A copy of a world of 10,000 to go back to takes 80. With 10,000 bodies in columns the
+physics takes 4.5 ms a tick, in one heap 7.9 ms. A picture of 1280×720 with 100,000 triangles takes 6.3 ms on four threads.
+
 ## Check it
 
 ```bash
