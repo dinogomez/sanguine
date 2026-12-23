@@ -96,7 +96,7 @@ pub fn energy(s: sanguine.Sim<Parts, Cube, Input>) -> u64 {
 /// Whether the cells and the creatures agree on who is where, every body hangs together, and
 /// everybody who was ever born is alive or dead.
 pub fn sound(s: sanguine.Sim<Parts, Cube, Input>) -> bool {
-    let bodies: u64 = 0
+    let (bodies, cells) = (0u64, 0u64)
     let ok = true
     s.world.scan(Parts.bits().life | Parts.bits().genome) { t, ids =>
         for i in 0..ids.len() {
@@ -111,9 +111,9 @@ pub fn sound(s: sanguine.Sim<Parts, Cube, Input>) -> bool {
             }
         }
     }
-    for who in s.res.earth.who { if who >= BODY { bodies -= 1 } }
+    for who in s.res.earth.who { if who >= BODY { cells += 1 } }
     let d = s.res.deaths
-    ok && bodies == 0 && s.res.births + s.res.sparks == s.world.len() + d.hunger + d.wear + d.bite + d.rock
+    ok && bodies == cells && s.res.births + s.res.sparks == s.world.len() + d.hunger + d.wear + d.bite + d.rock
 }
 
 /// Everybody by kind, for the kinds with ten or more members: `kind parent born alive flesh taste` each.

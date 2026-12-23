@@ -30,7 +30,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         let every = if shoot { step[1] } else { std.num.max(step[0] / 10, 1) }
         for _ in 0..step[0] / every {
             for _ in 0..every { s.step { mut s => tick(mut s) } }
-            if matter(s) != before || energy(s) != s.res.earth.came - s.res.earth.left || !sound(s) { fail Broken { tick: s.tick } }
+            if matter(s) != before || energy(s) + s.res.earth.left != s.res.earth.came || !sound(s) { fail Broken { tick: s.tick } }
             std.sys.Stdio.eprintln(census(s))
             if !shoot { continue }
             std.sys.Stdio.eprintln(kinds(s))
