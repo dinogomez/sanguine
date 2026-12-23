@@ -1,0 +1,131 @@
+namespace sanguine
+
+/// A handle to one entity. `index` names a slot and `gen` says which life of that slot, so a
+/// handle kept past its entity's death never reaches the slot's next tenant.
+/// In JSON it is a string, `"12v3"`: slot 12, third life.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Entity { pub index: u32, pub gen: u32 }
+
+/// The handle of no entity. Slot generations start at 1, so it is never alive.
+pub fn Entity.none() -> Entity { Entity { index: 0, gen: 0 } }
+
+pub fn Entity.is_none(e: Entity) -> bool { e.gen == 0 }
+
+/// Both halves in one word; `Entity.from_bits` is its inverse.
+@inline
+pub fn Entity.bits(e: Entity) -> u64 { (e.gen.to_u64() << 32) | e.index.to_u64() }
+
+@inline
+pub fn Entity.from_bits(bits: u64) -> Entity {
+    Entity { index: (bits & 0xFFFF_FFFF).to_u32(), gen: (bits >> 32).to_u32() }
+}
+
+pub fn Entity.text(e: Entity) -> str { "${e.index}v${e.gen}" }
+
+/// Reads `Entity.text`'s form and nothing else: no sign, space or leading zero.
+pub fn Entity.parse(s: str) -> Option<Entity> {
+    let b: [u8] = s
+    let at = 0
+    let .Some(index) = digits(b, mut at) else { return .None }
+    if at >= b.len || b[at] != 'v' { return .None }
+    at += 1
+    let .Some(gen) = digits(b, mut at) else { return .None }
+    if at != b.len { return .None }
+    .Some(Entity { index, gen })
+}
+
+priv fn digits(b: [u8], mut at: u64) -> Option<u32> {
+    let start = at
+    let n: u64 = 0
+    while at < b.len && b[at] >= '0' && b[at] <= '9' && at - start < 10 {
+        n = n * 10 + (b[at] - '0').to_u64()
+        at += 1
+    }
+    if at == start || (b[start] == '0' && at > start + 1) || n > 0xFFFF_FFFF { return .None }
+    .Some(n.to_u32())
+}
+
+impl Show for Entity {
+    fn show(e: Entity, mut s: str) { s.push(e.text()) }
+}
+
+impl std.Json for Entity {
+    fn to_json(e: Entity, mut out: [u8], mut at: u64) { std.Json.to_json(e.text(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Entity fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Entity fails { std.json.Bad } {
+        let start = at
+        let s: str = std.Json.from_json_at(bytes, mut at, depth)?
+        let .Some(e) = Entity.parse(s) else {
+            fail std.json.Bad { at: start, field: .None, expected: "entity such as \"12v3\"", found: .Other }
+        }
+        e
+    }
+    fn absent() -> Entity fails { std.json.Bad } { Entity.none() }
+}
+
+/// Where an entity's row lives.
+@derive(Copy, Eq, Show)
+pub struct Place { pub table: u32, pub row: u32 }
+
+@derive(Copy)
+priv struct Slot { gen: u32, live: bool, table: u32, row: u32 }
+
+/// Every entity slot and the free list. Allocation reuses the most recently freed slot, so ids
+/// depend only on the order of spawns and despawns.
+pub struct Entities { priv slots: Vec<Slot> = [], priv free: Vec<u32> = [], priv live: u64 = 0 }
+
+pub fn Entities.new() -> Entities { Entities {} }
+
+/// Living entities.
+pub fn Entities.len(es: Entities) -> u64 { es.live }
+
+/// A new entity at `place`.
+pub fn Entities.alloc(mut es: Entities, place: Place) -> Entity {
+    es.live += 1
+    match es.free.try_pop() {
+        .Some(index) => {
+            let i = index.to_u64()
+            let gen = es.slots[i].gen
+            es.slots[i] = Slot { gen, live: true, table: place.table, row: place.row }
+            Entity { index, gen }
+        }
+        .None => {
+            let index = es.slots.len().to_u32()
+            es.slots.push(Slot { gen: 1, live: true, table: place.table, row: place.row })
+            Entity { index, gen: 1 }
+        }
+    }
+}
+
+/// The place of a living entity.
+@inline
+pub fn Entities.place(es: Entities, e: Entity) -> Option<Place> {
+    let i = e.index.to_u64()
+    if i >= es.slots.len() { return .None }
+    let s = es.slots[i]
+    if s.gen == e.gen && s.live { .Some(Place { table: s.table, row: s.row }) } else { .None }
+}
+
+/// Moves a living entity's record. The caller has just moved its row.
+@inline
+pub fn Entities.set_place(mut es: Entities, e: Entity, place: Place) {
+    let i = e.index.to_u64()
+    es.slots[i].table = place.table
+    es.slots[i].row = place.row
+}
+
+/// Ends an entity and returns where its row was. A slot whose generation is used up is retired
+/// instead of reused, so an old handle can never come back to life.
+pub fn Entities.release(mut es: Entities, e: Entity) -> Option<Place> {
+    let .Some(place) = es.place(e) else { return .None }
+    let i = e.index.to_u64()
+    es.slots[i].live = false
+    es.live -= 1
+    if e.gen != 0xFFFF_FFFF {
+        es.slots[i].gen = e.gen + 1
+        es.free.push(e.index)
+    }
+    .Some(place)
+}

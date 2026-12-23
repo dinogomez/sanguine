@@ -1,0 +1,15 @@
+namespace sanguine
+
+/// Everything the engine asks of a component, resource, event or input type: equality, a printed
+/// form, JSON for scenes and agents, and a canonical byte form for saves and state hashes.
+/// Write `@derive(Copy, sanguine.Component)`, leaving out `Copy` for a type that owns memory.
+@deriver(expand_derives: [std.Eq, std.Show, std.Json, bind.Pack])
+pub trait Component {}
+
+/// A 64-bit fingerprint of `x`'s byte form. Equal values always agree, whatever built them; it
+/// guards against drift, not against an adversary.
+pub fn fingerprint<T: bind.Pack>(x: T) -> u64 {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(x, mut bytes.items)
+    std.hash.xxh64(bytes, 0)
+}

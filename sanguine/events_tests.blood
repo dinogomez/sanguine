@@ -1,0 +1,32 @@
+namespace sanguine.events_tests
+
+priv fn drain(es: sanguine.Events<u32>, mut cursor: u64) -> Vec<u32> {
+    let got: Vec<u32> = []
+    let _ = es.read(mut cursor) { e => got.push(e) }
+    got
+}
+
+test "a reader sees each event once, before or after the writer" {
+    let es = sanguine.Events.new<u32>()
+    let early: u64 = 0
+    let late: u64 = 0
+    let a: Vec<u32> = []
+    let b: Vec<u32> = []
+    for i in 0..20 {
+        a.append_copy(drain(es, mut early))
+        es.send(i.to_u32())
+        es.send(i.to_u32() + 100)
+        b.append_copy(drain(es, mut late))
+        es.tick()
+    }
+    a.append_copy(drain(es, mut early))
+    assert a == b && a.len() == 40
+}
+
+test "a reader that sleeps too long is told what it missed" {
+    let es = sanguine.Events.new<u32>()
+    for i in 0..5 { es.send(i.to_u32()); es.tick() }
+    let cursor: u64 = 0
+    let seen: u64 = 0
+    assert es.read(mut cursor) { _ => seen += 1 } == 4 && seen == 1 && cursor == es.end()
+}

@@ -1,0 +1,49 @@
+/// `pkg/math` is the oracle: an independent implementation of the same operations.
+namespace sanguine.math_tests
+
+priv fn draw(mut r: std.rand.Rng) -> sanguine.Vec3 {
+    sanguine.vec3(r.range_f32(-9.0, 9.0), r.range_f32(-9.0, 9.0), r.range_f32(-9.0, 9.0))
+}
+priv fn m(v: sanguine.Vec3) -> math.Vec3 { math.Vec3 { x: v.x, y: v.y, z: v.z } }
+priv fn near(a: sanguine.Vec3, b: math.Vec3) -> bool {
+    (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3 && (a.z - b.z).abs() < 1e-3
+}
+
+test "vectors and rotations agree with pkg/math" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for _ in 0..200 {
+        let a = draw(mut r)
+        let b = draw(mut r)
+        assert near(a.cross(b), m(a).cross(m(b))) && (a.dot(b) - m(a).dot(m(b))).abs() < 1e-3
+        let axis = a.unit_or(sanguine.vec3(0.0, 1.0, 0.0))
+        let t = r.range_f32(-6.0, 6.0)
+        let p = sanguine.Quat.about(axis, t)
+        let q = sanguine.Quat.about(b.unit_or(axis), t * 0.5)
+        let mp = math.Quat.from_axis_angle(m(axis), t)
+        assert near(p.rotate(b), mp.mul_vec3(m(b)))
+        assert p.then_after(q).rotate(a).sub(p.rotate(q.rotate(a))).len() < 1e-3
+        assert p.inverse().rotate(p.rotate(a)).sub(a).len() < 1e-3
+    }
+}
+
+test "spin follows the axis and stays unit length" {
+    let q = sanguine.Quat {}
+    for _ in 0..1000 { q = q.spin(sanguine.vec3(0.0, 0.0, 1.5707964), 0.001) }
+    assert q.rotate(sanguine.vec3(1.0, 0.0, 0.0)).sub(sanguine.vec3(0.0, 1.0, 0.0)).len() < 1e-3
+}
+
+test "vectors are json arrays and refuse what is not finite" {
+    let v = sanguine.vec3(1.5, -2.0, 0.0)
+    assert std.json.encode(v) == "[1.5,-2.0,0.0]"
+    assert std.json.decode<sanguine.Vec3>(" [ 1.5 , -2 , 0 ] ")? == v
+    for bad in ["[1,2]", "[1,2,3,4]", "[1,2,1e999]", "[1,2,null]", "{\"x\":1}", "[1,2,3", "[", "", "[,1,2]", "[1 2 3]"] {
+        let ok = try { let _ = std.json.decode<sanguine.Vec3>(bad)?; true } catch { std.json.Bad { .. } => false }
+        assert !ok
+    }
+}
+
+test "a long array of vectors survives the encoder's sizing pass" {
+    let r = std.rand.seeded(5)
+    let vs = [draw(mut r) for _ in 0..500]
+    assert std.json.decode<Vec<sanguine.Vec3>>(std.json.encode(vs))? == vs
+}

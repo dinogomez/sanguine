@@ -1,0 +1,9 @@
+/// `sanguine`: archetype ECS, fixed-step time, particles, physics, a software renderer and an
+/// agent protocol. Pure Blood, no FFI; `caps: []` proves at compile time that the engine cannot
+/// touch files, sockets, processes, clocks or entropy.
+Package {
+    name: "sanguine"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }, Dep { name: "math", source: .Blood }]
+}

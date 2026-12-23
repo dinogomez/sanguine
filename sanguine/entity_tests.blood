@@ -1,0 +1,34 @@
+namespace sanguine.entity_tests
+
+priv fn at(row: u32) -> sanguine.Place { sanguine.Place { table: 0, row } }
+
+test "a released handle never reaches the slot's next tenant" {
+    let es = sanguine.Entities.new()
+    let a = es.alloc(at(0))
+    assert es.release(a) == .Some(at(0))
+    let b = es.alloc(at(7))
+    assert a.index == b.index && a.gen != b.gen
+    assert es.place(a) == .None && es.place(b) == .Some(at(7))
+    assert es.release(a) == .None && es.len() == 1
+}
+
+test "no entity is never alive" {
+    let es = sanguine.Entities.new()
+    let _ = es.alloc(at(0))
+    assert es.place(sanguine.Entity.none()) == .None
+}
+
+test "entity text round-trips and rejects every other spelling" {
+    let e = sanguine.Entity { index: 4294967295, gen: 12 }
+    assert e.text() == "4294967295v12" && sanguine.Entity.parse(e.text()) == .Some(e)
+    for bad in ["", "v", "1", "1v", "v1", "01v1", "1v01", " 1v1", "1v1 ", "-1v1", "4294967296v1", "1v4294967296", "99999999999v1", "1V1"] {
+        assert sanguine.Entity.parse(bad) == .None
+    }
+}
+
+test "entity json is a string" {
+    let e = sanguine.Entity { index: 12, gen: 3 }
+    assert std.json.encode(e) == "\"12v3\""
+    assert std.json.decode<sanguine.Entity>("\"12v3\"")? == e
+    assert (try { std.json.decode<sanguine.Entity>("\"12\"")?.is_none() } catch { std.json.Bad { .. } => true })
+}

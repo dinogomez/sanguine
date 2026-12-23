@@ -1,0 +1,52 @@
+namespace sanguine
+
+/// Turns uneven real time into whole simulation ticks. Time is counted in integer nanoseconds,
+/// so no rounding error builds up and `ticks * step + banked` is always exactly the time fed in,
+/// less what a stall made it drop.
+@derive(Copy, Component)
+pub struct FixedStep {
+    priv step_ns: u64,
+    priv max_ticks: u64,
+    priv banked_ns: u64 = 0,
+    priv dropped_ns: u64 = 0,
+}
+
+/// A clock of `hz` ticks a second that never asks for more than `max_ticks` at once: after a long
+/// stall the rest of the time is dropped rather than chased.
+pub fn FixedStep.new(hz: u64, max_ticks: u64) -> FixedStep
+    requires hz > 0 && hz <= 1_000_000_000 && max_ticks > 0 {
+    FixedStep { step_ns: 1_000_000_000 / hz, max_ticks }
+}
+
+/// Seconds in one tick.
+pub fn FixedStep.dt(t: FixedStep) -> f32 { (t.step_ns.to_f64() / 1e9).to_f32() }
+
+/// Takes in `elapsed_ns` of real time and returns how many ticks to run now.
+pub fn FixedStep.advance(mut t: FixedStep, elapsed_ns: u64) -> u64 {
+    let ns = t.banked_ns.saturating_add(elapsed_ns)
+    let due = ns / t.step_ns
+    t.banked_ns = ns % t.step_ns
+    if due <= t.max_ticks { return due }
+    t.dropped_ns = t.dropped_ns.saturating_add((due - t.max_ticks) * t.step_ns)
+    t.max_ticks
+}
+
+/// How far real time is into the next tick, in `[0, 1)`: the weight for drawing between states.
+pub fn FixedStep.blend(t: FixedStep) -> f32 {
+    let f = (t.banked_ns.to_f64() / t.step_ns.to_f64()).to_f32()
+    if f < 1.0 { f } else { 0.99999994 }
+}
+
+/// Nanoseconds in one tick.
+pub fn FixedStep.step_ns(t: FixedStep) -> u64 { t.step_ns }
+
+/// Time banked towards the next tick, and time given up to stalls.
+pub fn FixedStep.banked_ns(t: FixedStep) -> u64 { t.banked_ns }
+pub fn FixedStep.dropped_ns(t: FixedStep) -> u64 { t.dropped_ns }
+
+/// The random stream for one purpose on one tick. Every draw depends only on `(seed, tick,
+/// stream)`, never on what ran before, so systems can be added, reordered or run in parallel
+/// without moving anyone else's dice. Give each purpose its own `stream`.
+pub fn random(seed: u64, tick: u64, stream: u64) -> std.rand.Rng {
+    std.rand.seeded(std.rand.splitmix_word(std.rand.splitmix_word(seed, tick), stream))
+}

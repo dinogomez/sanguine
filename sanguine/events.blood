@@ -1,0 +1,30 @@
+namespace sanguine
+
+/// A stream of events of one type. Writers `send`; each reader keeps its own cursor and sees
+/// every event exactly once, whichever order systems run in. An event lives until the end of the
+/// tick after the one that sent it.
+@derive(Component)
+pub struct Events<T> { priv items: Vec<T> = [], priv first: u64 = 0, priv old: u64 = 0 }
+
+pub fn Events.new<T>() -> Events<T> { Events<T> {} }
+
+pub fn Events.send<T>(mut es: Events<T>, move event: T) { es.items.push(move event) }
+
+/// The number the next event will get. A reader that starts here sees only what comes later.
+pub fn Events.end<T>(es: Events<T>) -> u64 { es.first + es.items.len() }
+
+/// Runs `f` on each event at or after `cursor`, oldest first, then moves `cursor` past them.
+/// Returns how many this reader was too late for.
+pub fn Events.read<T>(es: Events<T>, mut cursor: u64, f: (T) -> ()) -> u64 {
+    let missed = if cursor < es.first { es.first - cursor } else { 0 }
+    for i in cursor + missed - es.first..es.items.len() { f(es.items[i]) }
+    cursor = es.end()
+    missed
+}
+
+/// Ends a tick: events from the tick before it are gone.
+pub fn Events.tick<T>(mut es: Events<T>) {
+    es.items.drop_front(es.old)
+    es.first += es.old
+    es.old = es.items.len()
+}

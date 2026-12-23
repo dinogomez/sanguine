@@ -1,0 +1,215 @@
+/// The engine's own small vector types. They differ from `pkg/math` in one way that matters
+/// here: they are JSON arrays (`[1,2,3]`), so components, scenes and agent messages can hold
+/// them, and decoding refuses anything that is not finite. Every operation is plain IEEE-754
+/// `f32` arithmetic in a fixed order, so results are the same on every machine and thread count.
+namespace sanguine
+
+@derive(Copy, Eq, Show)
+pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+/// A rotation, `w` last. Keep it unit length; `normalize` restores that after many products.
+@derive(Copy, Eq, Show)
+pub struct Quat { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+@inline
+pub fn vec2(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+
+@inline
+pub fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+
+@inline
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+
+@inline
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+
+@inline
+pub fn Vec2.scale(a: Vec2, s: f32) -> Vec2 { Vec2 { x: a.x * s, y: a.y * s } }
+
+@inline
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f32 { a.x * b.x + a.y * b.y }
+
+@inline
+pub fn Vec2.len(a: Vec2) -> f32 { a.dot(a).sqrt() }
+
+@inline
+pub fn Vec3.splat(v: f32) -> Vec3 { Vec3 { x: v, y: v, z: v } }
+
+@inline
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+@inline
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+/// Component-wise product.
+@inline
+pub fn Vec3.mul(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+
+@inline
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+
+/// `a + b * s`, the step every integrator takes.
+@inline
+pub fn Vec3.add_scaled(a: Vec3, b: Vec3, s: f32) -> Vec3 {
+    Vec3 { x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s }
+}
+
+@inline
+pub fn Vec3.neg(a: Vec3) -> Vec3 { Vec3 { x: -a.x, y: -a.y, z: -a.z } }
+
+@inline
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+@inline
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+@inline
+pub fn Vec3.len_sq(a: Vec3) -> f32 { a.dot(a) }
+
+@inline
+pub fn Vec3.len(a: Vec3) -> f32 { a.dot(a).sqrt() }
+
+/// The unit vector along `a`, or `fallback` when `a` is too short to have a direction.
+@inline
+pub fn Vec3.unit_or(a: Vec3, fallback: Vec3) -> Vec3 {
+    let n = a.len()
+    if n > 1e-12 { a.scale(1.0 / n) } else { fallback }
+}
+
+@inline
+pub fn Vec3.min(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x.min(b.x), y: a.y.min(b.y), z: a.z.min(b.z) } }
+
+@inline
+pub fn Vec3.max(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x.max(b.x), y: a.y.max(b.y), z: a.z.max(b.z) } }
+
+@inline
+pub fn Vec3.abs(a: Vec3) -> Vec3 { Vec3 { x: a.x.abs(), y: a.y.abs(), z: a.z.abs() } }
+
+/// `a` at `t = 0`, `b` at `t = 1`.
+@inline
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 { a.add_scaled(b.sub(a), t) }
+
+pub fn Vec3.is_finite(a: Vec3) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
+
+/// A turn of `radians` about the unit vector `axis`, counterclockwise when it points at you.
+pub fn Quat.about(axis: Vec3, radians: f32) -> Quat {
+    let (s, c) = (radians * 0.5).sin_cos()
+    Quat { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+
+/// The rotation that applies `b` first, then `a`.
+@inline
+pub fn Quat.then_after(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    }
+}
+
+/// The opposite turn of a unit rotation.
+@inline
+pub fn Quat.inverse(q: Quat) -> Quat { Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+@inline
+pub fn Quat.rotate(q: Quat, v: Vec3) -> Vec3 {
+    let u = Vec3 { x: q.x, y: q.y, z: q.z }
+    let t = u.cross(v).scale(2.0)
+    v.add_scaled(t, q.w).add(u.cross(t))
+}
+
+/// Unit length again; the identity when `q` has no length.
+pub fn Quat.normalize(q: Quat) -> Quat {
+    let n = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
+    if n > 1e-12 && n.is_finite() {
+        let k = 1.0 / n
+        Quat { x: q.x * k, y: q.y * k, z: q.z * k, w: q.w * k }
+    } else {
+        Quat {}
+    }
+}
+
+/// `q` turned by angular velocity `w` (radians per second) for `dt` seconds.
+pub fn Quat.spin(q: Quat, w: Vec3, dt: f32) -> Quat {
+    let h = dt * 0.5
+    let d = Quat { x: w.x * h, y: w.y * h, z: w.z * h, w: 0.0 }.then_after(q)
+    Quat { x: q.x + d.x, y: q.y + d.y, z: q.z + d.z, w: q.w + d.w }.normalize()
+}
+
+/// `std.json.encode` first runs an encoder against a short buffer to learn the length, so `at`
+/// moves on even where there is no room to write.
+priv fn put_byte(mut out: [u8], mut at: u64, b: u8) {
+    if at < out.len { out[at] = b }
+    at += 1
+}
+
+priv fn put_floats(xs: [f32], mut out: [u8], mut at: u64) {
+    for i in 0..xs.len {
+        put_byte(mut out, mut at, if i == 0 { '[' } else { ',' })
+        std.Json.to_json(xs[i], mut out, mut at)
+    }
+    put_byte(mut out, mut at, ']')
+}
+
+/// Fills `xs` from a JSON array of exactly that many finite numbers.
+priv fn take_floats(mut xs: [f32], bytes: [u8], mut at: u64) fails { std.json.Bad } {
+    let start = std.json.skip_ws(bytes, at)
+    let bad = std.json.Bad { at: start, field: .None, expected: "array of ${xs.len} finite numbers", found: .Other }
+    at = start
+    for i in 0..xs.len {
+        at = std.json.skip_ws(bytes, at)
+        if at >= bytes.len || bytes[at] != (if i == 0 { '[' } else { ',' }) { fail bad }
+        at += 1
+        let v: f32 = std.Json.from_json(bytes, mut at)?
+        if !v.is_finite() { fail bad }
+        xs[i] = v
+    }
+    at = std.json.skip_ws(bytes, at)
+    if at >= bytes.len || bytes[at] != ']' { fail bad }
+    at += 1
+}
+
+impl std.Json for Vec2 {
+    fn to_json(v: Vec2, mut out: [u8], mut at: u64) { put_floats([v.x, v.y], mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Vec2 fails { std.json.Bad } {
+        let xs = [0.0f32; 2]
+        take_floats(mut xs, bytes, mut at)?
+        Vec2 { x: xs[0], y: xs[1] }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Vec2 fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+    fn absent() -> Vec2 fails { std.json.Bad } { Vec2 {} }
+}
+
+impl std.Json for Vec3 {
+    fn to_json(v: Vec3, mut out: [u8], mut at: u64) { put_floats([v.x, v.y, v.z], mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Vec3 fails { std.json.Bad } {
+        let xs = [0.0f32; 3]
+        take_floats(mut xs, bytes, mut at)?
+        Vec3 { x: xs[0], y: xs[1], z: xs[2] }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Vec3 fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+    fn absent() -> Vec3 fails { std.json.Bad } { Vec3 {} }
+}
+
+impl std.Json for Quat {
+    fn to_json(q: Quat, mut out: [u8], mut at: u64) { put_floats([q.x, q.y, q.z, q.w], mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Quat fails { std.json.Bad } {
+        let xs = [0.0f32; 4]
+        take_floats(mut xs, bytes, mut at)?
+        Quat { x: xs[0], y: xs[1], z: xs[2], w: xs[3] }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Quat fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+    fn absent() -> Quat fails { std.json.Bad } { Quat {} }
+}

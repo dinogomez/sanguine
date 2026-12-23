@@ -1,0 +1,36 @@
+namespace sanguine.time_tests
+
+test "no time is lost: ticks, bank and drops add up to what was fed in" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let t = sanguine.FixedStep.new(1 + r.below(1000), 1 + r.below(10))
+    let step = t.step_ns()
+    let fed: u64 = 0
+    let ran: u64 = 0
+    for _ in 0..2000 {
+        let ns = r.below(200_000_000)
+        fed += ns
+        let n = t.advance(ns)
+        ran += n
+        assert t.blend() >= 0.0 && t.blend() < 1.0
+    }
+    assert fed == ran * step + t.banked_ns() + t.dropped_ns()
+}
+
+test "a stall is dropped, not chased" {
+    let t = sanguine.FixedStep.new(100, 5)
+    assert t.advance(1_000_000_000_000) == 5
+    assert t.advance(0) == 0 && t.dropped_ns() == 1_000_000_000_000 - 5 * 10_000_000
+    assert t.advance(0xFFFF_FFFF_FFFF_FFFF) == 5 && t.advance(10_000_000) >= 1
+}
+
+test "random streams depend on seed, tick and stream alone" {
+    let a = sanguine.random(1, 2, 3)
+    let b = sanguine.random(1, 2, 3)
+    assert a.next() == b.next()
+    let seen: Set<u64> = Set.new()
+    for seed in 0..10 { for tick in 0..10 { for stream in 0..10 {
+        let r = sanguine.random(seed, tick, stream)
+        let _ = seen.insert(r.next())
+    } } }
+    assert seen.len() == 1000
+}

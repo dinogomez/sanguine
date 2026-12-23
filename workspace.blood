@@ -1,0 +1,2 @@
+/// Sanguine: a headless game engine in Blood, and the programs that use it.
+Workspace { members: ["sanguine"] }
