@@ -224,6 +224,8 @@ pub fn World.edit<T: Columns>(mut w: World<T>, e: Entity, want: u64, f: (mut T, 
 /// at the first entity without it. `f` may change cells but not add or remove rows; note those
 /// down in a `Commands` and apply them afterwards.
 pub fn World.each<T: Columns>(mut w: World<T>, want: u64, f: (mut T, Vec<Entity>) -> ()) {
+    // Not `each_without(want, 0, f)`: a function that all share is one the compiler no longer
+    // inlines a game's rule into, and loops got 5% slower.
     for a in 0..w.archetypes.len() {
         let mask = w.archetypes[a].mask
         if mask & want != want { continue }
@@ -271,11 +273,7 @@ pub fn World.scan<T>(w: World<T>, want: u64, f: (T, Vec<Entity>) -> ()) {
 }
 
 /// How many entities have every component in `want`.
-pub fn World.count<T>(w: World<T>, want: u64) -> u64 {
-    let n: u64 = 0
-    for a in w.archetypes { if a.mask & want == want { n += a.rows } }
-    n
-}
+pub fn World.count<T>(w: World<T>, want: u64) -> u64 { w.count_without(want, 0) }
 
 /// Whether every invariant above holds. Always true of a world built through this file; the gate
 /// a world read from bytes has to pass.
