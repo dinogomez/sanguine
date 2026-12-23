@@ -26,10 +26,10 @@ pub fn Server.new<T: sanguine.Columns, R: Default + sanguine.Inspect + std.Json,
 ) -> Server<T, R, I> {
     let columns = sanguine.Columns.columns<T>()
     let schema = schema_of<T, R, I>(columns)
-    let sim = started(0, setup)
-    let res = std.json.encode(sim.res)
+    // The default, not what `setup` makes of it, for that may be a world of millions of cells.
+    let res = std.json.encode(Default.default<R>())
     let methods = [filled(m, schema, res) for m in methods()]
-    Server { sim, game: game.clone(), setup, view, columns, schema, methods }
+    Server { sim: started(0, setup), game: game.clone(), setup, view, columns, schema, methods }
 }
 
 priv fn started<T: sanguine.Columns, R: Default, I: Default>(seed: u64, setup: fn(mut sanguine.Sim<T, R, I>) -> ()) -> sanguine.Sim<T, R, I> {
@@ -52,7 +52,9 @@ priv fn schema_of<T: sanguine.Columns, R: Default + sanguine.Inspect + std.Json,
     out.end_array()
     out.key("resources")
     out.begin_object()
-    described(mut out, sanguine.Inspect.shape<R>(), sanguine.example_of<R>())
+    // Laid over a game, an empty list would throw away what `setup` put there.
+    let example = sanguine.example_of<R>()
+    described(mut out, sanguine.Inspect.shape<R>(), if example.contains("[]") { "{}" } else { example })
     out.key("input")
     out.begin_object()
     described(mut out, sanguine.Inspect.shape<I>(), sanguine.example_of<I>())
@@ -74,24 +76,23 @@ priv fn filled(m: Method, schema: str, res: str) -> Method {
         let first = all.field("components")?.index(0)?
         let name = first.field("name")?.as_str()?
         let cell = first.field("example")?
-        let path = first_path(name, cell)?
+        let path = first_path(name, cell)? ?? name.clone()
         let value = std.text.from_utf8_lossy(cell.raw()?)
-        let inside = first_path("", std.json.Cursor.new(res))?
+        let inside = first_path("", std.json.Cursor.new(res))? ?? ""
         let resources = std.text.from_utf8_lossy(all.field("resources")?.field("example")?.raw()?)
         Method { params: m.params.replace("<C>", name).replace("<V>", value).replace("<P>", path).replace("<R>", resources).replace("<Q>", inside), ..m.clone() }
     } catch { std.json.Bad { .. } => m.clone() }
 }
 
-/// The path of the first value in `value` that has nothing inside it, for a `value` at `name`.
-priv fn first_path(name: str, value: std.json.Cursor) -> str fails { std.json.Bad } {
+/// The path of the first number, text or the like in `value`, which is at `name`.
+priv fn first_path(name: str, value: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
     let inside = value
     let start = if name.is_empty() { "" } else { "$name." }
     match value.kind()? {
-        .Object => if inside.next_field()? is .Some(f) { return first_path("$start${f.key_str()?}", f.value)? },
-        .Array => if inside.next_elem()? is .Some(item) { return first_path("${start}0", item)? },
-        _ => {},
+        .Object => { while inside.next_field()? is .Some(f) { if first_path("$start${f.key_str()?}", f.value)? is .Some(p) { return .Some(p) } }; .None },
+        .Array => if inside.next_elem()? is .Some(item) { first_path("${start}0", item)? } else { .None },
+        _ => .Some(name.clone()),
     }
-    name.clone()
 }
 
 /// Answers one line into `out`, replacing what was there: always exactly one JSON object and a

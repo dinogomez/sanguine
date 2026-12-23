@@ -465,6 +465,28 @@ test "set leaves alone what it is not given, even what JSON cannot say" {
     }
 }
 
+/// Lists that `setup` fills, as a world of cells is.
+@derive(sanguine.Component)
+pub struct Shelves { pub books: Vec<u32> = [], pub lent: u32 = 0 }
+impl Default for Shelves { fn default() -> Shelves { Shelves {} } }
+
+fn try_shelves(mut g: sanguine.agent.Server<OddParts, Shelves, Input>, method: str, params: str) -> std.json.Value needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let out = std.json.Writer.new()
+    g.answer("{\"id\":1,\"method\":\"$method\",\"params\":$params}", mut out, { _ => {} })
+    at(std.json.Value.parse(out.finish())?, "result")
+}
+
+test "the examples leave alone what setup put into lists" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let setup: fn(mut sanguine.Sim<OddParts, Shelves, Input>) -> () = { mut s => s.res.books = [1, 2, 3] }
+        let g = sanguine.agent.Server.new<OddParts, Shelves, Input>("shelves", setup, { _, _ => {} })
+        let example = list(try_shelves(mut g, "hello", "{}")?, "methods").filter { m => text(m, "method") == "resources" }
+        assert at(example[0], "params").encode() == r#"{"set":{},"path":"lent"}"#
+        assert try_shelves(mut g, "resources", at(example[0], "params").encode())?.encode() == "0"
+        assert g.sim.res.books == [1u32, 2, 3]
+    }
+}
+
 test "resources too long to show can still be changed, compared and read in parts" {
     provide { Memory(no_files()), std.tasks.PoolTasks } {
         let g = odd()
