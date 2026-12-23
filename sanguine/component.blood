@@ -13,3 +13,28 @@ pub fn fingerprint<T: bind.Pack>(x: T) -> u64 {
     bind.Pack.pack(x, mut bytes.items)
     std.hash.xxh64(bytes, 0)
 }
+
+/// `x` as bytes that `load` turns back into it: `save(1, s)` for a whole `Sim`. Raise `version`
+/// whenever a type in it changes, or an old save may load as nonsense.
+pub fn save<T: bind.Pack>(version: u64, x: T) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(version, mut bytes.items)
+    bind.Pack.pack(x, mut bytes.items)
+    bytes.push_u64_le(std.hash.xxh64(bytes, 0))
+    bytes
+}
+
+/// Reads what `save` wrote. Bytes that are damaged, cut short or of another version are refused;
+/// the hash they end with finds accidents, not a forger, whose worst is a game in a strange state.
+pub fn load<T: bind.Pack>(version: u64, bytes: [u8]) -> T fails { Malformed } {
+    if bytes.len < 8 { fail Malformed { at: 0 } }
+    let body = bytes[..bytes.len - 8]
+    if std.bytes.load_u64_le(bytes, body.len) != std.hash.xxh64(body, 0) { fail Malformed { at: body.len } }
+    // What `bind.reader` allows a message off the network would refuse the save of a big world.
+    let at = bind.reader_with_budget(0, 1 << 20 | body.len * 256, 1 << 27)
+    let was: u64 = bind.Pack.unpack(body, mut at)?
+    if was != version { fail Malformed { at: 0 } }
+    let x: T = bind.Pack.unpack(body, mut at)?
+    bind.finished(body, at)?
+    x
+}

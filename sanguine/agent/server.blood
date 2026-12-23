@@ -294,11 +294,7 @@ priv fn call<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Defa
         "save" => {
             let p = args<File>(params)?
             plain("name", p.name)?
-            let bytes: Vec<u8> = []
-            bind.Pack.pack(sanguine.fingerprint(s.schema), mut bytes.items)
-            bind.Pack.pack(sanguine.fingerprint(s.sim), mut bytes.items)
-            bind.Pack.pack(s.sim, mut bytes.items)
-            write("${p.name}.save", bytes)?
+            write("${p.name}.save", sanguine.save(sanguine.fingerprint(s.schema), s.sim))?
             state(s, mut out)
         }
         "load" => {
@@ -334,13 +330,8 @@ priv fn write(file: str, bytes: [u8]) needs { Files } fails { sanguine.Refusal }
 priv fn read_save<T: sanguine.Columns + bind.Pack, R: bind.Pack, I: bind.Pack>(s: Server<T, R, I>, file: str) -> sanguine.Sim<T, R, I> needs { Files } fails { sanguine.Refusal } {
     let bytes = try { Files.read(file)? } catch { FileError { why } => fail refusal("io", "cannot read $file: ${sanguine.clip(why)}") }
     try {
-        // What std allows a frame off the network would refuse the save of a big world.
-        let at = bind.reader_with_budget(0, 1 << 20 | bytes.len() * 256, MAX_ENTITIES * 128)
-        let game: u64 = bind.Pack.unpack(bytes, mut at)?
-        let hash: u64 = bind.Pack.unpack(bytes, mut at)?
-        let sim: sanguine.Sim<T, R, I> = bind.Pack.unpack(bytes, mut at)?
-        bind.finished(bytes, at)?
-        if game != sanguine.fingerprint(s.schema) || hash != sanguine.fingerprint(sim) || sim.tick > MAX_ID { fail Malformed { at: 0 } }
+        let sim: sanguine.Sim<T, R, I> = sanguine.load(sanguine.fingerprint(s.schema), bytes)?
+        if sim.tick > MAX_ID { fail Malformed { at: 0 } }
         sim
     } catch { Malformed { .. } => fail refusal("io", "$file is damaged or was saved by another game or version") }
 }
