@@ -3,7 +3,7 @@ namespace sanguine
 /// A stream of events of one type. Writers `send`; each reader keeps its own cursor and sees
 /// every event exactly once, whichever order systems run in. An event lives until the end of the
 /// tick after the one that sent it.
-@derive(Component)
+@derive(Eq, Show, std.Json, bind.Pack)
 pub struct Events<T> { priv items: Vec<T> = [], priv first: u64 = 0, priv old: u64 = 0 }
 
 pub fn Events.new<T>() -> Events<T> { Events<T> {} }

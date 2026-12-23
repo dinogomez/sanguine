@@ -1,0 +1,530 @@
+/// The protocol, tried on a game whose components hold every shape of value.
+namespace sanguine.agent_tests
+
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub x: f32 = 0.0, pub y: f32 = 0.5 }
+@derive(Copy, sanguine.Component)
+pub enum Mode { Idle, Run { speed: f32 } }
+@derive(sanguine.Component)
+pub struct Pet { pub name: str = "", pub mode: Mode = .Idle, pub home: Pos = Pos {}, pub owner: Option<sanguine.Entity> = .None, pub spots: Vec<Pos> = [] }
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [], pub pet: Vec<Pet> = [] }
+@derive(Copy, Default, sanguine.Component)
+pub struct Res { pub ticks: u32 = 0, pub open: bool = true, pub best: Pos = Pos {} }
+@derive(Copy, Default, sanguine.Component)
+pub struct Input { pub push: f32 = 0.0, pub jump: bool = false }
+
+/// Files that live in memory; writing `full.png` or `full.save` fails.
+priv layer Memory(move kept: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>>): sanguine.agent.Files {
+    fn write(file: str, bytes: [u8]) fails { sanguine.agent.FileError } {
+        if file.starts_with("full.") { fail sanguine.agent.FileError { why: "disk full" } }
+        kept.with_mutex { mut m => m.insert(file.clone(), bytes.to_vec()) }
+    }
+    fn read(file: str) -> Vec<u8> fails { sanguine.agent.FileError } {
+        let all = kept.with_mutex { mut m => m.clone() }
+        try { all.get(file)? } catch { NotFound { .. } => fail sanguine.agent.FileError { why: "no such file" } }
+    }
+}
+
+fn no_files() -> std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> { std.sync.Shared.new(std.sync.Mutex.new(Map.new())) }
+
+priv fn setup(mut s: sanguine.Sim<Parts, Res, Input>) {
+    let r = s.random(0)
+    for i in 0..5 { let _ = s.world.spawn(Parts { pos: [Pos { x: r.unit_f32() }], pet: if i % 2 == 0 { [Pet { name: "p$i" }] } else { [] } }) }
+}
+
+priv fn tick(mut s: sanguine.Sim<Parts, Res, Input>) needs { std.tasks.Tasks } {
+    let push = s.input.push + 1.0
+    s.world.par_each(Parts.bits().pos) { _, mut group => for i in 0..group[0].parts.pos.len() { group[0].parts.pos[i].x += push } }
+    s.res.ticks = s.res.ticks.wrapping_add(1)
+    s.note("tick", sanguine.Entity.none(), push)
+}
+
+priv fn view(s: sanguine.Sim<Parts, Res, Input>, mut scene: sanguine.Scene) {
+    s.world.scan(Parts.bits().pos) { t, _ => for p in t.pos { scene.splat(sanguine.vec3(p.x, p.y, 0.0), 0.5, sanguine.Color {}) } }
+}
+
+fn game() -> sanguine.agent.Server<Parts, Res, Input> { sanguine.agent.Server.new<Parts, Res, Input>("test", setup, view) }
+
+fn ask(mut g: sanguine.agent.Server<Parts, Res, Input>, line: [u8]) -> str needs { std.tasks.Tasks, sanguine.agent.Files } {
+    let out = std.json.Writer.new()
+    g.answer(line, mut out, tick)
+    out.finish()
+}
+
+/// The `result` of a request that has to work.
+fn does(mut g: sanguine.agent.Server<Parts, Res, Input>, method: str, params: str) -> std.json.Value needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let line = "{\"id\":1,\"method\":\"$method\",\"params\":$params}"
+    let reply = ask(mut g, line)
+    let v = std.json.Value.parse(reply)?
+    if v.get_view("result").is_none() { assert reply == "the result of $line" }
+    at(v, "result")
+}
+
+fn file(name: str) -> Option<Vec<u8>> needs { sanguine.agent.Files } {
+    try { .Some(sanguine.agent.Files.read(name)?) } catch { sanguine.agent.FileError { .. } => .None }
+}
+
+/// Everything a refused request must leave alone.
+fn mark(g: sanguine.agent.Server<Parts, Res, Input>) -> (u64, bool) { (sanguine.fingerprint(g.sim), g.failed) }
+
+/// The value at a path like `rows.0.entity`, or `null`.
+fn at(v: std.json.Value, path: str) -> std.json.Value {
+    let here = v.clone()
+    for name in path.split(".") {
+        let i = std.num.parse_u64(name) ?? 0
+        here = if here.is_array() { here.at(i) ?? .Null } else { here.get(name) ?? .Null }
+    }
+    here
+}
+
+fn text(v: std.json.Value, path: str) -> str { at(v, path).as_str() ?? at(v, path).encode() }
+
+fn list(v: std.json.Value, path: str) -> Vec<std.json.Value> { [at(v, "$path.$i") for i in 0..at(v, path).len()] }
+
+test "hello and schema are enough: every example in them works" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = game()
+        let hello = does(mut g, "hello", "{}")?
+        assert list(hello, "methods").len() == 19
+        for m in list(hello, "methods") { let _ = does(mut g, text(m, "method"), at(m, "params").encode())? }
+        let schema = does(mut g, "schema", "{}")?
+        assert text(schema, "components.1.type") == "{name: str, mode: 'Idle' | {Run: {speed: f32}}, home: {x: f32, y: f32}, owner: entity id | null, spots: {x: f32, y: f32}[]}"
+        for c in list(schema, "components") {
+            let _ = does(mut g, "spawn", "{\"components\":{\"${text(c, "name")}\":${at(c, "example").encode()}}}")?
+        }
+        let _ = does(mut g, "resources", "{\"set\":${at(schema, "resources.example").encode()}}")?
+        let _ = does(mut g, "step", "{\"input\":${at(schema, "input.example").encode()}}")?
+    }
+}
+
+test "a refused request says what kind it is and changes nothing" {
+    let long = "x".repeat(5000)
+    let cases = [
+        ("bad_line", ""), ("bad_line", "nope"), ("bad_line", "[1]"), ("bad_line", r#"{"id":1}"#), ("bad_line", r#"{"method":"hash"}"#),
+        ("bad_line", r#"{"id":-1,"method":"hash"}"#), ("bad_line", r#"{"id":1,"method":"hash","x":1}"#), ("bad_line", r#"{"id":1,"id":2,"method":"hash"}"#),
+        ("bad_line", r#"{"id":9007199254740992,"method":"hash"}"#), ("bad_line", r#"{"id":1,"method":"hash","jsonrpc":"1.0"}"#), ("bad_line", r#"{"id":1,"method":"hash"} {}"#),
+        ("unknown_method", r#"{"id":1,"method":"nope"}"#),
+        ("bad_params", r#"{"id":1,"method":"hello","params":{"a":1}}"#), ("bad_params", r#"{"id":1,"method":"schema","params":[1]}"#), ("bad_params", r#"{"id":1,"method":"hash","params":null}"#),
+        ("bad_params", r#"{"id":1,"method":"reset","params":{"seed":-1}}"#), ("bad_params", r#"{"id":1,"method":"reset","params":{"seed":1.5}}"#),
+        ("bad_params", r#"{"id":1,"method":"spawn"}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":7}}"#),
+        ("unknown_component", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{},"nope":{}}}}"#),
+        ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{"x":1e39}}}}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{"x":null}}}}"#),
+        ("bad_line", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{"x":NaN}}}}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{"z":1}}}}"#),
+        ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{"x":1,"x":2}}}}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pos":{},"pos":{}}}}"#),
+        ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pet":{"mode":"Fly"}}}}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{"pet":{"home":{"q":1}}}}}"#),
+        ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{},"count":0}}"#), ("bad_params", r#"{"id":1,"method":"spawn","params":{"components":{},"count":1001}}"#),
+        ("limit", "{\"id\":1,\"method\":\"spawn\",\"params\":{\"components\":{\"pet\":{\"name\":\"$long\"}}}}"),
+        ("stale_entity", r#"{"id":1,"method":"set","params":{"entity":"0v9","components":{}}}"#), ("bad_params", r#"{"id":1,"method":"set","params":{"entity":"zero","components":{}}}"#),
+        ("bad_params", r#"{"id":1,"method":"set","params":{"entity":"0v1","components":{"pos":{"x":2},"pet":{"name":3}}}}"#),
+        ("unknown_component", r#"{"id":1,"method":"set","params":{"entity":"0v1","components":{"pos":{"x":2},"nope":{}}}}"#),
+        ("stale_entity", r#"{"id":1,"method":"unset","params":{"entity":"9v1","components":["pos"]}}"#), ("unknown_component", r#"{"id":1,"method":"unset","params":{"entity":"0v1","components":["pos","nope"]}}"#),
+        ("stale_entity", r#"{"id":1,"method":"despawn","params":{"entities":["0v1","9v1"]}}"#),
+        ("bad_params", r#"{"id":1,"method":"query","params":{"limit":0}}"#), ("bad_params", r#"{"id":1,"method":"query","params":{"limit":501}}"#),
+        ("unknown_component", r#"{"id":1,"method":"query","params":{"without":["nope"]}}"#), ("stale_entity", r#"{"id":1,"method":"query","params":{"entities":["0v1","0v2"]}}"#),
+        ("bad_params", r#"{"id":1,"method":"step","params":{"ticks":1000001}}"#), ("bad_params", r#"{"id":1,"method":"step","params":{"input":{"push":1,"z":2}}}"#),
+        ("bad_params", r#"{"id":1,"method":"step","params":{"input":{"push":3},"until":{"path":"nope","op":"==","value":0}}}"#),
+        ("bad_params", r#"{"id":1,"method":"step","params":{"input":{"push":3},"until":{"path":"ticks","op":"=","value":0}}}"#),
+        ("unknown_component", r#"{"id":1,"method":"step","params":{"input":{"push":3},"until":{"entity":"0v1","path":"nope.x","op":"==","value":0}}}"#),
+        ("bad_params", r#"{"id":1,"method":"check","params":{"that":[]}}"#), ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"path":"ticks","op":">","value":9},{"path":"best","op":"==","value":{}}]}}"#),
+        ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"path":"best.y","op":"<","value":"1"}]}}"#), ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"path":"best.y.z","op":"==","value":null}]}}"#),
+        ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"entity":"0v1","path":"pet.spots.x","op":"==","value":null}]}}"#),
+        ("bad_params", r#"{"id":1,"method":"set","params":{"entity":"0v1","components":{"pet":{"spots":[{"x":1},{"x":1,"z":2}]}}}}"#),
+        ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"entity":"0v1","count":{},"op":">","value":0}]}}"#), ("bad_params", r#"{"id":1,"method":"check","params":{"that":[{"path":"ticks","count":{},"op":">","value":0}]}}"#),
+        ("bad_params", r#"{"id":1,"method":"query","params":{"entities":["0v1"],"without":["pos"]}}"#),
+        ("bad_params", r#"{"id":1,"method":"resources","params":{"set":{"open":false},"path":"nope"}}"#), ("bad_params", r#"{"id":1,"method":"resources","params":{"set":{"open":false,"ticks":-1}}}"#), ("bad_params", r#"{"id":1,"method":"resources","params":{"set":{"nope":1}}}"#),
+        ("bad_params", r#"{"id":1,"method":"snapshot","params":{"slot":"a/b"}}"#), ("limit", r#"{"id":1,"method":"snapshot","params":{"slot":"ninth"}}"#),
+        ("no_slot", r#"{"id":1,"method":"restore","params":{"slot":"nope"}}"#), ("no_slot", r#"{"id":1,"method":"diff","params":{"from":"nope"}}"#), ("bad_params", r#"{"id":1,"method":"diff","params":{"from":"s0","limit":0}}"#),
+        ("bad_params", r#"{"id":1,"method":"render","params":{"width":0}}"#), ("bad_params", r#"{"id":1,"method":"render","params":{"height":2049}}"#),
+        ("bad_params", r#"{"id":1,"method":"render","params":{"name":"../x"}}"#), ("bad_params", r#"{"id":1,"method":"render","params":{"name":"x","camera":{"fov_deg":0}}}"#),
+        ("bad_params", r#"{"id":1,"method":"render","params":{"name":"x","width":8,"pick":{"x":8,"y":0}}}"#), ("bad_params", r#"{"id":1,"method":"render","params":{"name":"x","camera":{"nope":0}}}"#),
+        ("io", r#"{"id":1,"method":"render","params":{"name":"full","width":8,"height":8}}"#),
+        ("bad_params", r#"{"id":1,"method":"save","params":{"name":""}}"#), ("bad_params", r#"{"id":1,"method":"save","params":{"name":"a.b"}}"#), ("bad_params", "{\"id\":1,\"method\":\"save\",\"params\":{\"name\":\"$long\"}}"),
+        ("io", r#"{"id":1,"method":"save","params":{"name":"full"}}"#), ("bad_params", r#"{"id":1,"method":"load","params":{"name":"/etc/passwd"}}"#), ("io", r#"{"id":1,"method":"load","params":{"name":"nope"}}"#),
+        ("bad_params", r#"{"id":1,"method":"batch","params":{"ops":[]}}"#), ("bad_params", r#"{"id":1,"method":"batch","params":{"ops":[{"method":"step"},{"method":"batch","params":{"ops":[{"method":"step"}]}}]}}"#),
+        ("bad_params", r#"{"id":1,"method":"batch","params":{"ops":[{"method":"step","params":{"ticks":9}},{"method":"step","params":{"ticks":999999}}]}}"#),
+        ("stale_entity", r#"{"id":1,"method":"batch","params":{"ops":[{"method":"check","params":{"that":[{"path":"ticks","op":">","value":9}]}},{"method":"spawn","params":{"components":{}}},{"method":"reset"},{"method":"despawn","params":{"entities":["9v1"]}}]}}"#),
+        // Nine thousand ids fit no reply, which shows only after they are spawned.
+        ("limit", "{\"id\":1,\"method\":\"batch\",\"params\":{\"ops\":[${std.text.join([r#"{"method":"spawn","params":{"components":{},"count":1000}}"# for _ in 0..9], ",")}]}}"),
+        ("unknown_method", r#"{"id":1,"method":"batch","params":{"ops":[{"method":"despawn","params":{"entities":["0v1"]}},{"method":"nope"}]}}"#),
+    ]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = game()
+        for i in 0..8 { let _ = does(mut g, "snapshot", "{\"slot\":\"s$i\"}")? }
+        let before = mark(g)
+        for c in cases {
+            let reply = std.json.Value.parse(ask(mut g, c.1))?
+            assert "${text(reply, "error.data.kind")} for ${c.1}" == "${c.0} for ${c.1}"
+            assert at(reply, "error.data.example.method").is_str()
+            assert at(reply, "error.message").is_str()
+            assert mark(g) == before
+        }
+        assert file("x.png").is_none() && g.failed == false
+    }
+}
+
+test "set changes the fields it is given and nothing else" {
+    let steps = [
+        (r#"{"pet":{"name":"Rex","mode":{"Run":{"speed":2}}}}"#, r#"{"name":"Rex","mode":{"Run":{"speed":2.0}},"home":{"x":0.0,"y":0.5},"owner":null,"spots":[]}"#),
+        (r#"{"pet":{"home":{"x":4},"owner":"3v1"}}"#, r#"{"name":"Rex","mode":{"Run":{"speed":2.0}},"home":{"x":4.0,"y":0.5},"owner":"3v1","spots":[]}"#),
+        (r#"{"pet":{"mode":"Idle","spots":[{"x":1},{}],"owner":null}}"#, r#"{"name":"Rex","mode":"Idle","home":{"x":4.0,"y":0.5},"owner":null,"spots":[{"x":1.0,"y":0.5},{"x":0.0,"y":0.5}]}"#),
+        (r#"{"pos":{},"pet":{"name":"\u0022\n","spots":[]}}"#, r#"{"name":"\"\n","mode":"Idle","home":{"x":4.0,"y":0.5},"owner":null,"spots":[]}"#),
+    ]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = game()
+        for s in steps {
+            let _ = does(mut g, "set", "{\"entity\":\"1v1\",\"components\":${s.0}}")?
+            assert text(does(mut g, "query", r#"{"entities":["1v1"],"get":["pet"]}"#)?, "rows.0.pet") == s.1
+        }
+        let r = does(mut g, "resources", r#"{"set":{"best":{"y":9}}}"#)?
+        assert r.encode() == r#"{"ticks":0,"open":true,"best":{"x":0.0,"y":9.0}}"#
+        assert does(mut g, "resources", r#"{"path":"best.y"}"#)?.encode() == "9.0"
+        let _ = does(mut g, "step", r#"{"input":{"push":2}}"#)?
+        let _ = does(mut g, "step", r#"{"input":{"jump":true}}"#)?
+        assert g.sim.input == Input { push: 2.0, jump: true }
+    }
+}
+
+test "conditions compare numbers, words and what is missing" {
+    let cases = [
+        (r#"{"path":"ticks","op":"==","value":0}"#, true), (r#"{"path":"ticks","op":"==","value":0.0}"#, true), (r#"{"path":"ticks","op":"!=","value":0}"#, false),
+        (r#"{"path":"ticks","op":"<","value":1}"#, true), (r#"{"path":"ticks","op":"<","value":0}"#, false), (r#"{"path":"ticks","op":"<=","value":0}"#, true),
+        (r#"{"path":"ticks","op":">","value":-1}"#, true), (r#"{"path":"ticks","op":">=","value":1}"#, false), (r#"{"path":"open","op":"==","value":true}"#, true),
+        (r#"{"path":"open","op":"!=","value":true}"#, false), (r#"{"path":"best.y","op":">=","value":0.5}"#, true), (r#"{"path":"open","op":">","value":0}"#, false),
+        (r#"{"entity":"0v1","path":"pet.name","op":"==","value":"p\u0030"}"#, true), (r#"{"entity":"0v1","path":"pet.name","op":"==","value":"p1"}"#, false),
+        (r#"{"entity":"0v1","path":"pet.owner","op":"==","value":null}"#, true), (r#"{"entity":"0v1","path":"pet.spots.0.x","op":"==","value":null}"#, true),
+        (r#"{"entity":"0v1","path":"pos","op":"!=","value":null}"#, true), (r#"{"entity":"1v1","path":"pet","op":"==","value":null}"#, true), (r#"{"entity":"0v2","path":"pos.x","op":"==","value":null}"#, true),
+        (r#"{"count":{},"op":"==","value":5}"#, true), (r#"{"count":{"with":["pet"]},"op":"==","value":3}"#, true), (r#"{"count":{"with":["pos"],"without":["pet"]},"op":"==","value":2}"#, true),
+    ]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = game()
+        for c in cases {
+            let r = does(mut g, "check", "{\"that\":[${c.0}]}")?
+            assert "${c.0} is ${text(r, "pass")}" == "${c.0} is ${c.1}"
+        }
+        assert g.failed
+        // `until` looks before each tick, so it can stop at once and never runs one too many.
+        let r = does(mut g, "step", r#"{"ticks":9,"until":{"path":"ticks","op":">=","value":4}}"#)?
+        assert text(r, "ran") == "4" && text(r, "stopped") == "until" && list(r, "notes").len() == 4 && text(r, "notes.3.tick") == "3"
+        assert text(does(mut g, "step", r#"{"ticks":9,"until":{"path":"ticks","op":">=","value":4}}"#)?, "ran") == "0"
+        assert text(does(mut g, "step", r#"{"ticks":3}"#)?, "stopped") == "ticks" && g.sim.tick == 7
+    }
+}
+
+test "reset starts the same game again, and a long step counts the notes it has no room for" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = game()
+        let start = does(mut g, "reset", r#"{"seed":9}"#)?
+        for _ in 0..100 { g.sim.note("n".repeat(1000), sanguine.Entity.none(), 0.0) }
+        let r = does(mut g, "step", "{}")?
+        let shown = at(r, "notes").len()
+        assert shown > 20 && shown < 100 && at(r, "notes_dropped").as_u64() == .Some(101 - shown)
+        assert text(start, "seed") == "9" && does(mut g, "reset", "{}")? == start && does(mut g, "reset", r#"{"seed":8}"#)? != start
+    }
+}
+
+/// A random living entity's id, or one that never was.
+fn someone(g: sanguine.agent.Server<Parts, Res, Input>, mut r: std.rand.Rng) -> str {
+    let e = g.sim.world.next_entity(r.below(g.sim.world.len() + 1), 0, 0) ?? sanguine.Entity { index: 77, gen: 1 }
+    e.text()
+}
+
+/// A random change to the world, as a request that works. Entities in `spare` stay alive.
+fn meddle(mut g: sanguine.agent.Server<Parts, Res, Input>, mut r: std.rand.Rng, spare: Vec<str>) needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let who = someone(g, mut r)
+    if who == "77v1" { return }
+    let long = "n".repeat(r.below(3000))
+    let _ = match r.below(6) {
+        0 => does(mut g, "spawn", "{\"components\":{\"pos\":{\"x\":${r.below(9)}}},\"count\":${1 + r.below(3)}}")?,
+        1 => if spare.contains(who) { std.json.Value.Null } else { does(mut g, "despawn", "{\"entities\":[\"$who\"]}")? },
+        2 => does(mut g, "unset", "{\"entity\":\"$who\",\"components\":[\"pet\"]}")?,
+        3 => does(mut g, "set", "{\"entity\":\"$who\",\"components\":{\"pet\":{\"name\":\"$long\"}}}")?,
+        4 => does(mut g, "set", "{\"entity\":\"$who\",\"components\":{\"pos\":{\"y\":${r.below(9)}}}}")?,
+        _ => does(mut g, "resources", "{\"set\":{\"best\":{\"x\":${r.below(3)}}}}")?,
+    }
+}
+
+/// A game with enough in it to fill several pages, by rows and by bytes.
+fn crowd(mut r: std.rand.Rng) -> sanguine.agent.Server<Parts, Res, Input> needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let g = game()
+    for _ in 0..40 { let _ = does(mut g, "spawn", "{\"components\":{\"pet\":{\"name\":\"${"n".repeat(r.below(3000))}\"}}}")? }
+    for _ in 0..r.below(40) { meddle(mut g, mut r, [])? }
+    g
+}
+
+/// Every row of a paged method. With `spare`, the world changes between pages.
+fn all_rows(mut g: sanguine.agent.Server<Parts, Res, Input>, method: str, params: str, mut r: std.rand.Rng, spare: Option<Vec<str>>) -> Vec<std.json.Value> needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let rows: Vec<std.json.Value> = []
+    let after = ""
+    loop {
+        let limit = if r.below(3) == 0 { 500 } else { 1 + r.below(8) }
+        let page = does(mut g, method, "{\"limit\":$limit$params$after}")?
+        for row in list(page, "rows") { rows.push(row.clone()) }
+        if at(page, "next").is_null() { return rows }
+        after = ",\"after\":\"${text(page, "next")}\""
+        if spare is .Some(ids) { for _ in 0..r.below(6) { meddle(mut g, mut r, ids)? } }
+    }
+}
+
+test "pages show every entity that stays exactly once, whatever happens between them" (seed: u64) {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let g = crowd(mut r)?
+        let ids = [text(row, "entity") for row in all_rows(mut g, "query", "", mut r, .None)?]
+        assert ids.len() == g.sim.world.len()
+        let some = does(mut g, "query", r#"{"with":["pos"],"without":["pet"],"limit":500}"#)?
+        assert at(some, "total").as_u64() == .Some(at(some, "rows").len())
+        // Half of them may go; the rest only change.
+        let stay = [id.clone() for id in ids if r.below(2) == 0]
+        let seen = [text(row, "entity") for row in all_rows(mut g, "query", "", mut r, .Some(stay.clone()))?]
+        for id in stay { assert seen.contains(id) }
+        for id in seen { assert (seen.filter { x => x == id }).len() == 1 }
+        assert g.sim.world.sound()
+    }
+}
+
+/// The components of `row` that are not the same in `other`, as an object, or null for no row.
+fn only_new(row: std.json.Value, other: std.json.Value) -> str {
+    if row.is_null() { return "null" }
+    let cells = ["\"$name\":${text(row, name)}" for name in ["pos", "pet"] if !at(row, name).is_null() && (other.is_null() || at(row, name) != at(other, name))]
+    "{${std.text.join(cells, ",")}}"
+}
+
+test "diff finds exactly what a full look before and after finds" (seed: u64) {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let g = crowd(mut r)?
+        let start = does(mut g, "snapshot", r#"{"slot":"a"}"#)?
+        let old = all_rows(mut g, "query", "", mut r, .None)?
+        for _ in 0..r.below(30) { meddle(mut g, mut r, [])? }
+        let new = all_rows(mut g, "query", "", mut r, .None)?
+        let want: Vec<str> = []
+        for row in old {
+            let id = text(row, "entity")
+            let now = new.find { n => text(n, "entity") == id } ?? .Null
+            if row != now { want.push("$id ${only_new(row, now)} ${only_new(now, row)}") }
+        }
+        for row in new {
+            let id = text(row, "entity")
+            if !old.any({ o => text(o, "entity") == id }) { want.push("$id null ${only_new(row, .Null)}") }
+        }
+        let got = ["${text(d, "entity")} ${text(d, "before")} ${text(d, "after")}" for d in all_rows(mut g, "diff", r#","from":"a""#, mut r, .None)?]
+        want.sort()
+        got.sort()
+        assert got == want
+        assert does(mut g, "restore", r#"{"slot":"a"}"#)? == start
+        assert does(mut g, "diff", r#"{"from":"a"}"#)?.encode() == r#"{"rows":[]}"#
+    }
+}
+
+test "a save goes on like the original, and a damaged one is refused" (seed: u64) {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let g = game()
+        for _ in 0..r.below(20) { meddle(mut g, mut r, [])? }
+        let _ = does(mut g, "step", r#"{"ticks":3,"input":{"push":1.5}}"#)?
+        let saved = does(mut g, "save", r#"{"name":"a"}"#)?
+        let on = does(mut g, "step", r#"{"ticks":2,"hash":true}"#)?
+        let bytes = file("a.save") ?? []
+        assert does(mut g, "load", r#"{"name":"a"}"#)? == saved && does(mut g, "step", r#"{"ticks":2,"hash":true}"#)? == on
+        let before = mark(g)
+        for _ in 0..20 {
+            let hurt = bytes.clone()
+            if r.below(3) == 0 { hurt.truncate(r.below(bytes.len())) } else { let i = r.below(bytes.len()); hurt[i] ^= (1 + r.below(255)).to_u8() }
+            sanguine.agent.Files.write("b.save", hurt)?
+            assert text(std.json.Value.parse(ask(mut g, r#"{"id":1,"method":"load","params":{"name":"b"}}"#))?, "error.data.kind") == "io" && mark(g) == before
+        }
+    }
+}
+
+test "a batch does what its requests do one by one" {
+    let ops = [
+        ("spawn", r#"{"components":{"pos":{"x":3}},"count":2}"#), ("set", r#"{"entity":"5v1","components":{"pet":{"name":"new"}}}"#), ("step", r#"{"ticks":2,"input":{"push":1}}"#),
+        ("despawn", r#"{"entities":["0v1"]}"#), ("query", r#"{"with":["pet"]}"#), ("check", r#"{"that":[{"path":"ticks","op":"==","value":2}]}"#), ("hash", "{}"),
+    ]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let a = game()
+        let b = game()
+        let one_by_one = [does(mut a, op.0, op.1)?.encode() for op in ops]
+        let all = std.text.join(["{\"method\":\"${op.0}\",\"params\":${op.1}}" for op in ops], ",")
+        assert does(mut b, "batch", "{\"ops\":[$all]}")?.encode() == "{\"results\":[${std.text.join(one_by_one, ",")}]}" && mark(a) == mark(b)
+    }
+}
+
+fn bytes(s: str) -> Vec<u8> { let b: [u8] = s; b.to_vec() }
+
+test "no line can break the game or its replies" (seed: u64) {
+    let parts = ["{", "}", "[", "]", "\"", ",", ":", "null", "-1", "0", "1e999", "1e-60", "99999999999999999999", "18446744073709551615", "\\u0000", "\"0v1\"", "\"4294967295v4294967295\"", "\"pos\"", "NaN"]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let g = game()
+        let good = ["{\"id\":7,\"method\":\"${text(m, "method")}\",\"params\":${at(m, "params").encode().replace("60", "3")}}" for m in list(does(mut g, "hello", "{}")?, "methods")]
+        let refused: u64 = 0
+        for _ in 0..400 {
+            let line = bytes(good[r.below(good.len())])
+            if r.below(20) == 0 { line = [r.below(256).to_u8() for _ in 0..r.below(80)] }
+            for _ in 0..r.below(4) {
+                let i = r.below(line.len() + 1)
+                let j = i + r.below(std.num.min(12, line.len() - i + 1))
+                let new: Vec<u8> = match r.below(4) {
+                    0 => [],
+                    1 => [r.below(256).to_u8()],
+                    2 => bytes(parts[r.below(parts.len())]),
+                    _ => { let k = r.below(line.len() + 1); line[k..std.num.min(line.len(), k + 30)].to_vec() }
+                }
+                let rest = line[if r.below(2) == 0 { i } else { j }..].to_vec()
+                line.truncate(i)
+                line.append_move(new)
+                line.append_move(rest)
+            }
+            let before = mark(g)
+            let reply = ask(mut g, line)
+            assert reply.len() <= sanguine.agent.MAX_REPLY && reply.find("\n")? == reply.len() - 1
+            let v = std.json.Value.parse(reply)?
+            if (try std.json.Value.parse_bytes(line)) is .Ok(sent) {
+                assert at(v, "id") == (if at(sent, "id").as_u64().is_some() { at(sent, "id") } else { .Null })
+            }
+            let failed = at(v, "result").is_null()
+            assert failed != at(v, "error").is_null()
+            if failed { refused += 1; assert mark(g) == before }
+        }
+        // Neither all nonsense nor all well-formed.
+        assert refused > 40 && refused < 360 && g.sim.world.sound()
+    }
+}
+
+@derive(Copy, sanguine.Component)
+pub struct Mark {}
+@derive(Copy, sanguine.Component)
+pub enum Cloth { Silk, Wool { thick: f32, worn: f32 = 0.5 } }
+/// Holds what JSON cannot say, or leaves out.
+@derive(sanguine.Component)
+pub struct Bag {
+    pub cloth: Cloth, pub items: Map<str, u32> = Map.new(), pub reach: f32 = std.f32.INFINITY, pub weight: f32 = 1.0,
+    @std.Json(omit_empty) pub notes: Vec<str> = [],
+}
+@derive(sanguine.Table, sanguine.Component)
+pub struct OddParts { pub mark: Vec<Mark> = [], pub bag: Vec<Bag> = [], pub hp: Vec<f32> = [] }
+
+/// A pool that shows JSON only its size, as one of a million particles would.
+@derive(Eq, Show, Default, bind.Pack)
+pub struct Pool { pub items: Vec<u32> = [7, 7, 7] }
+impl std.Json for Pool {
+    fn to_json(p: Pool, mut out: [u8], mut at: u64) { std.Json.to_json(p.items.len(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Pool fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Pool fails { std.json.Bad } { let _: u64 = std.Json.from_json_at(bytes, mut at, depth)?; Pool { items: [] } }
+    fn absent() -> Pool fails { std.json.Bad } { Pool {} }
+}
+
+fn board() -> Vec<u8> { [1u8 for _ in 0..40_000] }
+
+@derive(sanguine.Component)
+pub struct OddRes { pub board: Vec<u8> = board(), pub pool: Pool = Pool {}, pub big: u64 = 18_446_744_073_709_551_615, pub low: i64 = -9_007_199_254_740_993, pub turn: u32 = 0 }
+impl Default for OddRes { fn default() -> OddRes { OddRes {} } }
+
+fn odd() -> sanguine.agent.Server<OddParts, OddRes, Input> {
+    let setup: fn(mut sanguine.Sim<OddParts, OddRes, Input>) -> () = { mut s => let _ = s.world.spawn(OddParts { mark: [Mark {}], bag: [Bag { cloth: .Silk, notes: ["a"] }], hp: [1.0] }) }
+    sanguine.agent.Server.new<OddParts, OddRes, Input>("odd", setup, { _, _ => {} })
+}
+
+fn said(v: std.json.Value) -> str { v.as_str() ?? v.encode() }
+
+/// The `result` or else the `error.message` of a request to the odd game.
+fn try_odd(mut g: sanguine.agent.Server<OddParts, OddRes, Input>, method: str, params: str) -> std.json.Value needs { std.tasks.Tasks, sanguine.agent.Files } fails { std.json.Bad } {
+    let out = std.json.Writer.new()
+    g.answer("{\"id\":1,\"method\":\"$method\",\"params\":$params}", mut out, { mut s => s.res.turn += 1 })
+    let reply = out.finish()
+    assert reply.len() <= sanguine.agent.MAX_REPLY
+    let v = std.json.Value.parse(reply)?
+    if v.get_view("result").is_some() { at(v, "result") } else { at(v, "error.message") }
+}
+
+test "set leaves alone what it is not given, even what JSON cannot say" {
+    let steps = [
+        (r#"{"weight":2}"#, r#"{"cloth":"Silk","items":{},"reach":null,"weight":2.0,"notes":["a"]}"#),
+        (r#"{"items":{"gold":5,"wood":3},"cloth":{"Wool":{"thick":1}}}"#, r#"{"cloth":{"Wool":{"thick":1.0,"worn":0.5}},"items":{"gold":5,"wood":3},"reach":null,"weight":2.0,"notes":["a"]}"#),
+        (r#"{"items":{"iron":2},"notes":[]}"#, r#"{"cloth":{"Wool":{"thick":1.0,"worn":0.5}},"items":{"iron":2},"reach":null,"weight":2.0}"#),
+    ]
+    let refused = [
+        (r#"{"bag":{"cloth":{"Wool":{"thick":1,"thin":2}}}}"#, "bag.cloth: no field `Wool.thin`; it reads as {\"Wool\":{\"thick\":1.0,\"worn\":0.5}}"),
+        (r#"{"bag":{"cloth":{"Wool":{}}}}"#, "bag.cloth: field `thick`: required, a f32"), (r#"{"bag":{"weight":"2"}}"#, "bag.weight: expected f32, got \"2\""),
+        (r#"{"bag":[]}"#, "bag: expected {cloth: 'Silk' | {Wool: {thick: f32, worn: f32}}, items: {[name]: u32}, reach: f32, weight: f32, notes: str[]}"),
+        (r#"{"mark":{"x":1}}"#, "mark: no field `x`; it is {}"), (r#"{"hp":null}"#, "hp: expected f32, got null"),
+    ]
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = odd()
+        for s in steps {
+            let _ = try_odd(mut g, "set", "{\"entity\":\"0v1\",\"components\":{\"bag\":${s.0}}}")?
+            assert text(try_odd(mut g, "query", r#"{"get":["bag"]}"#)?, "rows.0.bag") == s.1
+        }
+        g.sim.world.each(0) { mut t, _ => assert t.bag[0].reach == std.f32.INFINITY }
+        for r in refused { assert said(try_odd(mut g, "set", "{\"entity\":\"0v1\",\"components\":${r.0}}")?) == r.1 }
+        assert said(try_odd(mut g, "spawn", r#"{"components":{"bag":{}}}"#)?) == "bag: field `cloth`: required, a Cloth"
+        // What `schema` shows as an example has to work, though JSON cannot say the default `reach`.
+        assert text(try_odd(mut g, "schema", "{}")?, "components.1.example") == r#"{"cloth":"Silk"}"#
+    }
+}
+
+test "resources too long to show can still be changed, compared and read in parts" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = odd()
+        let methods = list(try_odd(mut g, "hello", "{}")?, "methods")
+        for m in methods { assert !try_odd(mut g, text(m, "method"), at(m, "params").encode())?.is_str() }
+        assert methods.len() == 19 && try_odd(mut g, "reset", "{}")?.is_object()
+        let _ = try_odd(mut g, "snapshot", r#"{"slot":"a"}"#)?
+        assert said(try_odd(mut g, "resources", r#"{"set":{"turn":5},"path":"turn"}"#)?) == "5"
+        assert g.sim.res == OddRes { turn: 5 }
+        assert said(try_odd(mut g, "resources", r#"{"set":{"turn":6}}"#)?).starts_with("the reply would take more")
+        assert g.sim.res.turn == 5 && said(try_odd(mut g, "resources", r#"{"path":"board.39999"}"#)?) == "1"
+        assert said(try_odd(mut g, "resources", r#"{"set":{"turn":-1}}"#)?) == "set.turn: expected u32, got -1"
+        assert said(try_odd(mut g, "diff", r#"{"from":"a"}"#)?) == r#"{"resources":true,"rows":[]}"#
+        // As `f64`, the numbers in the first two would be equal.
+        let that = r#"{"path":"big","op":">","value":18446744073709551614},{"path":"low","op":"<","value":-9007199254740992},{"path":"big","op":">","value":-1}"#
+        assert text(try_odd(mut g, "check", "{\"that\":[$that]}")?, "pass") == "true"
+    }
+}
+
+test "an entity too long for a page is refused by name, and the others can still be read" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = odd()
+        let _ = g.sim.world.spawn(OddParts { bag: [Bag { cloth: .Silk, notes: ["n".repeat(40_000)] }], hp: [2.0] })
+        let _ = g.sim.world.spawn(OddParts { hp: [3.0] })
+        // The refusal tells how to see all the others, and following it does.
+        assert said(try_odd(mut g, "query", "{}")?) == "entity 1v1 alone takes 40099 bytes. See it with fewer components; those before it with `limit` 1; those after it with `after` 1v1"
+        assert text(try_odd(mut g, "query", r#"{"limit":1}"#)?, "next") == "0v1"
+        assert said(try_odd(mut g, "query", r#"{"after":"0v1"}"#)?) == "entity 1v1 alone takes 40098 bytes. See it with fewer components; those after it with `after` 1v1"
+        assert text(try_odd(mut g, "query", r#"{"after":"1v1"}"#)?, "rows.0.hp") == "3.0" && list(try_odd(mut g, "query", r#"{"get":["hp"]}"#)?, "rows").len() == 3
+        assert text(try_odd(mut g, "query", r#"{"entities":["1v1"]}"#)?, "rows.0.hp") == "2.0"
+    }
+}
+
+test "diff shows a change that JSON cannot" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = odd()
+        let _ = try_odd(mut g, "snapshot", r#"{"slot":"a"}"#)?
+        g.sim.world.each(0) { mut t, _ => t.bag[0].reach = std.f32.NEG_INFINITY }
+        assert list(try_odd(mut g, "diff", r#"{"from":"a"}"#)?, "rows").len() == 1
+        // A component that came along with a change to another one, and whose JSON is `null`.
+        let _ = try_odd(mut g, "unset", r#"{"entity":"0v1","components":["hp","bag"]}"#)?
+        let _ = try_odd(mut g, "snapshot", r#"{"slot":"a"}"#)?
+        let e = std.json.decode<sanguine.Entity>("\"0v1\"")?
+        let _ = g.sim.world.insert(e, OddParts { bag: [Bag { cloth: .Silk }], hp: [std.f32.INFINITY] })
+        assert at(try_odd(mut g, "diff", r#"{"from":"a"}"#)?, "rows.0.after").encode() == r#"{"bag":{"cloth":"Silk","items":{},"reach":null,"weight":1.0},"hp":null}"#
+    }
+}
+
+test "a save of a big world loads, and a world has an end" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        // More bytes than `bind.reader` takes, then more components without fields.
+        let note = "n".repeat(4000)
+        for (n, parts) in [(4500u64, OddParts { bag: [Bag { cloth: .Silk, notes: [note] }] }), (999_000, OddParts { mark: [Mark {}] })] {
+            let g = odd()
+            for _ in 0..n { let _ = g.sim.world.spawn(parts.clone()) }
+            let saved = try_odd(mut g, "save", r#"{"name":"a"}"#)?
+            assert saved.is_object() && try_odd(mut g, "load", r#"{"name":"a"}"#)? == saved
+            // Now one more than a million, and then exactly a million.
+            assert said(try_odd(mut g, "spawn", r#"{"components":{},"count":1000}"#)?).starts_with("at most 1000000 entities") == (n == 999_000)
+            assert try_odd(mut g, "spawn", r#"{"components":{},"count":999}"#)?.is_object()
+        }
+    }
+}

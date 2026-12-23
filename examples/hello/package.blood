@@ -1,0 +1,7 @@
+/// `hello`: the smallest whole game, and the one the agent protocol is tested with.
+Package {
+    name: "hello"
+    entry: "hello.main"
+    test_caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine" }, Dep { name: "serve", caps: [.Stdio, .Fs, .Env, .Scheduler] }]
+}

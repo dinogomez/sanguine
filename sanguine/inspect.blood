@@ -1,0 +1,145 @@
+/// Reading and writing a world as JSON, by component name. Everything here works on the live
+/// types, so nothing has to be registered or described by hand.
+namespace sanguine
+
+/// Why a request from outside was turned down: a stable `kind` to branch on, words for a person,
+/// and `see`, the method whose example shows what to send instead (empty: the one just tried).
+pub struct Refusal { pub kind: str, pub message: str, pub see: str = "" }
+
+/// The JSON given for one component may take this many bytes. With a limit on entities it bounds
+/// how much memory an outsider can fill.
+pub const MAX_CELL: u64 = 4096
+
+/// An example longer than this is cut to what cannot be left out.
+priv const MAX_EXAMPLE: u64 = 512
+
+/// The first living entity in slot `from` or later that has every component in `want` and none in
+/// `not`. Slot order never changes, so a walk by slot meets everything that stays alive exactly
+/// once, whatever is spawned, despawned or changed on the way.
+pub fn World.next_entity<T>(w: World<T>, from: u64, want: u64, not: u64) -> Option<Entity> {
+    for i in from..w.entities.slots.len() {
+        let s = w.entities.slots[i]
+        if !s.live { continue }
+        let mask = w.archetypes[s.table.to_u64()].mask
+        if mask & want == want && mask & not == 0 { return .Some(Entity { index: i.to_u32(), gen: s.gen }) }
+    }
+    .None
+}
+
+/// How many entities have every component in `want` and none in `not`.
+pub fn World.count_without<T>(w: World<T>, want: u64, not: u64) -> u64 {
+    let n: u64 = 0
+    for a in w.archetypes { if a.mask & want == want && a.mask & not == 0 { n += a.rows } }
+    n
+}
+
+/// One bit for each of the columns called `names`.
+pub fn bits_of(columns: Vec<Column>, names: Vec<str>) -> u64 fails { Refusal } {
+    let bits: u64 = 0
+    for name in names { bits |= columns[column_of(columns, name)?].bit }
+    bits
+}
+
+/// The index of the column called `name`.
+pub fn column_of(columns: Vec<Column>, name: str) -> u64 fails { Refusal } {
+    let .Some(i) = columns.find_index { c => c.name == name } else {
+        let known = std.text.join([c.name.clone() for c in columns], ", ")
+        fail Refusal { kind: "unknown_component", message: "no component `${clip(name)}`; there are: ${known}", see: "schema" }
+    }
+    i
+}
+
+/// The first bytes of a name or value someone sent: enough to recognise it by, never too much for
+/// a message.
+pub fn clip(s: str) -> str { if s.len() <= 200 { s.clone() } else { "${s[0..s.floor_char_boundary(200)]}..." } }
+
+/// Adds to the object `out` has open one field for each component of `e` that is in `show`.
+pub fn World.write_parts<T: Columns>(w: World<T>, columns: Vec<Column>, e: Entity, show: u64, mut out: std.json.Writer) {
+    let mask = w.mask(e) & show
+    let _ = w.get(e, 0) { t, row =>
+        for i in 0..columns.len() {
+            if mask & columns[i].bit == 0 { continue }
+            out.key(columns[i].name)
+            put_json(mut out, cell_json(t, i, row))
+        }
+    }
+}
+
+/// One component of an entity as JSON, or `null` if it is not there.
+pub fn World.cell<T: Columns>(w: World<T>, columns: Vec<Column>, e: Entity, column: u64) -> str {
+    w.get(e, columns[column].bit) { t, row => cell_json(t, column, row) } ?? "null"
+}
+
+priv fn cell_json<T: Columns>(t: T, column: u64, row: u64) -> str {
+    let small = [0u8; 256]
+    let need: u64 = 0
+    Columns.write_cell(t, column, row, mut small, mut need)
+    if need <= 256 { return std.text.from_utf8_slice(small[0..need]) ?? "null" }
+    let big = [0u8 for _ in 0..need]
+    let at: u64 = 0
+    Columns.write_cell(t, column, row, mut big, mut at)
+    std.text.from_utf8(big) ?? "null"
+}
+
+/// Writes JSON that an encoder has just produced.
+pub fn put_json(mut out: std.json.Writer, json: str) {
+    try { out.raw(json)? } catch { std.json.Bad { .. } => out.null() }
+}
+
+/// Lays `{"pos":{"x":1},"vel":{}}` over `row`, a table of one row or none, for `World.spawn` and
+/// `World.insert`. A field left out keeps its value or, in a new component, takes its default.
+pub fn read_parts<T: Columns>(columns: Vec<Column>, json: str, move row: T) -> T fails { Refusal } {
+    let seen: u64 = 0
+    let all = std.json.Cursor.new(json)
+    try {
+        while all.next_field()? is .Some(f) {
+            let name = f.key_str()?
+            let i = column_of(columns, name)?
+            let size = f.value.raw()?.len
+            if seen & columns[i].bit != 0 { fail Refusal { kind: "bad_params", message: "$name: given twice" } }
+            if size > MAX_CELL { fail Refusal { kind: "limit", message: "$name: a component may take ${MAX_CELL} bytes of JSON, this one takes $size" } }
+            seen |= columns[i].bit
+            Columns.patch_cell(mut row, i, f.value, name)?
+        }
+    } catch {
+        std.json.Bad { .. } => fail Refusal { kind: "bad_params", message: "components: expected an object of components by name" },
+        _ => ?,
+    }
+    row
+}
+
+/// A copy of `old` with the fields that `json` names changed. `name` is what a refusal calls it.
+pub fn patched<C: Inspect + Clone + std.Storable>(name: str, old: C, json: str) -> C fails { Refusal } {
+    let new = old.clone()
+    Inspect.patch(mut new, std.json.Cursor.new(json), name)?
+    new
+}
+
+/// What was wrong with `src`, naming the field and quoting the value at fault.
+pub fn explain(b: std.json.Bad, src: [u8]) -> str {
+    let place = if b.field is .Some(f) { "field `${clip(f)}`: " } else { "" }
+    if b.expected == "a known field" { return "${place}no such field" }
+    if b.expected == "a unique field" { return "${place}given twice" }
+    if b.found is .Missing { return "${place}required, a ${b.expected}" }
+    let at = b.at
+    let got = std.json.raw_value_at(src, mut at, 0) ?? "text that is not JSON"
+    "${place}expected ${b.expected}, got ${clip(got)}"
+}
+
+/// An example of a component: its defaults, and a zero for each field that has none. Only those
+/// zeros, if the whole is long or, with an infinity in it, would not read back.
+pub fn example_cell<T: Columns>(c: Column, column: u64) -> str {
+    let text = c.least.clone()
+    for _ in 0..2 {
+        let t = Columns.empty<T>()
+        try { Columns.patch_cell(mut t, column, std.json.Cursor.new(text), c.name)? } catch { Refusal { .. } => return c.least.clone() }
+        text = cell_json(t, column, 0)
+    }
+    if text.len() > MAX_EXAMPLE { c.least.clone() } else { text }
+}
+
+/// `example_cell` for a type with a default, to be laid over a value: `{}` at worst.
+pub fn example_of<C: Default + std.Json>() -> str {
+    let text = std.json.encode(Default.default<C>())
+    if text.len() <= MAX_EXAMPLE && (try std.json.decode<C>(text)) is .Ok(_) { text } else { "{}" }
+}

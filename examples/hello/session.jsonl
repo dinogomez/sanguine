@@ -1,0 +1,13 @@
+{"id":1,"method":"hello"}
+{"id":2,"method":"schema"}
+{"id":3,"method":"query","params":{"get":["pos"]}}
+{"id":4,"method":"snapshot","params":{"slot":"start"}}
+{"id":5,"method":"step","params":{"ticks":600,"input":{"wind":1},"until":{"path":"bounces","op":">=","value":3},"hash":true}}
+{"id":6,"method":"check","params":{"that":[{"entity":"0v1","path":"pos.at.0","op":">","value":-2},{"count":{"with":["ball"]},"op":"==","value":3}]}}
+{"id":7,"method":"diff","params":{"from":"start","limit":1}}
+{"id":8,"method":"set","params":{"entity":"0v1","components":{"ball":{"colour":"red"}}}}
+{"id":9,"method":"set","params":{"entity":"0v1","components":{"ball":{"color":{"g":0,"b":0}}}}}
+{"id":10,"method":"batch","params":{"ops":[{"method":"spawn","params":{"components":{"pos":{"at":[0,9,0]},"vel":{},"ball":{"radius":1}}}},{"method":"step","params":{"ticks":60}}]}}
+{"id":11,"method":"restore","params":{"slot":"start"}}
+{"id":12,"method":"step","params":{"ticks":600,"input":{"wind":1},"until":{"path":"bounces","op":">=","value":3},"hash":true}}
+{"id":13,"method":"save","params":{"name":"three-bounces"}}

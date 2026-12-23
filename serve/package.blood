@@ -1,0 +1,7 @@
+/// `serve`: lets an agent or a script play a game over stdin and stdout. The only part of the
+/// engine that touches the outside world.
+Package {
+    name: "serve"
+    caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine" }]
+}

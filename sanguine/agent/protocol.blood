@@ -1,0 +1,123 @@
+/// The agent protocol: one JSON request per line in, one JSON reply per line out, in order. It is
+/// a pure function of the lines so far, so a file of requests is a replay and a test. `hello` and
+/// `schema` tell a newcomer everything else.
+namespace sanguine.agent
+
+pub const PROTOCOL: u64 = 1
+/// The longest line `Server.answer` is meant for, in bytes; the driver enforces it.
+pub const MAX_LINE: u64 = 1_048_576
+/// No reply is longer, line end included.
+pub const MAX_REPLY: u64 = 65_536
+priv const MAX_TICKS: u64 = 1_000_000
+priv const MAX_SPAWN: u64 = 1000
+priv const MAX_ENTITIES: u64 = 1_000_000
+priv const MAX_ROWS: u64 = 500
+priv const MAX_SLOTS: u64 = 8
+priv const MAX_SIDE: u64 = 2048
+priv const MAX_BATCH: u64 = 100
+/// The largest id every JSON reader keeps exact.
+priv const MAX_ID: u64 = 9_007_199_254_740_991
+/// A list of rows stops growing here and leaves the rest for the next page.
+priv const PAGE: u64 = MAX_REPLY / 2
+/// The most bytes one row may take, so that a full page and one more row still fit in a reply.
+priv const MAX_ROW: u64 = PAGE - 1024
+
+/// Where pictures and saves go. `file` is always a plain name with a fixed ending.
+pub service Files {
+    fn write(file: str, bytes: [u8]) fails { FileError }
+    fn read(file: str) -> Vec<u8> fails { FileError }
+}
+pub struct FileError { pub why: str }
+
+/// One entry of `hello`; `params` is an example that works.
+@derive(std.Json)
+priv struct Method { method: str, does: str, @std.Json(raw: true) params: str, not_in_batch: bool = false }
+
+/// Every method. `<C>`, `<V>` and `<P>` stand for the game's first component, an example of it and
+/// the path of its first field; `<R>` and `<Q>` for an example of the resources and such a path.
+/// What touches files or slots cannot be in a batch, because a batch that fails must be able to
+/// undo everything.
+priv fn methods() -> Vec<Method> {
+    [
+        Method { method: "hello", does: "this overview", params: "{}" },
+        Method { method: "schema", does: "the type of every component, the resources and the input, each with an example", params: "{}" },
+        Method { method: "reset", does: "start again at tick 0 from a seed (left out: the one in use); slots stay", params: r#"{"seed":7}"# },
+        Method { method: "spawn", does: "add `count` equal entities; a field left out takes its default", params: r#"{"components":{"<C>":<V>},"count":1}"# },
+        Method { method: "set", does: "give an entity components or change them; a field left out keeps its value, but a list, a map or an enum is replaced whole", params: r#"{"entity":"0v1","components":{"<C>":<V>}}"# },
+        Method { method: "unset", does: "take components off an entity", params: r#"{"entity":"0v1","components":["<C>"]}"# },
+        Method { method: "despawn", does: "remove entities", params: r#"{"entities":["0v1"]}"# },
+        Method { method: "query", does: "entities that have all of `get` and `with` and none of `without`, showing `get` (left out: everything). `next`, if present, is the `after` that continues; an entity that lives and matches throughout is seen exactly once, whatever changes between pages. `entities` asks for some by id instead", params: r#"{"get":["<C>"],"with":[],"without":[],"limit":50}"# },
+        Method { method: "step", does: "run `ticks` ticks (left out: 1). `input` changes the player's input, which then holds. `until` stops as soon as a condition (see `check`) is true. `notes` in the reply is what the game reported", params: r#"{"ticks":60,"until":{"count":{"with":["<C>"]},"op":"==","value":0},"hash":true}"# },
+        Method { method: "check", does: "test conditions: what an entity's or, with no `entity`, the resources' `path` holds, or a `count` of the entities `with` and `without` some components. `op` is one of == != < <= > >=. A value that is not there, NaN or infinite is null", params: r#"{"that":[{"entity":"0v1","path":"<P>","op":"!=","value":null},{"count":{"with":["<C>"]},"op":">=","value":1}]}"# },
+        Method { method: "resources", does: "the game's own state outside entities, or what is at `path` in it. `set` first changes the fields it names, like the method `set`", params: r#"{"set":<R>,"path":"<Q>"}"# },
+        Method { method: "hash", does: "a fingerprint of the whole state: equal hashes, equal futures", params: "{}" },
+        Method { method: "snapshot", does: "keep a copy of the state in a slot, in memory", params: r#"{"slot":"a"}"#, not_in_batch: true },
+        Method { method: "restore", does: "go back to the copy in a slot", params: r#"{"slot":"a"}"# },
+        Method { method: "diff", does: "what differs now from a slot, entity by entity; `before` or `after` is null for one that was not there. `resources` is true if they differ but are too long to show. Pages like `query`", params: r#"{"from":"a","limit":50}"# },
+        Method { method: "render", does: "draw the scene. With `name`, write `name`.png to the --out directory; `pick` tells which entity is at a pixel; `camera` changes fields of the game's camera", params: r#"{"name":"view","width":320,"height":240,"pick":{"x":160,"y":120}}"#, not_in_batch: true },
+        Method { method: "save", does: "write the whole game to `name`.save in the --out directory", params: r#"{"name":"a"}"#, not_in_batch: true },
+        Method { method: "load", does: "continue from `name`.save", params: r#"{"name":"a"}"#, not_in_batch: true },
+        Method { method: "batch", does: "run several requests as one: if any is refused, none of them happened", params: r#"{"ops":[{"method":"spawn","params":{"components":{"<C>":<V>}}},{"method":"step"}]}"#, not_in_batch: true },
+    ]
+}
+
+priv const KINDS: [(str, str); 8] = [
+    ("bad_line", "the line is not a request; send one JSON object with `id` and `method`"),
+    ("unknown_method", "pick a method from `hello`"),
+    ("bad_params", "fix what the message names; the example works"),
+    ("unknown_component", "pick a component from `schema`"),
+    ("stale_entity", "the entity is gone; `query` for living ones"),
+    ("no_slot", "`snapshot` to that slot first"),
+    ("limit", "ask for less at once; `hello` lists the limits"),
+    ("io", "the file could not be written or read, or is not a save of this game"),
+]
+priv const LIMITS: [(str, u64); 10] = [
+    ("line_bytes", MAX_LINE), ("reply_bytes", MAX_REPLY), ("ticks_per_line", MAX_TICKS), ("spawn_count", MAX_SPAWN),
+    ("entities", MAX_ENTITIES), ("component_bytes", sanguine.MAX_CELL), ("rows", MAX_ROWS), ("slots", MAX_SLOTS),
+    ("picture_side", MAX_SIDE), ("batch_ops", MAX_BATCH),
+]
+priv const ABOUT: str = "Send one JSON object per line: {\"id\":1,\"method\":\"step\",\"params\":{\"ticks\":60}}. Each gets one reply line, in order: `result`, or `error` with a stable `data.kind` and an example that works. A refused request changes nothing. Time only passes in `step`. Closing the input ends the game."
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Request { jsonrpc: str = "2.0", id: u64, method: str, @std.Json(raw: true) params: str = "{}" }
+@derive(Copy, std.Json) @std.Json(deny_unknown_fields)
+priv struct Nothing {}
+@derive(Copy, std.Json) @std.Json(deny_unknown_fields)
+priv struct Reset { seed: Option<u64> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Spawn { @std.Json(raw: true) components: str, count: u64 = 1 }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Set { entity: sanguine.Entity, @std.Json(raw: true) components: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Unset { entity: sanguine.Entity, components: Vec<str> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Despawn { entities: Vec<sanguine.Entity> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Query {
+    get: Option<Vec<str>>, with: Vec<str> = [], without: Vec<str> = [],
+    entities: Option<Vec<sanguine.Entity>>, limit: u64 = 50, after: Option<sanguine.Entity>,
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Step { ticks: u64 = 1, @std.Json(raw: true) input: str = "{}", until: Option<Condition>, hash: bool = false }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Check { that: Vec<Condition> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Count { with: Vec<str> = [], without: Vec<str> = [] }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Condition { entity: Option<sanguine.Entity>, path: str = "", count: Option<Count>, op: str, @std.Json(raw: true) value: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Resources { @std.Json(raw: true) set: str = "{}", path: str = "" }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Slot { slot: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Diff { from: str, limit: u64 = 50, after: Option<sanguine.Entity> }
+@derive(Copy, std.Json) @std.Json(deny_unknown_fields)
+priv struct Pixel { x: u32, y: u32 }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Render { width: u32 = 512, height: u32 = 512, @std.Json(raw: true) camera: str = "{}", name: Option<str>, pick: Option<Pixel> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct File { name: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Op { method: str, @std.Json(raw: true) params: str = "{}" }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Batch { ops: Vec<Op> }

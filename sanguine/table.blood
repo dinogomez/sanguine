@@ -4,7 +4,10 @@ namespace sanguine
 @derive(Component)
 pub struct Column {
     pub name: str,
-    pub type_name: str,
+    /// What its JSON looks like, as `Inspect.shape` tells.
+    pub shape: str,
+    /// The least JSON that reads as one: a zero for each field that has no default.
+    pub least: str,
     pub bit: u64,
     pub bytes: u64,
 }
@@ -17,9 +20,9 @@ pub struct Column {
     outputs: ["struct {T}.Bits", "fn {T}.bits", "impl sanguine.Columns for {T}"],
     uses: [
         std.Vec, std.Vec.len, sanguine.Columns, sanguine.Column,
-        sanguine.internal.column, sanguine.internal.append, sanguine.internal.append_rows,
+        sanguine.internal.column, sanguine.internal.own_column, sanguine.internal.append, sanguine.internal.append_rows,
         sanguine.internal.take_cell, sanguine.internal.put_cell, sanguine.internal.copy_cell,
-        sanguine.internal.write_cell, sanguine.internal.read_cell,
+        sanguine.internal.write_cell, sanguine.internal.patch_cell, sanguine.internal.set_cell,
     ],
 )
 pub trait Table {}
@@ -46,6 +49,6 @@ pub trait Columns {
     fn columns() -> Vec<Column>
     /// Writes one cell as JSON.
     fn write_cell(t: Self, column: u64, row: u64, mut out: [u8], mut at: u64)
-    /// Appends one cell read from JSON.
-    fn read_cell(mut t: Self, column: u64, bytes: [u8], mut at: u64) fails { std.json.Bad }
+    /// Changes the cell in row 0 as `Inspect.patch` does, or reads a whole one if `t` has none.
+    fn patch_cell(mut t: Self, column: u64, json: std.json.Cursor, path: str) fails { Refusal }
 }

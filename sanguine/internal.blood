@@ -1,8 +1,12 @@
-/// What `@derive(sanguine.Table)` calls, once per column. Not for use by hand.
+/// What derived code calls, once per column or field. Not for use by hand.
 namespace sanguine.internal
 
-pub fn column<C>(name: str, type_name: str, bit: u64) -> sanguine.Column {
-    sanguine.Column { name: name.clone(), type_name: type_name.clone(), bit, bytes: std.mem.size_of<C>() }
+pub fn column<C>(name: str, shape: str, least: str, bit: u64) -> sanguine.Column {
+    sanguine.Column { name: name.clone(), shape: shape.clone(), least: least.clone(), bit, bytes: std.mem.size_of<C>() }
+}
+
+pub fn own_column<C: sanguine.Inspect>(name: str, least: str, bit: u64) -> sanguine.Column {
+    column<C>(name, sanguine.Inspect.shape<C>(), least, bit)
 }
 
 @inline
@@ -42,7 +46,86 @@ pub fn write_cell<C: std.Json>(col: Vec<C>, row: u64, mut out: [u8], mut at: u64
     std.Json.to_json(col[row], mut out, mut at)
 }
 
-pub fn read_cell<C: std.Json>(mut col: Vec<C>, bytes: [u8], mut at: u64) fails { std.json.Bad } {
-    let cell: C = std.Json.from_json(bytes, mut at)?
+pub fn patch_cell<C: std.Json + sanguine.Inspect>(mut col: Vec<C>, json: std.json.Cursor, path: str) fails { sanguine.Refusal } {
+    if col.is_empty() { col.push(read(json, path)?) }
+    // Even a new cell, for this is what refuses a field that is not there.
+    sanguine.Inspect.patch(mut col[0], json, path)?
+}
+
+pub fn set_cell<C: std.Json>(mut col: Vec<C>, json: std.json.Cursor, path: str) fails { sanguine.Refusal } {
+    let cell: C = whole(json, path)?
+    col.clear()
     col.push(move cell)
+}
+
+pub fn patch_field<F: sanguine.Inspect>(mut x: F, json: std.json.Cursor, path: str, name: str) fails { sanguine.Refusal } {
+    if field(json, name) is .Some(value) { sanguine.Inspect.patch(mut x, value, "$path.$name")? }
+}
+
+pub fn set_field<F: std.Json>(mut x: F, json: std.json.Cursor, path: str, name: str) fails { sanguine.Refusal } {
+    if field(json, name) is .Some(value) { x = whole(value, "$path.$name")? }
+}
+
+/// For a field whose type has a rule: the new value, not checked yet, or else `old`.
+pub fn ruled_field<F: std.Json + Clone>(old: F, json: std.json.Cursor, path: str, name: str) -> F fails { sanguine.Refusal } {
+    if field(json, name) is .Some(value) { whole(value, "$path.$name")? } else { old.clone() }
+}
+
+pub fn broken(path: str, name: str, rule: str) -> sanguine.Refusal { bad("$path.$name", "expected $rule") }
+
+priv fn field(json: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { json.get_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+/// Refuses what is not an object, and a field that is not in `known` or comes twice.
+pub fn only(json: std.json.Cursor, path: str, known: Vec<str>, shape: str) fails { sanguine.Refusal } {
+    let fields = json
+    let seen: Vec<str> = []
+    try {
+        while fields.next_field()? is .Some(f) {
+            let name = f.key_str()?
+            if !known.contains(name) { fail bad(path, "no field `${sanguine.clip(name)}`; it is ${sanguine.clip(shape)}") }
+            if seen.contains(name) { fail bad(path, "field `$name` given twice") }
+            seen.push(move name)
+        }
+    } catch { std.json.Bad { .. } => fail bad(path, "expected ${sanguine.clip(shape)}"), _ => ? }
+}
+
+/// Reads a whole value, and refuses one with a field that its type does not have.
+pub fn whole<C: std.Json>(json: std.json.Cursor, path: str) -> C fails { sanguine.Refusal } {
+    let x: C = read(json, path)?
+    let kept = std.json.encode(x)
+    let extra = try { stray(json, std.json.Cursor.new(kept))? } catch { std.json.Bad { .. } => .None }
+    if extra is .Some(name) { fail bad(path, "no field `${sanguine.clip(name)}`; it reads as ${sanguine.clip(kept)}") }
+    x
+}
+
+priv fn read<C: std.Json>(json: std.json.Cursor, path: str) -> C fails { sanguine.Refusal } {
+    let text: [u8] = try { json.raw()? } catch { std.json.Bad { .. } => fail bad(path, "expected JSON") }
+    try { std.json.decode_bytes<C>(text)? } catch { b => fail bad(path, sanguine.explain(b, text)) }
+}
+
+priv fn bad(path: str, why: str) -> sanguine.Refusal { sanguine.Refusal { kind: "bad_params", message: "$path: $why" } }
+
+/// The first field in `given` that is missing from `kept`, at any depth.
+priv fn stray(given: std.json.Cursor, kept: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    let g = given
+    let k = kept
+    match given.kind()? {
+        .Object => {
+            let known: std.BTreeMap<str, str> = std.BTreeMap.new()
+            while k.next_field()? is .Some(f) { known.insert(f.key_str()?, std.text.from_utf8_lossy(f.value.raw()?)) }
+            while g.next_field()? is .Some(f) {
+                let name = f.key_str()?
+                let .Some(same) = known.get_view(name) else { return .Some(name) }
+                if stray(f.value, std.json.Cursor.new(same))? is .Some(inner) { return .Some("$name.$inner") }
+            }
+        }
+        .Array => while g.next_elem()? is .Some(item) {
+            let .Some(same) = k.next_elem()? else { break }
+            if stray(item, same)? is .Some(inner) { return .Some(inner) }
+        },
+        _ => {},
+    }
+    .None
 }

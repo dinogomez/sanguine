@@ -1,0 +1,346 @@
+namespace sanguine.agent
+
+/// A game and everything an agent can ask of it. `answer` is the whole interface.
+pub struct Server<T, R, I> {
+    pub sim: sanguine.Sim<T, R, I>,
+    /// Whether any `check` has failed so far.
+    pub failed: bool = false,
+    priv game: str,
+    priv setup: fn(mut sanguine.Sim<T, R, I>) -> (),
+    priv view: fn(sanguine.Sim<T, R, I>, mut sanguine.Scene) -> (),
+    priv columns: Vec<sanguine.Column>,
+    priv schema: str,
+    priv methods: Vec<Method>,
+    /// Saved copies of the sim, `slots[i]` under `names[i]`.
+    priv names: Vec<str> = [],
+    priv slots: Vec<sanguine.Sim<T, R, I>> = [],
+    /// Ticks the current line may still run.
+    priv budget: u64 = 0,
+}
+
+/// A game set up from seed 0, ready for its first line.
+pub fn Server.new<T: sanguine.Columns, R: Default + sanguine.Inspect + std.Json, I: Default + sanguine.Inspect + std.Json>(
+    game: str,
+    setup: fn(mut sanguine.Sim<T, R, I>) -> (),
+    view: fn(sanguine.Sim<T, R, I>, mut sanguine.Scene) -> (),
+) -> Server<T, R, I> {
+    let columns = sanguine.Columns.columns<T>()
+    let schema = schema_of<T, R, I>(columns)
+    let sim = started(0, setup)
+    let res = std.json.encode(sim.res)
+    let methods = [filled(m, schema, res) for m in methods()]
+    Server { sim, game: game.clone(), setup, view, columns, schema, methods }
+}
+
+priv fn started<T: sanguine.Columns, R: Default, I: Default>(seed: u64, setup: fn(mut sanguine.Sim<T, R, I>) -> ()) -> sanguine.Sim<T, R, I> {
+    let sim = sanguine.Sim.new<T, R, I>(seed)
+    let f = setup
+    f(mut sim)
+    sim
+}
+
+priv fn schema_of<T: sanguine.Columns, R: Default + sanguine.Inspect + std.Json, I: Default + sanguine.Inspect + std.Json>(columns: Vec<sanguine.Column>) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.key("components")
+    out.begin_array()
+    for i in 0..columns.len() {
+        out.begin_object()
+        out.field_str("name", columns[i].name)
+        described(mut out, columns[i].shape, sanguine.example_cell<T>(columns[i], i))
+    }
+    out.end_array()
+    out.key("resources")
+    out.begin_object()
+    described(mut out, sanguine.Inspect.shape<R>(), sanguine.example_of<R>())
+    out.key("input")
+    out.begin_object()
+    described(mut out, sanguine.Inspect.shape<I>(), sanguine.example_of<I>())
+    out.end_object()
+    out.finish()
+}
+
+priv fn described(mut out: std.json.Writer, shape: str, example: str) {
+    out.field_str("type", shape)
+    out.key("example")
+    sanguine.put_json(mut out, example)
+    out.end_object()
+}
+
+/// `m` with its example made to fit the game that `schema` describes and its resources `res`.
+priv fn filled(m: Method, schema: str, res: str) -> Method {
+    try {
+        let all = std.json.Cursor.new(schema)
+        let first = all.field("components")?.index(0)?
+        let name = first.field("name")?.as_str()?
+        let cell = first.field("example")?
+        let path = first_path(name, cell)?
+        let value = std.text.from_utf8_lossy(cell.raw()?)
+        let inside = first_path("", std.json.Cursor.new(res))?
+        let resources = std.text.from_utf8_lossy(all.field("resources")?.field("example")?.raw()?)
+        Method { params: m.params.replace("<C>", name).replace("<V>", value).replace("<P>", path).replace("<R>", resources).replace("<Q>", inside), ..m.clone() }
+    } catch { std.json.Bad { .. } => m.clone() }
+}
+
+/// The path of the first value in `value` that has nothing inside it, for a `value` at `name`.
+priv fn first_path(name: str, value: std.json.Cursor) -> str fails { std.json.Bad } {
+    let inside = value
+    let start = if name.is_empty() { "" } else { "$name." }
+    match value.kind()? {
+        .Object => if inside.next_field()? is .Some(f) { return first_path("$start${f.key_str()?}", f.value)? },
+        .Array => if inside.next_elem()? is .Some(item) { return first_path("${start}0", item)? },
+        _ => {},
+    }
+    name.clone()
+}
+
+/// Answers one line into `out`, replacing what was there: always exactly one JSON object and a
+/// line end. A request it refuses changes nothing.
+pub fn Server.answer<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable, I: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable>(
+    mut s: Server<T, R, I>, line: [u8], mut out: std.json.Writer, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) needs { std.tasks.Tasks, Files } {
+    s.budget = MAX_TICKS
+    let method = "hello"
+    let refused: Option<sanguine.Refusal> = try {
+        let r = request(line)?
+        method = r.method.clone()
+        begin(mut out, .Some(r.id))
+        out.key("result")
+        if r.method == "batch" { batch(mut s, args<Batch>(r.params)?, mut out, tick)? }
+        else { call(mut s, r.method, r.params, mut out, tick)? }
+        room(out, 2)?
+        .None
+    } catch { e => .Some(e) }
+    if refused is .Some(e) {
+        begin(mut out, id_of(line))
+        explain(s, e, method, mut out)
+    }
+    out.end_object()
+    out.newline()
+}
+
+priv fn begin(mut out: std.json.Writer, id: Option<u64>) {
+    out.clear()
+    out.begin_object()
+    out.field_str("jsonrpc", "2.0")
+    out.field("id", id)
+}
+
+priv fn explain<T, R, I>(s: Server<T, R, I>, e: sanguine.Refusal, method: str, mut out: std.json.Writer) {
+    let see = if e.see.is_empty() { method.clone() } else { e.see.clone() }
+    let code: i64 = match e.kind { "bad_line" => -32600, "unknown_method" => -32601, "bad_params" => -32602, _ => -32000 }
+    out.field_object("error") { mut o =>
+        o.field_i64("code", code)
+        o.field_str("message", e.message)
+        o.field_object("data") { mut d =>
+            d.field_str("kind", e.kind)
+            for m in s.methods {
+                if m.method == see { d.field("example", Op { method: see.clone(), params: m.params.clone() }) }
+            }
+        }
+    }
+}
+
+priv fn request(line: [u8]) -> Request fails { sanguine.Refusal } {
+    let r = try { std.json.decode_bytes<Request>(line)? } catch { e => fail refusal("bad_line", sanguine.explain(e, line)) }
+    if r.jsonrpc != "2.0" { fail refusal("bad_line", "field `jsonrpc`: leave it out or send \"2.0\"") }
+    if r.id > MAX_ID { fail refusal("bad_line", "field `id`: at most $MAX_ID") }
+    r
+}
+
+/// The id of a line that is not a request but still has one.
+priv fn id_of(line: [u8]) -> Option<u64> {
+    try { std.json.Cursor.new(line).opt_u64("id")? } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn refusal(kind: str, message: str) -> sanguine.Refusal { sanguine.Refusal { kind: kind.clone(), message: message.clone() } }
+
+/// Fails unless `spare` more bytes keep the reply within `MAX_REPLY`.
+priv fn room(out: std.json.Writer, spare: u64) fails { sanguine.Refusal } {
+    if out.len() + spare > MAX_REPLY { fail refusal("limit", "the reply would take more than $MAX_REPLY bytes; ask for less at once: fewer rows, components or requests, or a longer `path`") }
+}
+
+priv fn in_range(name: str, n: u64, low: u64, high: u64) fails { sanguine.Refusal } {
+    if n < low || n > high { fail refusal("bad_params", "field `$name`: must be $low to $high, got $n") }
+}
+
+priv fn args<P: std.Json>(params: str) -> P fails { sanguine.Refusal } {
+    try { std.json.decode<P>(params)? } catch { e => fail refusal("bad_params", sanguine.explain(e, params)) }
+}
+
+/// Refuses anything but a short name of letters, digits, `_` and `-`: it cannot leave a directory.
+priv fn plain(field: str, name: str) fails { sanguine.Refusal } {
+    let b: [u8] = name
+    let ok = b.len > 0 && b.len <= 64
+    for c in b { ok = ok && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') }
+    if !ok { fail refusal("bad_params", "field `$field`: 1 to 64 letters, digits, `_` or `-`, got `${sanguine.clip(name)}`") }
+}
+
+priv fn hex(x: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_hex(x, 16, .Lower)
+    b.to_str() ?? ""
+}
+
+priv fn living<T, R, I>(s: Server<T, R, I>, e: sanguine.Entity) fails { sanguine.Refusal } {
+    if !s.sim.world.alive(e) { fail sanguine.Refusal { kind: "stale_entity", message: "no living entity ${e.text()}", see: "query" } }
+}
+
+/// Runs a batch: one result per request, or none and nothing changed.
+priv fn batch<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable, I: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable>(
+    mut s: Server<T, R, I>, p: Batch, mut out: std.json.Writer, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) needs { std.tasks.Tasks, Files } fails { sanguine.Refusal } {
+    in_range("ops", p.ops.len(), 1, MAX_BATCH)?
+    for op in p.ops {
+        if s.methods.any({ m => m.not_in_batch && m.method == op.method }) { fail sanguine.Refusal { kind: "bad_params", message: "`${op.method}` cannot be in a batch", see: "batch" } }
+    }
+    let sim = s.sim.clone()
+    let failed = s.failed
+    out.begin_object()
+    out.key("results")
+    out.begin_array()
+    for i in 0..p.ops.len() {
+        let done = try {
+            call(mut s, p.ops[i].method, p.ops[i].params, mut out, tick)?
+            room(out, 64)?
+        }
+        if done is .Err(e) {
+            s.sim = move sim
+            s.failed = failed
+            fail sanguine.Refusal { message: "ops[$i]: ${e.message}", see: if e.see.is_empty() { p.ops[i].method.clone() } else { e.see.clone() }, kind: e.kind.clone() }
+        }
+    }
+    out.end_array()
+    out.end_object()
+}
+
+/// Runs one method and writes its result. Every arm checks all it needs before it changes `s`.
+priv fn call<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable, I: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable>(
+    mut s: Server<T, R, I>, method: str, params: str, mut out: std.json.Writer, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) needs { std.tasks.Tasks, Files } fails { sanguine.Refusal } {
+    match method {
+        "hello" => { let _ = args<Nothing>(params)?; overview(s, mut out) }
+        "schema" => { let _ = args<Nothing>(params)?; sanguine.put_json(mut out, s.schema) }
+        "hash" => { let _ = args<Nothing>(params)?; state(s, mut out) }
+        "reset" => {
+            let p = args<Reset>(params)?
+            s.sim = started(p.seed ?? s.sim.seed, s.setup)
+            state(s, mut out)
+        }
+        "spawn" => {
+            let p = args<Spawn>(params)?
+            in_range("count", p.count, 1, MAX_SPAWN)?
+            if s.sim.world.len() + p.count > MAX_ENTITIES { fail refusal("limit", "at most $MAX_ENTITIES entities can live at once") }
+            let parts = sanguine.read_parts(s.columns, p.components, sanguine.Columns.empty<T>())?
+            out.begin_object()
+            out.field("entities", [s.sim.world.spawn(parts.clone()) for _ in 0..p.count])
+            out.end_object()
+        }
+        "set" => {
+            let p = args<Set>(params)?
+            living(s, p.entity)?
+            let old = s.sim.world.parts(p.entity) ?? sanguine.Columns.empty<T>()
+            let parts = sanguine.read_parts(s.columns, p.components, old)?
+            let w = take_world(mut s)
+            let _ = w.insert(p.entity, move parts)
+            s.sim.world = move w
+            has(s, p.entity, mut out)
+        }
+        "unset" => {
+            let p = args<Unset>(params)?
+            living(s, p.entity)?
+            let bits = sanguine.bits_of(s.columns, p.components)?
+            let w = take_world(mut s)
+            let _ = w.remove(p.entity, bits)
+            s.sim.world = move w
+            has(s, p.entity, mut out)
+        }
+        "despawn" => {
+            let p = args<Despawn>(params)?
+            for e in p.entities { living(s, e)? }
+            let gone: u64 = 0
+            for e in p.entities { if s.sim.world.despawn(e) { gone += 1 } }
+            out.begin_object()
+            out.field_u64("despawned", gone)
+            out.end_object()
+        }
+        "query" => query(s, args<Query>(params)?, mut out)?,
+        "step" => step(mut s, args<Step>(params)?, mut out, tick)?,
+        "check" => check(mut s, args<Check>(params)?, mut out)?,
+        "resources" => {
+            let p = args<Resources>(params)?
+            let res = sanguine.patched("set", s.sim.res, p.set)?
+            sanguine.put_json(mut out, dig(std.json.encode(res), p.path)?)
+            room(out, 64)?
+            s.sim.res = move res
+        }
+        "snapshot" => {
+            let p = args<Slot>(params)?
+            plain("slot", p.slot)?
+            if (s.names.find_index { n => n == p.slot }) is .Some(i) { s.slots[i] = s.sim.clone() } else {
+                if s.names.len() >= MAX_SLOTS { fail refusal("limit", "all $MAX_SLOTS slots are in use: ${std.text.join(s.names, ", ")}; reuse one") }
+                s.names.push(p.slot.clone())
+                s.slots.push(s.sim.clone())
+            }
+            state(s, mut out)
+        }
+        "restore" => {
+            let i = slot_index(s, args<Slot>(params)?.slot)?
+            s.sim = s.slots[i].clone()
+            state(s, mut out)
+        }
+        "diff" => diff(s, args<Diff>(params)?, mut out)?,
+        "render" => render(s, args<Render>(params)?, mut out)?,
+        "save" => {
+            let p = args<File>(params)?
+            plain("name", p.name)?
+            let bytes: Vec<u8> = []
+            bind.Pack.pack(sanguine.fingerprint(s.schema), mut bytes.items)
+            bind.Pack.pack(sanguine.fingerprint(s.sim), mut bytes.items)
+            bind.Pack.pack(s.sim, mut bytes.items)
+            write("${p.name}.save", bytes)?
+            state(s, mut out)
+        }
+        "load" => {
+            let p = args<File>(params)?
+            plain("name", p.name)?
+            s.sim = read_save(s, "${p.name}.save")?
+            state(s, mut out)
+        }
+        _ => {
+            let known = std.text.join([m.method.clone() for m in s.methods], ", ")
+            fail sanguine.Refusal { kind: "unknown_method", message: "no method `${sanguine.clip(method)}`; there are: $known", see: "hello" }
+        }
+    }
+}
+
+/// Lends the world out for a change. Changed in place, a world of a generic `T` counts as borrowed
+/// from the server ever after, and the checker refuses the next request.
+priv fn take_world<T: sanguine.Columns + std.Storable, R, I>(mut s: Server<T, R, I>) -> sanguine.World<T> from {} {
+    std.mem.replace(mut s.sim.world, sanguine.World.new<T>())
+}
+
+priv fn slot_index<T, R, I>(s: Server<T, R, I>, name: str) -> u64 fails { sanguine.Refusal } {
+    let .Some(i) = s.names.find_index { n => n == name } else {
+        fail sanguine.Refusal { kind: "no_slot", message: "nothing in slot `${sanguine.clip(name)}`; in use: ${std.text.join(s.names, ", ")}", see: "snapshot" }
+    }
+    i
+}
+
+priv fn write(file: str, bytes: [u8]) needs { Files } fails { sanguine.Refusal } {
+    try { Files.write(file, bytes)? } catch { FileError { why } => fail refusal("io", "cannot write $file: ${sanguine.clip(why)}") }
+}
+
+priv fn read_save<T: sanguine.Columns + bind.Pack, R: bind.Pack, I: bind.Pack>(s: Server<T, R, I>, file: str) -> sanguine.Sim<T, R, I> needs { Files } fails { sanguine.Refusal } {
+    let bytes = try { Files.read(file)? } catch { FileError { why } => fail refusal("io", "cannot read $file: ${sanguine.clip(why)}") }
+    try {
+        // What std allows a frame off the network would refuse the save of a big world.
+        let at = bind.reader_with_budget(0, 1 << 20 | bytes.len() * 256, MAX_ENTITIES * 128)
+        let game: u64 = bind.Pack.unpack(bytes, mut at)?
+        let hash: u64 = bind.Pack.unpack(bytes, mut at)?
+        let sim: sanguine.Sim<T, R, I> = bind.Pack.unpack(bytes, mut at)?
+        bind.finished(bytes, at)?
+        if game != sanguine.fingerprint(s.schema) || hash != sanguine.fingerprint(sim) || sim.tick > MAX_ID { fail Malformed { at: 0 } }
+        sim
+    } catch { Malformed { .. } => fail refusal("io", "$file is damaged or was saved by another game or version") }
+}

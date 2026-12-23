@@ -1,0 +1,69 @@
+/// Balls fall and bounce; the player blows them sideways. Try it:
+///
+///     blood build hello.main -o out/hello
+///     echo '{"id":1,"method":"hello"}' | out/hello
+namespace hello
+
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub at: sanguine.Vec3 = sanguine.Vec3 {} }
+@derive(Copy, sanguine.Component)
+pub struct Vel { pub by: sanguine.Vec3 = sanguine.Vec3 {} }
+@derive(Copy, sanguine.Component)
+pub struct Ball { pub radius: f32 = 0.5, pub color: sanguine.Color = sanguine.Color {} }
+
+/// Every component this game has.
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [], pub vel: Vec<Vel> = [], pub ball: Vec<Ball> = [] }
+
+/// State that belongs to no entity.
+@derive(Copy, Default, sanguine.Component)
+pub struct Yard { pub gravity: f32 = -10.0, pub bounces: u32 = 0 }
+
+@derive(Copy, Default, sanguine.Component)
+pub struct Input { pub wind: f32 = 0.0 }
+
+/// The state at tick 0.
+pub fn setup(mut s: sanguine.Sim<Parts, Yard, Input>) {
+    let r = s.random(0)
+    for i in 0..3 {
+        let at = sanguine.vec3(i.to_f32() * 2.0 - 2.0, r.range_f32(2.0, 5.0), 0.0)
+        let _ = s.world.spawn(Parts { pos: [Pos { at }], vel: [Vel {}], ball: [Ball {}] })
+    }
+}
+
+/// The rules: what one tick does.
+pub fn tick(mut s: sanguine.Sim<Parts, Yard, Input>) {
+    let c = Parts.bits()
+    let push = sanguine.vec3(s.input.wind, s.res.gravity, 0.0).scale(s.dt)
+    let dt = s.dt
+    let hits: Vec<(sanguine.Entity, f32)> = []
+    s.world.each(c.pos | c.vel | c.ball) { mut t, ids =>
+        for i in 0..ids.len() {
+            let v = t.vel[i].by.add(push)
+            let p = t.pos[i].at.add(v.scale(dt))
+            if p.y < t.ball[i].radius && v.y < 0.0 {
+                p.y = t.ball[i].radius
+                v.y = v.y * -0.8
+                hits.push((ids[i], v.y))
+            }
+            t.vel[i].by = v
+            t.pos[i].at = p
+        }
+    }
+    for hit in hits {
+        s.note("bounce", hit.0, hit.1)
+        s.res.bounces = s.res.bounces.wrapping_add(1)
+    }
+}
+
+/// What a camera sees.
+pub fn view(s: sanguine.Sim<Parts, Yard, Input>, mut scene: sanguine.Scene) {
+    let c = Parts.bits()
+    s.world.scan(c.pos | c.ball) { t, ids =>
+        for i in 0..ids.len() { scene.splat(t.pos[i].at, t.ball[i].radius, t.ball[i].color) }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { std.tasks.PoolTasks } { serve.run("hello", setup, view, tick) }
+}

@@ -1,0 +1,52 @@
+namespace sanguine.inspect_tests
+
+@derive(Copy, sanguine.Component)
+pub enum Mode { Idle, Run { speed: f32, wild: bool = false }, Hop(u8, i64) }
+@derive(Copy, sanguine.Component)
+pub enum Reordered { Run { speed: f32, wild: bool = false }, Idle, Hop(u8, i64) }
+@derive(sanguine.Component)
+pub struct Thing {
+    pub at: sanguine.Vec3, pub mode: Mode, pub near: Vec<Mode> = [], pub of: Option<sanguine.Entity>, pub has: Map<str, Vec<u32>>,
+    pub name: str, pub dark: bool, pub mass: f64 = 1.5, pub kids: Vec<Thing> = [],
+}
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub thing: Vec<Thing> = [], pub reordered: Vec<Reordered> = [] }
+
+/// The type of every value a component can hold.
+const THING: str = "{at: [f32, f32, f32], mode: 'Idle' | {Run: {speed: f32, wild: bool}} | {Hop: {0: u8, 1: i64}}, near: ('Idle' | {Run: {speed: f32, wild: bool}} | {Hop: {0: u8, 1: i64}})[], of: entity id | null, has: {[name]: u32[]}, name: str, dark: bool, mass: f64, kids: Thing[]}"
+
+/// A type whose JSON does not show its fields, inside one with a rule.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Seal { priv secret: u32 = 7 }
+impl std.Json for Seal {
+    fn to_json(x: Seal, mut out: [u8], mut at: u64) { std.Json.to_json("sealed", mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Seal fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Seal fails { std.json.Bad } { let _: str = std.Json.from_json_at(bytes, mut at, depth)?; Seal { secret: 0 } }
+    fn absent() -> Seal fails { std.json.Bad } { Seal {} }
+}
+type Percent = u32 where self <= 100
+@derive(Copy, Default, sanguine.Component)
+pub struct Chest { pub seal: Seal = Seal {}, pub full: Percent = half() }
+fn half() -> Percent { Percent(50) }
+
+fn full(json: str) -> str { try { std.json.encode(sanguine.patched("chest", Chest {}, json)?) } catch { e => e.message.clone() } }
+
+test "a rule on a field holds, and a type with a JSON form of its own is only named" {
+    assert full("{}") == r#"{"seal":"sealed","full":50}"# && full(r#"{"full":100}"#) == r#"{"seal":"sealed","full":100}"#
+    assert full(r#"{"full":101}"#) == "chest.full: expected Percent (self <= 100)"
+    assert sanguine.Inspect.shape<Chest>() == "{seal: Seal, full: u32}"
+    assert sanguine.patched("chest", Chest {}, r#"{"full":1}"#)?.seal == Seal {} && sanguine.patched("chest", Chest {}, r#"{"seal":""}"#)?.seal != Seal {}
+}
+
+test "a shape names every field, variant and type, and its least value reads" {
+    assert sanguine.Inspect.shape<Thing>() == THING
+    let columns = sanguine.Columns.columns<Parts>()
+    let least = columns[0].least.clone()
+    assert columns[0].shape == THING
+    assert least == r#"{"at":[0,0,0],"mode":"Idle","of":null,"has":{},"name":"","dark":false}"#
+    assert std.json.decode<Thing>(least)?.mass == 1.5
+    assert std.json.decode<Reordered>(columns[1].least)? == .Run { speed: 0.0 }
+    // A save numbers the variants, so another order has to look like another type.
+    assert sanguine.Inspect.shape<Mode>() != sanguine.Inspect.shape<Reordered>()
+}

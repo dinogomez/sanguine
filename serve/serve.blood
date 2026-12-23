@@ -1,0 +1,72 @@
+namespace serve
+
+/// The longest file: what is written must be readable again.
+priv const MAX_FILE: u64 = 1_073_741_824
+
+/// The `--out` directory. Names reach it already checked to be plain, a link planted there is
+/// replaced or refused but never followed, and a file appears whole or not at all.
+pub layer Dir(move dir: str): sanguine.agent.Files needs { std.sys.Fs } {
+    fn write(file: str, bytes: [u8]) fails { sanguine.agent.FileError } {
+        if bytes.len > MAX_FILE { fail sanguine.agent.FileError { why: "longer than $MAX_FILE bytes" } }
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic(std.path.join(dir, file), bytes)?
+        } catch { e => fail sanguine.agent.FileError { why: "${e.kind}" } }
+    }
+    fn read(file: str) -> Vec<u8> fails { sanguine.agent.FileError } {
+        try { std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, file), MAX_FILE)?.into_vec() }
+        catch { e => fail sanguine.agent.FileError { why: "${e.kind}" } }
+    }
+}
+
+/// Plays a game with whoever is at the other end of stdin: one request per line in, one reply per
+/// line out, until the input ends. This is a game's whole `main`:
+///
+///     provide { std.tasks.PoolTasks } { serve.run("hello", setup, view, tick) }
+///
+/// `tick` may need `std.tasks.Tasks`. An agent can give any field any value of its type, and a trap
+/// in your rules ends the program: count with `wrapping_add`, and check before you divide or index.
+///
+/// Returns the exit status: 0, 1 if reading or writing failed, 2 for a wrong flag or a line over
+/// the limit, 3 with `--strict` if any `check` failed. If nobody reads the replies any more, the
+/// system ends the program (SIGPIPE). `--out DIR` says where files go.
+pub fn run<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable, I: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable>(
+    game: str,
+    setup: fn(mut sanguine.Sim<T, R, I>) -> (),
+    view: fn(sanguine.Sim<T, R, I>, mut sanguine.Scene) -> (),
+    tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let args = std.os.args()
+    let strict = args.contains("--strict")
+    args.retain { a => a != "--strict" }
+    if args.len() != 0 && !(args.len() == 2 && args[0] == "--out") {
+        std.sys.Stdio.eprintln("usage: $game [--out DIR] [--strict]  (requests on stdin, replies on stdout)")
+        return 2
+    }
+    let server = sanguine.agent.Server.new<T, R, I>(game, setup, view)
+    let dir = if args.len() == 2 { args[1].clone() } else { "out" }
+    try {
+        provide { Dir(move dir) } { talk(mut server, tick)? }
+        if strict && server.failed { 3 } else { 0 }
+    } catch {
+        std.io.TooLong { max } => {
+            std.sys.Stdio.eprintln("a line is longer than $max bytes; stopping")
+            2
+        }
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("stdin or stdout failed: $kind")
+            1
+        }
+    }
+}
+
+priv fn talk<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable, I: Default + sanguine.Inspect + std.Json + bind.Pack + std.Clone + std.Storable>(
+    mut server: sanguine.agent.Server<T, R, I>, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) needs { std.sys.Stdio, std.tasks.Tasks, sanguine.agent.Files } fails { std.sys.IoError, std.io.TooLong } {
+    let lines = std.io.StdinLineReader.new(std.io.Options.bounded(sanguine.agent.MAX_LINE))
+    let reply = std.json.Writer.with_capacity(4096)
+    while lines.next_line_bytes()? is .Some(line) {
+        server.answer(line, mut reply, tick)
+        std.sys.Stdio.write_out(reply.view_of())?
+    }
+}

@@ -1,0 +1,55 @@
+/// The whole driver, run in memory on this game.
+namespace hello.tests
+
+/// Runs the game on `input` with `args`; gives its exit status and what it wrote to stdout.
+fn play(args: Vec<str>, input: str) -> (u8, str) needs { std.sys.Fs, std.tasks.Tasks } fails { Malformed } {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        for a in args { std.sys.Env.Test.push_arg(a) }
+        std.sys.Stdio.Capture.feed_text(input)
+        let status = serve.run("hello", hello.setup, hello.view, hello.tick)
+        (status, std.sys.Stdio.Capture.stdout_text()?)
+    }
+}
+
+/// After a change that is meant to alter replies, record the new ones and read the difference:
+/// `out/hello < examples/hello/session.jsonl > examples/hello/session.expected.jsonl`
+test "the recorded session gives the recorded replies, byte for byte" {
+    let (session, expected) = provide { std.sys.SystemFs } {
+        (std.sys.Fs.read_text("examples/hello/session.jsonl")?, std.sys.Fs.read_text("examples/hello/session.expected.jsonl")?)
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let (status, replies) = play([], session)?
+        let got = replies.split("\n")
+        let want = expected.split("\n")
+        for i in 0..std.num.min(got.len(), want.len()) { assert got[i] == want[i] }
+        assert status == 0 && replies == expected
+        assert std.sys.Fs.exists("out/three-bounces.save")?
+    }
+}
+
+test "files go to --out, pictures only when named" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let got = play(["--out", "a/b"], r#"{"id":1,"method":"render","params":{"name":"p","width":8,"height":8}}"#)?
+        assert got.0 == 0 && got.1.contains(r#""file":"p.png""#) && std.sys.Fs.exists("a/b/p.png")?
+        let _ = play([], r#"{"id":1,"method":"render","params":{"width":8,"height":8}}"#)?
+        assert !std.sys.Fs.exists("out")?
+    }
+}
+
+test "the exit status tells a script what happened" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let fails = r#"{"id":1,"method":"check","params":{"that":[{"count":{},"op":"==","value":0}]}}"#
+        let hash = r#"{"id":2,"method":"hash"}"#
+        assert play([], "$fails\n$hash")?.0 == 0
+        let strict = play(["--strict"], "$fails\n$hash")?
+        assert strict.0 == 3 && strict.1.contains("\"id\":2")
+        assert play(["--strict"], hash)?.0 == 0
+        for args in ["--out", "--nope", "--out a b"] { assert play(args.split(" "), hash)? == (2, "") }
+        // A line over the limit ends the run, after the replies to those before it.
+        let most = sanguine.agent.MAX_LINE
+        let line = "$hash${" ".repeat(most - hash.len())}"
+        assert play([], "$line\n$hash")?.0 == 0
+        let over = play([], "$hash\n$line \n$hash")?
+        assert over.0 == 2 && over.1.split("\n").len() == 2
+    }
+}

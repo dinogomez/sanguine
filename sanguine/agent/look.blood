@@ -1,0 +1,318 @@
+/// The methods that show an agent something.
+namespace sanguine.agent
+
+priv fn overview<T, R, I>(s: Server<T, R, I>, mut out: std.json.Writer) {
+    out.begin_object()
+    out.field_u64("protocol", PROTOCOL)
+    out.field_str("game", s.game)
+    out.field_str("about", ABOUT)
+    out.field_u64("tick", s.sim.tick)
+    out.field_f32("seconds_per_tick", s.sim.dt)
+    out.field_str("schema", hex(sanguine.fingerprint(s.schema)))
+    out.field("methods", s.methods)
+    out.key("errors")
+    out.begin_object()
+    for k in KINDS { out.field_str(k.0, k.1) }
+    out.end_object()
+    out.key("limits")
+    out.begin_object()
+    for l in LIMITS { out.field_u64(l.0, l.1) }
+    out.end_object()
+    out.end_object()
+}
+
+/// Where the game stands, in brief.
+priv fn state<T: sanguine.Columns + bind.Pack, R: bind.Pack, I: bind.Pack>(s: Server<T, R, I>, mut out: std.json.Writer) {
+    out.begin_object()
+    out.field_u64("tick", s.sim.tick)
+    out.field_u64("seed", s.sim.seed)
+    out.field_u64("entities", s.sim.world.len())
+    out.field_str("hash", hex(sanguine.fingerprint(s.sim)))
+    out.end_object()
+}
+
+/// Which components an entity has now.
+priv fn has<T, R, I>(s: Server<T, R, I>, e: sanguine.Entity, mut out: std.json.Writer) {
+    let mask = s.sim.world.mask(e)
+    out.begin_object()
+    out.key("components")
+    out.begin_array()
+    for c in s.columns { if mask & c.bit != 0 { out.str(c.name) } }
+    out.end_array()
+    out.end_object()
+}
+
+priv fn query<T: sanguine.Columns, R, I>(s: Server<T, R, I>, p: Query, mut out: std.json.Writer) fails { sanguine.Refusal } {
+    in_range("limit", p.limit, 1, MAX_ROWS)?
+    let get = sanguine.bits_of(s.columns, p.get ?? [])?
+    let show = if p.get.is_none() { std.u64.MAX } else { get }
+    let want = get | sanguine.bits_of(s.columns, p.with)?
+    let not = sanguine.bits_of(s.columns, p.without)?
+    let w: view sanguine.World<T> = s.sim.world
+    out.begin_object()
+    if p.entities is .Some(ids) {
+        if !p.with.is_empty() || !p.without.is_empty() || p.after.is_some() { fail refusal("bad_params", "field `entities`: goes with `get` alone") }
+        out.key("rows")
+        out.begin_array()
+        for e in ids { living(s, e)?; row(mut out, w, s.columns, e, show); room(out, 0)? }
+        out.end_array()
+        out.end_object()
+        return
+    }
+    out.field_u64("total", w.count_without(want, not))
+    out.key("rows")
+    out.begin_array()
+    let start = out.len()
+    let rows: u64 = 0
+    let last = p.after ?? sanguine.Entity.none()
+    let next = w.next_entity(if p.after.is_some() { last.index.to_u64() + 1 } else { 0 }, want, not)
+    while next is .Some(e) && rows < p.limit && out.len() - start < PAGE {
+        let before = out.len()
+        row(mut out, w, s.columns, e, show)
+        fits(e, out.len() - before, rows)?
+        rows += 1
+        last = e
+        next = w.next_entity(e.index.to_u64() + 1, want, not)
+    }
+    out.end_array()
+    if next.is_some() { out.field("next", last) }
+    out.end_object()
+}
+
+/// Refuses an entity that is too long for a page after `rows` others, and tells the way past it.
+priv fn fits(e: sanguine.Entity, size: u64, rows: u64) fails { sanguine.Refusal } {
+    if size <= MAX_ROW { return }
+    let others = if rows == 0 { "" } else { "; those before it with `limit` $rows" }
+    fail refusal("limit", "entity ${e.text()} alone takes $size bytes. See it with fewer components$others; those after it with `after` ${e.text()}")
+}
+
+/// One entity as `{"entity":"0v1","pos":{..},..}`.
+priv fn row<T: sanguine.Columns>(mut out: std.json.Writer, w: sanguine.World<T>, columns: Vec<sanguine.Column>, e: sanguine.Entity, show: u64) {
+    out.begin_object()
+    out.field("entity", e)
+    w.write_parts(columns, e, show, mut out)
+    out.end_object()
+}
+
+priv fn step<T: sanguine.Columns + bind.Pack, R: std.Json + bind.Pack, I: sanguine.Inspect + bind.Pack + std.Clone + std.Storable>(
+    mut s: Server<T, R, I>, p: Step, mut out: std.json.Writer, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
+) needs { std.tasks.Tasks } fails { sanguine.Refusal } {
+    in_range("ticks", p.ticks, 0, s.budget)?
+    let input = sanguine.patched("input", s.sim.input, p.input)?
+    if p.until is .Some(c) { let _ = holds(s, c)? }
+    s.sim.input = move input
+    let ran: u64 = 0
+    let met = false
+    loop {
+        if p.until is .Some(c) { met = holds(s, c) ?? false }
+        if met || ran == p.ticks { break }
+        s.sim.step(tick)
+        ran += 1
+    }
+    s.budget -= ran
+    let notes = s.sim.take_notes()
+    out.begin_object()
+    out.field_u64("tick", s.sim.tick)
+    out.field_u64("ran", ran)
+    out.field_str("stopped", if met { "until" } else { "ticks" })
+    out.key("notes")
+    out.begin_array()
+    let start = out.len()
+    for n in notes.list {
+        if out.len() - start + n.kind.len() * 6 < PAGE { out.value(n) } else { notes.dropped += 1 }
+    }
+    out.end_array()
+    if notes.dropped > 0 { out.field_u64("notes_dropped", notes.dropped) }
+    if p.hash { out.field_str("hash", hex(sanguine.fingerprint(s.sim))) }
+    out.end_object()
+}
+
+/// What a condition is about, as JSON: `null` for an entity, component or list item that is not
+/// there. Fails if it names a component or a field that does not exist, or two things at once.
+priv fn found<T: sanguine.Columns, R: std.Json, I>(s: Server<T, R, I>, c: Condition) -> str fails { sanguine.Refusal } {
+    if c.count is .Some(n) {
+        if c.entity.is_some() || !c.path.is_empty() { fail refusal("bad_params", "field `count`: goes with neither `entity` nor `path`") }
+        return "${s.sim.world.count_without(sanguine.bits_of(s.columns, n.with)?, sanguine.bits_of(s.columns, n.without)?)}"
+    }
+    let .Some(e) = c.entity else { return dig(std.json.encode(s.sim.res), c.path)? }
+    let dot = c.path.find(".") ?? c.path.len()
+    let cell = s.sim.world.cell(s.columns, e, sanguine.column_of(s.columns, c.path[0..dot])?)
+    dig(cell, if dot < c.path.len() { c.path[dot + 1..] } else { "" })?
+}
+
+/// The value at a path such as `at.x` or `items.0.hp` in `json`.
+priv fn dig(json: str, path: str) -> str fails { sanguine.Refusal } {
+    try { dig_into(std.json.Cursor.new(json), path)? } catch {
+        NotFound { .. } => fail refusal("bad_params", "field `path`: no `${sanguine.clip(path)}` in ${sanguine.clip(json)}"),
+        std.json.Bad { .. } => "null",
+    }
+}
+
+priv fn dig_into(at: std.json.Cursor, path: str) -> str fails { std.json.Bad, NotFound } {
+    if path.is_empty() { return std.text.from_utf8_lossy(at.raw()?) }
+    let dot = path.find(".") ?? path.len()
+    let name = path[0..dot]
+    let rest = if dot < path.len() { path[dot + 1..] } else { "" }
+    match at.kind()? {
+        .Object => { let .Some(value) = at.get_field(name)? else { fail NotFound {} }; dig_into(value, rest)? }
+        .Array => {
+            let i = try { std.num.parse_u64(name)? } catch { _ => fail NotFound {} }
+            // Past the end of the list this fails with `Bad`.
+            dig_into(at.index(i)?, rest)?
+        }
+        // No value, or an enum that is at a name without fields now.
+        .Null | .Str => "null",
+        _ => fail NotFound {},
+    }
+}
+
+/// Whether a condition is true now.
+priv fn holds<T: sanguine.Columns, R: std.Json, I>(s: Server<T, R, I>, c: Condition) -> bool fails { sanguine.Refusal } {
+    if !(c.op is "==" | "!=" | "<" | "<=" | ">" | ">=") { fail refusal("bad_params", "field `op`: must be == != < <= > or >=, got `${sanguine.clip(c.op)}`") }
+    let got = found(s, c)?
+    let equality = c.op is "==" | "!="
+    try {
+        let a = std.json.Cursor.new(got)
+        let b = std.json.Cursor.new(c.value)
+        let number = b.kind()? is .Number
+        if b.kind()? is .Object | .Array { fail refusal("bad_params", "field `value`: must be a number, a string, true, false or null") }
+        if !number && !equality { fail refusal("bad_params", "field `value`: must be a number for `${c.op}`") }
+        if number && a.kind()? is .Number {
+            let (less, same) = order(a, b)?
+            return match c.op { "==" => same, "!=" => !same, "<" => less, "<=" => less || same, ">" => !less && !same, _ => !less }
+        }
+        let same = if a.kind()? is .Str && b.kind()? is .Str { a.as_str()? == b.as_str()? } else { got == c.value }
+        equality && same == (c.op == "==")
+    } catch { std.json.Bad { .. } => false, _ => ? }
+}
+
+/// Whether the number `a` is less than `b`, and whether they are equal. Whole numbers compare
+/// exactly, which `f64` cannot do past 2^53.
+priv fn order(a: std.json.Cursor, b: std.json.Cursor) -> (bool, bool) fails { std.json.Bad } {
+    let (big_a, big_b) = (try a.as_u64(), try b.as_u64())
+    if big_a is .Ok(x) && big_b is .Ok(y) { return (x < y, x == y) }
+    let (int_a, int_b) = (try a.as_i64(), try b.as_i64())
+    if int_a is .Ok(x) && int_b is .Ok(y) { return (x < y, x == y) }
+    let x = a.as_f64()?
+    let y = b.as_f64()?
+    (x < y, x == y)
+}
+
+priv fn check<T: sanguine.Columns, R: std.Json, I>(mut s: Server<T, R, I>, p: Check, mut out: std.json.Writer) fails { sanguine.Refusal } {
+    in_range("that", p.that.len(), 1, MAX_BATCH)?
+    let pass = true
+    out.begin_object()
+    out.key("failed")
+    out.begin_array()
+    for i in 0..p.that.len() {
+        if holds(s, p.that[i])? { continue }
+        pass = false
+        out.begin_object()
+        out.field_u64("index", i)
+        out.key("got")
+        sanguine.put_json(mut out, found(s, p.that[i])?)
+        out.end_object()
+        room(out, 64)?
+    }
+    out.end_array()
+    out.field_bool("pass", pass)
+    out.end_object()
+    s.failed = s.failed || !pass
+}
+
+priv fn diff<T: sanguine.Columns + bind.Pack, R: std.Json + bind.Pack, I>(s: Server<T, R, I>, p: Diff, mut out: std.json.Writer) fails { sanguine.Refusal } {
+    in_range("limit", p.limit, 1, MAX_ROWS)?
+    let old: view sanguine.Sim<T, R, I> = s.slots[slot_index(s, p.from)?]
+    out.begin_object()
+    let start = out.len()
+    if p.after.is_none() && sanguine.fingerprint(old.res) != sanguine.fingerprint(s.sim.res) {
+        let before = std.json.encode(old.res)
+        let after = std.json.encode(s.sim.res)
+        out.key("resources")
+        if before.len() + after.len() > PAGE / 2 { out.bool(true) } else { sanguine.put_json(mut out, "{\"before\":$before,\"after\":$after}") }
+    }
+    out.key("rows")
+    out.begin_array()
+    let rows: u64 = 0
+    let last = p.after ?? sanguine.Entity.none()
+    let from = if p.after.is_some() { last.index.to_u64() + 1 } else { 0 }
+    // Walks both worlds slot by slot, side by side.
+    let a = old.world.next_entity(from, 0, 0)
+    let b = s.sim.world.next_entity(from, 0, 0)
+    while (a.is_some() || b.is_some()) && rows < p.limit && out.len() - start < PAGE {
+        let x = index_of(a)
+        let y = index_of(b)
+        let was = a ?? last
+        let is_now = b ?? last
+        last = if x <= y { was } else { is_now }
+        // Two, if one entity is gone and a new one has its slot.
+        let here: Vec<sanguine.Entity> = if x == y && was != is_now { [was, is_now] } else { [last] }
+        let before = out.len()
+        for e in here {
+            let bits = changed(old.world, s.sim.world, s.columns, e)
+            if bits != 0 { compare(mut out, old.world, s.sim.world, s.columns, e, bits) }
+        }
+        fits(last, out.len() - before, rows)?
+        if out.len() > before { rows += here.len() }
+        if x <= y { a = old.world.next_entity(x + 1, 0, 0) }
+        if y <= x { b = s.sim.world.next_entity(y + 1, 0, 0) }
+    }
+    out.end_array()
+    if a.is_some() || b.is_some() { out.field("next", last) }
+    out.end_object()
+}
+
+priv fn index_of(e: Option<sanguine.Entity>) -> u64 { if e is .Some(x) { x.index.to_u64() } else { std.u64.MAX } }
+
+/// The components of `e` that are not the same in both worlds, or all if it is in only one.
+priv fn changed<T: sanguine.Columns + bind.Pack>(old: sanguine.World<T>, new: sanguine.World<T>, columns: Vec<sanguine.Column>, e: sanguine.Entity) -> u64 {
+    let was = old.parts(e)
+    let is_now = new.parts(e)
+    if was.is_some() && is_now.is_some() && sanguine.fingerprint(was) == sanguine.fingerprint(is_now) { return 0 }
+    let bits = old.mask(e) ^ new.mask(e)
+    for i in 0..columns.len() { if old.cell(columns, e, i) != new.cell(columns, e, i) { bits |= columns[i].bit } }
+    // JSON shows no difference between, say, two kinds of infinity, but there is one.
+    if bits == 0 { std.u64.MAX } else { bits }
+}
+
+/// The components in `show` of one entity in two worlds, `null` for a world it is not in.
+priv fn compare<T: sanguine.Columns>(mut out: std.json.Writer, old: sanguine.World<T>, new: sanguine.World<T>, columns: Vec<sanguine.Column>, e: sanguine.Entity, show: u64) {
+    out.begin_object()
+    out.field("entity", e)
+    side(mut out, "before", old, columns, e, show)
+    side(mut out, "after", new, columns, e, show)
+    out.end_object()
+}
+
+priv fn side<T: sanguine.Columns>(mut out: std.json.Writer, name: str, w: sanguine.World<T>, columns: Vec<sanguine.Column>, e: sanguine.Entity, show: u64) {
+    if !w.alive(e) { out.field_null(name); return }
+    out.key(name)
+    out.begin_object()
+    w.write_parts(columns, e, show, mut out)
+    out.end_object()
+}
+
+priv fn render<T, R, I>(s: Server<T, R, I>, p: Render, mut out: std.json.Writer) needs { std.tasks.Tasks, Files } fails { sanguine.Refusal } {
+    in_range("width", p.width.to_u64(), 1, MAX_SIDE)?
+    in_range("height", p.height.to_u64(), 1, MAX_SIDE)?
+    if p.name is .Some(name) { plain("name", name)? }
+    if p.pick is .Some(at) {
+        in_range("pick.x", at.x.to_u64(), 0, p.width.to_u64() - 1)?
+        in_range("pick.y", at.y.to_u64(), 0, p.height.to_u64() - 1)?
+    }
+    let scene = sanguine.Scene.new()
+    let view = s.view
+    view(s.sim, mut scene)
+    scene.camera = sanguine.patched("camera", scene.camera, p.camera)?
+    if !(scene.camera.fov_deg >= 1.0 && scene.camera.fov_deg <= 170.0) { fail refusal("bad_params", "field `camera.fov_deg`: must be 1 to 170") }
+    let frame = scene.render(p.width, p.height)
+    if p.name is .Some(name) { write("$name.png", frame.png())? }
+    out.begin_object()
+    if p.name is .Some(name) { out.field_str("file", "$name.png") }
+    if p.pick is .Some(at) {
+        let e = frame.entity_at(at.x, at.y)
+        if e.is_none() { out.field_null("entity") } else { out.field("entity", e) }
+    }
+    out.field_str("hash", hex(frame.hash()))
+    out.end_object()
+}

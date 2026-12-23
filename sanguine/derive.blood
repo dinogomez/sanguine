@@ -6,30 +6,7 @@ priv fn refuse(field: str, reason: str) -> std.meta.Refused {
     std.meta.Refused { field: field.clone(), reason: reason.clone() }
 }
 
-priv struct Col { name: str, elem: std.meta.Ty, vec: std.meta.Ty, type_name: str }
-
-priv fn type_name(s: std.meta.Schema, t: std.meta.Ty) -> str {
-    match std.meta.ty_node(s, t) {
-        std.meta.TyNode.Named { def, .. } => std.meta.def_info(s, def).path,
-        std.meta.TyNode.Bool => "bool",
-        std.meta.TyNode.Str => "str",
-        std.meta.TyNode.Scalar { kind } => match kind {
-            std.meta.Scalar.U8 => "u8",
-            std.meta.Scalar.U16 => "u16",
-            std.meta.Scalar.U32 => "u32",
-            std.meta.Scalar.U64 => "u64",
-            std.meta.Scalar.I8 => "i8",
-            std.meta.Scalar.I16 => "i16",
-            std.meta.Scalar.I32 => "i32",
-            std.meta.Scalar.I64 => "i64",
-            std.meta.Scalar.F16 => "f16",
-            std.meta.Scalar.F32 => "f32",
-            std.meta.Scalar.F64 => "f64",
-            std.meta.Scalar.Bool => "bool",
-        },
-        _ => "?",
-    }
-}
+priv struct Col { name: str, elem: std.meta.Ty }
 
 /// The struct's columns, or why it cannot be a table.
 priv fn columns_of(s: std.meta.Schema) -> Vec<Col> fails { std.meta.Refused } {
@@ -54,7 +31,7 @@ priv fn columns_of(s: std.meta.Schema) -> Vec<Col> fails { std.meta.Refused } {
         let .Some(e) = elem else {
             fail refuse(f.name, "a table column is `Vec<Component>`; write `${f.name}: Vec<..> = []`")
         }
-        cols.push(Col { name: f.name.clone(), elem: e, vec: f.ty, type_name: type_name(s, e) })
+        cols.push(Col { name: f.name.clone(), elem: e })
     }
     cols
 }
@@ -97,18 +74,22 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
     let all: u64 = std.u64.MAX >> (64 - cols.len())
     let even = quote { $p1 & ~$all == 0u64 }
     let write = quote { () }
-    let read = quote { () }
+    let patch = quote { () }
     for i in 0..cols.len() {
         let name = cols[i].name.clone()
         let elem = cols[i].elem
-        let tname = cols[i].type_name.clone()
+        let w = words(s, elem, [])
+        let own = is_own(s, elem)
+        let shape = w.shape
+        let least = w.least
         let bit: u64 = 1u64 << i
         bit_fields.push(std.meta.StructField { name: name.clone(), ty: u64_ty })
         bit_inits.push(std.meta.FieldInit { name: name.clone(), value: quote { $bit } })
         let none = quote { [] }
         empties.push(std.meta.FieldInit { name: name.clone(), value: none })
         copies.push(std.meta.FieldInit { name: name.clone(), value: quote { sanguine.internal.copy_cell($p0.$name, $p1) } })
-        infos.push(quote { sanguine.internal.column::<$elem>($name, $tname, $bit) })
+        infos.push(if own { quote { sanguine.internal.own_column::<$elem>($name, $least, $bit) } }
+            else { quote { sanguine.internal.column::<$elem>($name, $shape, $least, $bit) } })
         appends.push(quote { sanguine.internal.append(mut $p0.$name, mut $p1.$name) })
         copies_of.push(quote { sanguine.internal.append_rows(mut $p0.$name, $p1.$name, $p2, $p3) })
         moves.push(quote {
@@ -120,7 +101,9 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
         mask = quote { $mask | (if std.Vec.len($p0.$name) == 0u64 { 0u64 } else { $bit }) }
         even = quote { $even && std.Vec.len($p0.$name) == (if $p1 & $bit == 0u64 { 0u64 } else { $p2 }) }
         write = quote { if $p1 == $i { sanguine.internal.write_cell($p0.$name, $p2, mut $p3, mut $p4) } else { $write } }
-        read = quote { if $p1 == $i { sanguine.internal.read_cell(mut $p0.$name, $p2, mut $p3)? } else { $read } }
+        let change = if own { quote { sanguine.internal.patch_cell(mut $p0.$name, $p2, $p3)? } }
+            else { quote { sanguine.internal.set_cell(mut $p0.$name, $p2, $p3)? } }
+        patch = quote { if $p1 == $i { $change } else { $patch } }
     }
 
     let items: Vec<std.meta.Item> = [
@@ -140,7 +123,7 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
             op("copy_row", quote { $table { ..$copies } }),
             op("columns", quote { [..$infos] }),
             op("write_cell", write),
-            op("read_cell", read),
+            op("patch_cell", patch),
         ] },
     ]
     std.meta.items(b, items)
