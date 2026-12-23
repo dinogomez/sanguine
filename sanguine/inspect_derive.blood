@@ -31,8 +31,9 @@ priv fn scalar(kind: std.meta.Scalar) -> str {
     }
 }
 
-/// `around` names the types this one is inside of, so one that contains itself comes to an end.
-priv fn words(s: std.meta.Schema, t: std.meta.Ty, around: Vec<str>) -> Words {
+/// `around` names the types this one is inside of, so one that contains itself comes to an end. `of`
+/// says what the generic type around it, if any, was given for each of its parameters.
+priv fn words(s: std.meta.Schema, t: std.meta.Ty, around: Vec<str>, of: Vec<Words>) -> Words {
     match std.meta.ty_node(s, t) {
         .Bool => say("bool", "false"),
         .Str => say("str", "\"\""),
@@ -40,21 +41,21 @@ priv fn words(s: std.meta.Schema, t: std.meta.Ty, around: Vec<str>) -> Words {
         .Named { def, args } => {
             let info = std.meta.def_info(s, def)
             if args.len() > 0 { info.type_args = args }
-            let w = named(s, info, around)
+            let w = named(s, info, around, [words(s, a, around, of) for a in info.type_args])
             // Such a type may well have a JSON form of its own; `example` in the schema shows it.
             if is_own(s, t) && !std.meta.has_impl(s, t) { w.shape = info.name }
             w
         }
+        .Param { index } if index.to_u64() < of.len() => say(of[index].shape, of[index].least),
         _ => say("?", "null"),
     }
 }
 
-priv fn named(s: std.meta.Schema, info: std.meta.DefInfo, around: Vec<str>) -> Words {
+priv fn named(s: std.meta.Schema, info: std.meta.DefInfo, around: Vec<str>, args: Vec<Words>) -> Words {
     if around.contains(info.path) { return say(info.name, "null") }
     let inside = around.clone()
     inside.push(info.path.clone())
-    let n = info.type_args.len()
-    let of = if n > 0 { words(s, info.type_args[n - 1], around).shape } else { "" }
+    let of = if args.len() > 0 { args[args.len() - 1].shape.clone() } else { "" }
     match if info.generic_path.is_empty() { info.path } else { info.generic_path } {
         "sanguine.Entity" => say("entity id", "\"0v0\""),
         "sanguine.Vec2" => say("[f32, f32]", "[0,0]"),
@@ -64,28 +65,33 @@ priv fn named(s: std.meta.Schema, info: std.meta.DefInfo, around: Vec<str>) -> W
         "std.Option" => say("$of | null", "null"),
         "std.Map" => say("{[name]: $of}", "{}"),
         _ => match info.shape {
-            .Struct { fields, .. } => record(s, fields, inside),
+            .Struct { fields, .. } => {
+                let r = record(s, fields, inside, args)
+                // Its name in front, as for all that `patch` replaces whole.
+                if args.len() > 0 { r.shape = "${info.name}${r.shape}" }
+                r
+            }
             .Enum { variants, .. } => {
-                let all = [variant(s, v, inside) for v in variants]
+                let all = [variant(s, v, inside, args) for v in variants]
                 say(std.text.join([v.shape.clone() for v in all], " | "), if all.len() > 0 { all[0].least } else { "null" })
             }
-            .Refined { refined } => words(s, refined.base, around),
+            .Refined { refined } => words(s, refined.base, around, args),
             _ => say(info.name, "null"),
         }
     }
 }
 
-priv fn variant(s: std.meta.Schema, v: std.meta.Variant, around: Vec<str>) -> Words {
+priv fn variant(s: std.meta.Schema, v: std.meta.Variant, around: Vec<str>, of: Vec<Words>) -> Words {
     if v.fields.len() == 0 { return say("'${v.name}'", "\"${v.name}\"") }
-    let r = record(s, v.fields, around)
+    let r = record(s, v.fields, around, of)
     say("{${v.name}: ${r.shape}}", "{\"${v.name}\":${r.least}}")
 }
 
-priv fn record(s: std.meta.Schema, fields: Vec<std.meta.Field>, around: Vec<str>) -> Words {
+priv fn record(s: std.meta.Schema, fields: Vec<std.meta.Field>, around: Vec<str>, of: Vec<Words>) -> Words {
     let shape: Vec<str> = []
     let least: Vec<str> = []
     for f in fields {
-        let w = words(s, f.ty, around)
+        let w = words(s, f.ty, around, of)
         shape.push("${f.name}: ${w.shape}")
         if f.default is .Required { least.push("\"${f.name}\":${w.least}") }
     }
@@ -122,8 +128,8 @@ priv fn keep_rule(mut b: std.meta.Builder, s: std.meta.Schema, f: std.meta.Field
 
 priv fn plan_inspect(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
-    let shape = named(s, info, []).shape
-    if shape.contains("?") { fail refuse("", "a generic type cannot be a sanguine.Component; derive std.Eq, std.Show, std.Json and bind.Pack for it instead") }
+    let shape = named(s, info, [], []).shape
+    if shape.contains("?") { fail refuse("", "a sanguine.Component cannot be generic, and none of its fields can be a tuple or an array; for a generic type derive std.Eq, std.Show, std.Json and bind.Pack instead") }
     let b = std.meta.builder(s)
     let p0 = std.meta.param(mut b, 0)
     let p1 = std.meta.param(mut b, 1)

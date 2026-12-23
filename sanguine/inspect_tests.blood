@@ -50,3 +50,14 @@ test "a shape names every field, variant and type, and its least value reads" {
     // A save numbers the variants, so another order has to look like another type.
     assert sanguine.Inspect.shape<Mode>() != sanguine.Inspect.shape<Reordered>()
 }
+
+/// A generic type cannot be a component, but a component can hold one.
+@derive(Eq, Show, std.Json, bind.Pack)
+pub struct Two<A, B> { pub a: A, pub more: Vec<Option<B>> = [], pub next: Option<A> = .None }
+@derive(sanguine.Component)
+pub struct Mail { pub news: sanguine.Events<Seal> = sanguine.Events.new(), pub two: Two<Two<str, u8>, Map<str, bool>> }
+
+test "a shape says what a generic type was given" {
+    let inner = "Two{a: str, more: (u8 | null)[], next: str | null}"
+    assert sanguine.Inspect.shape<Mail>() == "{news: Events{items: Seal[], first: u64, old: u64}, two: Two{a: $inner, more: ({[name]: bool} | null)[], next: $inner | null}}"
+}

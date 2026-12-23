@@ -78,7 +78,7 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
     for i in 0..cols.len() {
         let name = cols[i].name.clone()
         let elem = cols[i].elem
-        let w = words(s, elem, [])
+        let w = words(s, elem, [], [])
         let own = is_own(s, elem)
         let shape = w.shape
         let least = w.least

@@ -3,6 +3,17 @@ namespace sanguine
 /// A stream of events of one type. Writers `send`; each reader keeps its own cursor and sees
 /// every event exactly once, whichever order systems run in. An event lives until the end of the
 /// tick after the one that sent it.
+///
+/// Among your resources, with a `pub seen: u64 = 0` for each reader:
+/// `pub blasts: sanguine.Events<Blast> = sanguine.Events.new()`. A reader is a function of the parts
+/// it needs, for `s` as a whole is lent out while it reads:
+///
+///     fn boom(blasts: sanguine.Events<Blast>, mut seen: u64, mut sparks: sanguine.Particles) {
+///         let _ = blasts.read(mut seen) { b => sparks.burst(sanguine.Emitter {}, b.at, 200) }
+///     }
+///
+/// called as `boom(s.res.blasts, mut s.res.seen, mut s.res.sparks)`. End each tick with
+/// `s.res.blasts.tick()`.
 @derive(Eq, Show, std.Json, bind.Pack)
 pub struct Events<T> { priv items: Vec<T> = [], priv first: u64 = 0, priv old: u64 = 0 }
 
