@@ -177,6 +177,7 @@ pub fn Particles.each(p: Particles, f: (Vec3, f32, Color) -> ()) {
 
 /// Adds every particle to a scene as a soft disc.
 pub fn Particles.draw(p: Particles, mut scene: Scene) {
+    scene.splats.reserve(p.len())
     p.each { at, radius, color => scene.splat(at, radius, color) }
 }
 
