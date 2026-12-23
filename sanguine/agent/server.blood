@@ -270,7 +270,7 @@ priv fn call<T: sanguine.Columns + bind.Pack + std.Clone + std.Storable, R: Defa
         "resources" => {
             let p = args<Resources>(params)?
             let res = sanguine.patched("set", s.sim.res, p.set)?
-            sanguine.put_json(mut out, dig(std.json.encode(res), p.path)?)
+            sanguine.put_json(mut out, in_resources(res, p.path)?)
             room(out, 64)?
             s.sim.res = move res
         }

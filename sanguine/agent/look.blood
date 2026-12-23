@@ -94,7 +94,7 @@ priv fn row<T: sanguine.Columns>(mut out: std.json.Writer, w: sanguine.World<T>,
     out.end_object()
 }
 
-priv fn step<T: sanguine.Columns + bind.Pack, R: std.Json + bind.Pack, I: sanguine.Inspect + bind.Pack + std.Clone + std.Storable>(
+priv fn step<T: sanguine.Columns + bind.Pack, R: sanguine.Inspect + std.Json + bind.Pack, I: sanguine.Inspect + bind.Pack + std.Clone + std.Storable>(
     mut s: Server<T, R, I>, p: Step, mut out: std.json.Writer, tick: |mut sanguine.Sim<T, R, I>| -> () from {},
 ) fails { sanguine.Refusal } {
     in_range("ticks", p.ticks, 0, s.budget)?
@@ -129,18 +129,27 @@ priv fn step<T: sanguine.Columns + bind.Pack, R: std.Json + bind.Pack, I: sangui
 
 /// What a condition is about, as JSON: `null` for an entity, component or list item that is not
 /// there. Fails if it names a component or a field that does not exist, or two things at once.
-priv fn found<T: sanguine.Columns, R: std.Json, I>(s: Server<T, R, I>, c: Condition) -> str fails { sanguine.Refusal } {
+priv fn found<T: sanguine.Columns, R: sanguine.Inspect + std.Json, I>(s: Server<T, R, I>, c: Condition) -> str fails { sanguine.Refusal } {
     if c.count is .Some(n) {
         if c.entity.is_some() || !c.path.is_empty() { fail refusal("bad_params", "field `count`: goes with neither `entity` nor `path`") }
         return "${s.sim.world.count_without(sanguine.bits_of(s.columns, n.with)?, sanguine.bits_of(s.columns, n.without)?)}"
     }
-    let .Some(e) = c.entity else { return dig(std.json.encode(s.sim.res), c.path)? }
+    let .Some(e) = c.entity else { return in_resources(s.sim.res, c.path)? }
     let dot = c.path.find(".") ?? c.path.len()
     let cell = s.sim.world.cell(s.columns, e, sanguine.column_of(s.columns, c.path[0..dot])?)
     dig(cell, if dot < c.path.len() { c.path[dot + 1..] } else { "" })?
 }
 
-/// The value at a path such as `at.x` or `items.0.hp` in `json`.
+/// The value at `path` in the resources. Only the field it begins with is written out: `until` asks on
+/// every tick, and next to a score there may be thousands of contacts.
+priv fn in_resources<R: sanguine.Inspect + std.Json>(res: R, path: str) -> str fails { sanguine.Refusal } {
+    let dot = path.find(".") ?? path.len()
+    let name = path[0..dot].clone()
+    let .Some(json) = res.field(name) else { return dig(std.json.encode(res), path)? }
+    dig(json, if dot < path.len() { path[dot + 1..] } else { "" })?
+}
+
+/// The value at a path such as `at.0` or `items.0.hp` in `json`.
 priv fn dig(json: str, path: str) -> str fails { sanguine.Refusal } {
     try { dig_into(std.json.Cursor.new(json), path)? } catch {
         NotFound { .. } => fail refusal("bad_params", "field `path`: no `${sanguine.clip(path)}` in ${sanguine.clip(json)}"),
@@ -167,7 +176,7 @@ priv fn dig_into(at: std.json.Cursor, path: str) -> str fails { std.json.Bad, No
 }
 
 /// Whether a condition is true now.
-priv fn holds<T: sanguine.Columns, R: std.Json, I>(s: Server<T, R, I>, c: Condition) -> bool fails { sanguine.Refusal } {
+priv fn holds<T: sanguine.Columns, R: sanguine.Inspect + std.Json, I>(s: Server<T, R, I>, c: Condition) -> bool fails { sanguine.Refusal } {
     if !(c.op is "==" | "!=" | "<" | "<=" | ">" | ">=") { fail refusal("bad_params", "field `op`: must be == != < <= > or >=, got `${sanguine.clip(c.op)}`") }
     let got = found(s, c)?
     let equality = c.op is "==" | "!="
@@ -198,7 +207,7 @@ priv fn order(a: std.json.Cursor, b: std.json.Cursor) -> (bool, bool) fails { st
     (x < y, x == y)
 }
 
-priv fn check<T: sanguine.Columns, R: std.Json, I>(mut s: Server<T, R, I>, p: Check, mut out: std.json.Writer) fails { sanguine.Refusal } {
+priv fn check<T: sanguine.Columns, R: sanguine.Inspect + std.Json, I>(mut s: Server<T, R, I>, p: Check, mut out: std.json.Writer) fails { sanguine.Refusal } {
     in_range("that", p.that.len(), 1, MAX_BATCH)?
     let pass = true
     out.begin_object()

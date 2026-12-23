@@ -6,7 +6,7 @@ namespace sanguine
 @deriver(
     sanguine.derive_inspect,
     attr_owner: std.Json,
-    uses: [sanguine.internal.only, sanguine.internal.whole, sanguine.internal.set_field, sanguine.internal.ruled_field, sanguine.internal.broken, sanguine.internal.patch_field],
+    uses: [sanguine.internal.only, sanguine.internal.whole, sanguine.internal.set_field, sanguine.internal.ruled_field, sanguine.internal.broken, sanguine.internal.patch_field, std.json.encode],
 )
 pub trait Inspect {
     /// What its JSON looks like: `{at: [f32, f32, f32], mode: 'Idle' | {Run: {speed: f32}}}`.
@@ -15,6 +15,8 @@ pub trait Inspect {
     /// map, an enum or a type without an `Inspect` is replaced whole. `path` is what a refusal calls
     /// `x`; by then some fields may have changed, so work on a copy.
     fn patch(mut x: Self, json: std.json.Cursor, path: str) fails { Refusal }
+    /// The JSON of the field `name`, or nothing if there is no such field.
+    fn field(x: Self, name: str) -> Option<str> from {}
 }
 
 /// What a type's JSON looks like, and the least JSON that reads as one: a zero for each field that
@@ -136,6 +138,7 @@ priv fn plan_inspect(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let p2 = std.meta.param(mut b, 2)
     plain_json("", std.meta.def_attrs(s, s.target))?
     let patch = quote { $p0 = sanguine.internal.whole($p1, $p2)? }
+    let field = quote { std.Option.None }
     match info.shape {
         .Struct { fields, .. } => {
             let names: Vec<std.meta.Expr> = []
@@ -144,6 +147,8 @@ priv fn plan_inspect(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                 plain_json(f.name, f.attrs)?
                 let name = f.name.clone()
                 names.push(quote { $name })
+                let plain = if f.refined is .Some(rule) { rule.base } else { f.ty }
+                field = quote { if $p1 == $name { std.Option.Some { value: std.json.encode::<$plain>($p0.$name) } } else { $field } }
                 changes.push(if std.meta.has_impl(s, f.ty) { quote { sanguine.internal.patch_field(mut $p0.$name, $p1, $p2, $name)? } }
                     else if f.refined is .Some(rule) { keep_rule(mut b, s, f, rule)? }
                     else { quote { sanguine.internal.set_field(mut $p0.$name, $p1, $p2, $name)? } })
@@ -156,7 +161,7 @@ priv fn plan_inspect(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         },
         _ => fail refuse("", "sanguine.Component needs a struct or an enum"),
     }
-    std.meta.emit(b, [op("shape", quote { $shape }), op("patch", patch)])
+    std.meta.emit(b, [op("shape", quote { $shape }), op("patch", patch), op("field", field)])
 }
 
 @budget(max_steps: 2000000)

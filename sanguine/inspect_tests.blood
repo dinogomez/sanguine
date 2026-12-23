@@ -61,3 +61,22 @@ test "a shape says what a generic type was given" {
     let inner = "Two{a: str, more: (u8 | null)[], next: str | null}"
     assert sanguine.Inspect.shape<Mail>() == "{news: Events{items: Seal[], first: u64, old: u64}, two: Two{a: $inner, more: ({[name]: bool} | null)[], next: $inner | null}}"
 }
+
+/// Whether `field` writes each of `names` as the JSON of all of `x` has it, and knows no other.
+fn same<T: sanguine.Inspect + std.Json>(x: T, names: [str]) -> bool fails { std.json.Bad } {
+    let all = std.json.encode(x)
+    for name in names {
+        let .Some(at) = std.json.Cursor.new(all).get_field(name)? else { return false }
+        if x.field(name) != .Some(std.text.from_utf8_lossy(at.raw()?)) { return false }
+    }
+    x.field("") == .None && x.field("nope") == .None
+}
+
+test "one field is written as it is in the whole" {
+    let has: Map<str, Vec<u32>> = Map.new()
+    has.insert("a", [1, 2])
+    let kid = Thing { at: sanguine.Vec3 { x: 1.5, y: -2.0, z: 0.0 }, mode: .Run { speed: 0.5 }, near: [.Idle, .Hop(1, -9)], of: .None, has, name: "\"é\n", dark: true }
+    let names = ["at", "mode", "near", "of", "has", "name", "dark", "mass", "kids"]
+    assert same(kid, names)? && same(Thing { kids: [kid.clone()], ..kid }, names)?
+    assert same(Chest {}, ["seal", "full"])? && Mode.Idle.field("speed") == .None
+}
