@@ -7,7 +7,8 @@ description: Write, play, test and debug games with the Sanguine engine in Blood
 
 Two whole games to copy from: `examples/hello/hello.blood` (75 lines) and
 `examples/breakout/breakout.blood` (physics, contacts, commands, particles, a test with a bot).
-Every public function has a doc comment: `blood show --docs sanguine.Scene.mesh`, or read the file.
+`blood map --sig --kind fn 'sanguine.Scene.*'` lists the functions of a type, and `blood show --docs
+sanguine.Scene.mesh` tells about one wherever its name does not say it all.
 
 ## Start one
 
@@ -54,12 +55,13 @@ s.world.each(c.pos | c.vel) { mut t, ids =>          // chunks of entities that 
   after.
 - One entity: `get(e, want) { t, i => .. }` gives an `Option`, `edit` changes it, `insert` and `remove`
   change which components it has. An id of a dead entity is refused, never someone else's.
-- Randomness: `let r = s.random(3)`, with its own number for each use in a tick. Nothing else.
+- Randomness: `let r = s.random(3)`, with its own number for each use in a tick, then `r.below(6)` or
+  `r.range_f32(-1.0, 1.0)`. Nothing else.
 - Counters that agents can reach: `wrapping_add`. A trap ends the program.
 - `s.note("bounce", e, speed)` tells whoever watches. Notes are not state.
 - `Events<T>` in the resources carry messages between systems, `Tree` and `Parent` hang entities from
-  others, `Physics` moves bodies, `Particles` make sparks. The doc comment at the top of each file has
-  the few lines to paste.
+  others, `Physics` moves bodies, `Particles` make sparks. The few lines to paste are in the doc
+  comments of `Events`, `Tree.update` and `Particles`, and at the top of `sanguine/physics.blood`.
 
 ## Play it
 
@@ -76,7 +78,8 @@ out/breakout --out out --strict < session.jsonl > replies.jsonl
 - `check` with `--strict` makes a session a test: the exit status is 3 if any check failed.
 - `render` with `pick` says which entity is at a pixel. Look at a picture before you trust a scene.
 - A refusal names the method and an example of what would work. Nothing refused has changed anything.
-- Same seed, same lines, same bytes out. So a bug report is a seed and a file of requests.
+- `reset` with `{"seed":7}` starts another game. Same lines, same bytes out: a bug report is a file of
+  requests.
 
 ## Test it
 

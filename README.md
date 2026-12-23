@@ -55,6 +55,7 @@ begins with the commands that set up a game of your own.
 | `sanguine/agent/` | the protocol, without any input or output of its own |
 | `serve/` | runs a game over stdin and stdout |
 | `examples/hello` | the smallest game, with a recorded session |
+| `examples/breakout` | a game with physics, particles and a bot that wins it in a test |
 | `examples/sand` | a billion grains of sand poured into a cube |
 | `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
 
