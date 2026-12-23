@@ -1,0 +1,44 @@
+/// Without arguments, or with `--out DIR`, an agent plays it, who can look at everything and drop rocks: see
+/// skills/sanguine/SKILL.md.
+///
+///     echo '{"id":1,"method":"step","params":{"input":{"x":40,"z":60,"rock":200}}}' | out/primordia
+///
+/// `primordia SEED STEP...` runs a world. A step is a number of ticks; ten times in each, a line says what
+/// lives there. A step `TICKS/EVERY` also writes a look of the world to standard output every EVERY
+/// ticks, and says at each who belongs to which kind. So this records a slow moment between two fast ones:
+///
+///     primordia 4 40000/50 300/1 20000/50 | gzip > looks.gz
+///
+/// With `TICKS/EVERY/beneath` the looks show who lives under the plants: see `look_beneath`.
+/// `primordia film ...` draws looks: see `film`.
+namespace primordia
+
+/// Matter or energy came from nowhere or was lost, or cells and creatures disagree. No law allows it.
+@derive(Copy)
+pub struct Broken { tick: u64 }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Torn, Broken } {
+    let args = std.os.args()
+    if args.is_empty() || args[0].starts_with("-") { return provide { std.tasks.PoolTasks } { serve.run("primordia", setup, view, tick) } }
+    if args[0] == "film" { provide { std.tasks.PoolTasks } { film(args[1..])? }; return 0 }
+    let s = world(args[0].parse_u64() ?? 1)
+    let before = matter(s)
+    for i in 1..args.len() {
+        let words = args[i].split("/")
+        let step = [n.parse_u64() ?? 0 for n in words]
+        let shoot = step.len() > 1 && step[1] > 0
+        let every = if shoot { step[1] } else { std.num.max(step[0] / 10, 1) }
+        for _ in 0..step[0] / every {
+            for _ in 0..every { s.step { mut s => tick(mut s) } }
+            if matter(s) != before || energy(s) != s.res.earth.came - s.res.earth.left || !sound(s) { fail Broken { tick: s.tick } }
+            std.sys.Stdio.eprintln(census(s))
+            if !shoot { continue }
+            std.sys.Stdio.eprintln(kinds(s))
+            let bytes: Vec<u8> = []
+            for w in if words.len() > 2 { look_beneath(s) } else { look(s.res.earth) } { bytes.push_u32_le(w) }
+            std.sys.Stdio.write_out(bytes)?
+        }
+        std.sys.Stdio.eprintln(leaders(s))
+    }
+    0
+}

@@ -1,0 +1,127 @@
+/// Counting what lives, by what it really ate.
+namespace primordia
+
+/// One line about the world. After each way of living: how many, and how many of them can move.
+pub fn census(s: sanguine.Sim<Parts, Cube, Input>) -> str {
+    let (by, roam) = ([0u32; 5], [0u32; 5])
+    let (n, cells, movers, land, plan) = (0u32, 0u32, 0u32, 0u32, 0u32)
+    s.world.scan(Parts.bits().life | Parts.bits().genome) { t, ids =>
+        for i in 0..ids.len() {
+            let l = t.life[i]
+            n += 1
+            cells += l.has.popcount()
+            plan += t.genome[i].len.to_u32()
+            if l.at.to_u64() / LAYER >= SEA { land += 1 }
+            for k in 0..t.genome[i].len.to_u64() { if t.genome[i].plan.tissue_at(k) is .Muscle && (l.has >> k.to_u32()) & 1 == 1 { movers += 1; roam[l.lives_on()] += 1; break } }
+            by[l.lives_on()] += 1
+        }
+    }
+    let kinds: u32 = 0
+    for i in 0..s.res.kinds.len() { if s.res.kinds[i].alive > 9 { kinds += 1 } }
+    let soil: u64 = 0
+    for a in s.res.earth.soil { soil += a.to_u64() }
+    let one = std.num.max(n, 1)
+    "${s.tick}: ${n} alive (${land} on land, ${movers} can move), ${cells} cells, plan ${plan * 10 / one}/10; light ${by[0]}/${roam[0]} vent ${by[1]}/${roam[1]} remains ${by[2]}/${roam[2]} flesh ${by[3]}/${roam[3]} new ${by[4]}; kinds ${kinds} of ${s.res.kinds.len()}; air ${s.res.earth.breath()} iron ${s.res.earth.iron / 1000000}M; dead ${s.res.earth.dead.len()} soil ${soil}; births ${s.res.births} deaths hunger ${s.res.deaths.hunger} wear ${s.res.deaths.wear} bite ${s.res.deaths.bite} rock ${s.res.deaths.rock} sparks ${s.res.sparks}"
+}
+
+/// What gave a creature most of its energy: 0 light, 1 vents, 2 remains, 3 the living, 4 nothing yet.
+pub fn Life.lives_on(l: Life) -> u64 {
+    let best: u64 = 4
+    let most: u32 = 0
+    let all = [l.diet.light, l.diet.vents, l.diet.remains, l.diet.flesh]
+    for k in 0..4 { if all[k] > most { most = all[k]; best = k } }
+    best
+}
+
+/// For each way of living, the kind that most of those who live so belong to, and one of its members.
+pub fn leaders(s: sanguine.Sim<Parts, Cube, Input>) -> str {
+    let out = ""
+    let ways = ["light", "vents", "remains", "flesh"]
+    for way in 0..4 {
+        let members: Map<u32, u32> = Map.new()
+        let best: u32 = 0
+        let most: u32 = 0
+        s.world.scan(Parts.bits().life) { t, ids =>
+            for i in 0..ids.len() {
+                let l = t.life[i]
+                if l.lives_on() != way { continue }
+                let n = (members.get(l.kind) ?? 0) + 1
+                members.insert(l.kind, n)
+                if n > most { most = n; best = l.kind }
+            }
+        }
+        if most == 0 { continue }
+        let one = Genome.none()
+        let has: u32 = 0
+        s.world.scan(Parts.bits().life | Parts.bits().genome) { t, ids =>
+            for i in 0..ids.len() { if t.life[i].kind == best && t.life[i].has.popcount() > has.popcount() { one = t.genome[i]; has = t.life[i].has } }
+        }
+        out = "${out}\n    ${ways[way]}: ${most} of kind ${best} since ${s.res.kinds[best.to_u64()].born}: ${one.text(has)}"
+    }
+    out
+}
+
+/// A genome in words. Cells that have grown are in capitals.
+pub fn Genome.text(g: Genome, has: u32) -> str {
+    let plan = ""
+    for k in 0..g.len.to_u64() {
+        let grown = (has >> k.to_u32()) & 1 == 1
+        let letter = match g.plan.tissue_at(k) {
+            .Mouth => if grown { "O" } else { "o" }, .Muscle => if grown { "M" } else { "m" }, .Shell => if grown { "S" } else { "s" },
+            .Eye => if grown { "E" } else { "e" }, .Fat => if grown { "F" } else { "f" },
+        }
+        plan = "${plan}${letter}"
+    }
+    "${plan} flesh ${g.flesh.r},${g.flesh.g},${g.flesh.b} taste ${g.taste.r},${g.taste.g},${g.taste.b} breadth ${g.breadth} gift ${g.gift} cast ${g.cast} thrift ${g.thrift} float ${g.float} food ${g.food} fear ${g.fear} light ${g.light} kin ${g.kin} keep ${g.keep} calm ${g.calm} change ${g.change}"
+}
+
+/// All matter there is: loose, in remains, in bodies and in their stores. Never changes.
+pub fn matter(s: sanguine.Sim<Parts, Cube, Input>) -> u64 {
+    let sum: u64 = 0
+    for a in s.res.earth.soil { sum += a.to_u64() }
+    for who in s.res.earth.who { if who == REMAINS || who >= BODY { sum += 1 } }
+    s.world.scan(Parts.bits().life) { t, ids => for i in 0..ids.len() { sum += t.life[i].matter.to_u64() } }
+    sum
+}
+
+/// All energy held in bodies, stores and remains. Always what came in less what left.
+pub fn energy(s: sanguine.Sim<Parts, Cube, Input>) -> u64 {
+    let sum: u64 = 0
+    for f in s.res.earth.fuel { sum += f.to_u64() }
+    for who in s.res.earth.who { if who >= BODY { sum += BOUND.to_u64() } }
+    s.world.scan(Parts.bits().life) { t, ids => for i in 0..ids.len() { sum += t.life[i].energy.to_u64() } }
+    sum
+}
+
+/// Whether the cells and the creatures agree on who is where, every body hangs together, and
+/// everybody who was ever born is alive or dead.
+pub fn sound(s: sanguine.Sim<Parts, Cube, Input>) -> bool {
+    let bodies: u64 = 0
+    let ok = true
+    s.world.scan(Parts.bits().life | Parts.bits().genome) { t, ids =>
+        for i in 0..ids.len() {
+            let (l, g, f) = (t.life[i], t.genome[i], Form.of(t.genome[i]))
+            bodies += l.has.popcount().to_u64()
+            for c in 0..32 {
+                let k = c.to_u32()
+                if (l.has >> k) & 1 == 0 { continue }
+                if c >= g.len.to_u64() || (f.able >> k) & 1 == 0 || (l.has >> g.plan.on_at(c).to_u32()) & 1 == 0 { ok = false; continue }
+                let v = moved(l.at, f.off[c])
+                if s.res.earth.who[v] != name_of(ids[i]) + k || s.res.earth.skin[v] != skin(g, c) { ok = false }
+            }
+        }
+    }
+    for who in s.res.earth.who { if who >= BODY { bodies -= 1 } }
+    let d = s.res.deaths
+    ok && bodies == 0 && s.res.births + s.res.sparks == s.world.len() + d.hunger + d.wear + d.bite + d.rock
+}
+
+/// Everybody by kind, for the kinds with ten or more members: `kind parent born alive flesh taste` each.
+pub fn kinds(s: sanguine.Sim<Parts, Cube, Input>) -> str {
+    let out = "kinds ${s.tick}"
+    for i in 0..s.res.kinds.len() {
+        let k = s.res.kinds[i]
+        if k.alive > 9 { out.push(";${i} ${k.parent} ${k.born} ${k.alive} ${word_of(k.founder.flesh, 0)} ${word_of(k.founder.taste, 0)}") }
+    }
+    out
+}

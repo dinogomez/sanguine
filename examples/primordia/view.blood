@@ -1,0 +1,849 @@
+/// Pictures of the world as a diorama in a dark room: a glass cube with its sides cut, so that one looks
+/// into the rock and the sea. One ray per pixel, and more where a pixel has an edge in it, walks through
+/// the cells; the light that has no single direction is worked out for the whole cube beforehand.
+///
+/// Lengths are cells, with the corner of cell 0 at 0, 0, 0 and y up, as in `look`. Colours are amounts
+/// of light, which only `develop` turns into bytes.
+namespace primordia.view
+
+/// Where to look from and towards what, the direction of the sun, and the time in seconds, by which the
+/// waves and the clouds move.
+@derive(Copy)
+pub struct Camera { pub eye: sanguine.Vec3, pub target: sanguine.Vec3, pub fov_deg: f32, pub sun: sanguine.Vec3, pub time: f32 }
+
+priv const SIDE: u64 = primordia.SIDE
+priv const LAYER: u64 = primordia.LAYER
+pub const CELLS: u64 = SIDE * LAYER
+/// The glass is one cell thick, and what it holds lies between these two.
+priv const LOW: f32 = 1.0
+priv const HIGH: f32 = 127.0
+/// The water stands a little lower than its highest cells, so that what floats there looks out of it.
+priv const LEVEL: f32 = 55.72
+
+/// Where the clouds begin.
+priv const CLOUDS: f32 = 98.0
+/// The floor of the room, below the slab the cube stands on.
+priv const FLOOR: f32 = -7.0
+
+priv const NIGHT: sanguine.Vec3 = sanguine.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+priv const SUN: sanguine.Vec3 = sanguine.Vec3 { x: 3.5, y: 2.95, z: 2.25 }
+priv const SKY: sanguine.Vec3 = sanguine.Vec3 { x: 0.46, y: 0.66, z: 0.98 }
+/// How much of each colour a cell of water takes away.
+priv const WATER: sanguine.Vec3 = sanguine.Vec3 { x: 0.046, y: 0.018, z: 0.012 }
+
+@inline
+priv fn rgb(r: f32, g: f32, b: f32) -> sanguine.Vec3 { sanguine.Vec3 { x: r, y: g, z: b } }
+@inline
+priv fn grey(v: f32) -> sanguine.Vec3 { sanguine.Vec3 { x: v, y: v, z: v } }
+@inline
+priv fn fade(by: sanguine.Vec3, far: f32) -> sanguine.Vec3 { rgb((-by.x * far).exp(), (-by.y * far).exp(), (-by.z * far).exp()) }
+@inline
+priv fn bright(c: sanguine.Vec3) -> f32 { c.x * 0.25 + c.y * 0.65 + c.z * 0.10 }
+
+/// What the rays need to know about the world.
+priv struct World {
+    /// How many cells one can go from here in every direction before anything may be in the way; 0 in
+    /// a cell that is not clear.
+    gap: Vec<u8>,
+    /// Sunlight in each cell, 255 for all of it.
+    beams: Vec<u8>,
+    /// For every 2x2x2 cells the light from all around, and what of its light the air or water there
+    /// throws into the eye.
+    soft: Vec<sanguine.Vec3>,
+    mist: Vec<sanguine.Vec3>,
+    /// For every half cell of the sea's surface its slope in x and z, and how the waves gather light.
+    waves: Vec<sanguine.Vec3>,
+    /// How thick the clouds are over each column.
+    clouds: Vec<f32>,
+    /// The colour of the rock by height.
+    strata: Vec<sanguine.Vec3>,
+    /// The direction of the sun, how much of it comes through the dust, and what a cell of air hides.
+    sun: sanguine.Vec3,
+    power: f32,
+    haze: f32,
+    /// Whether the eye is inside the cube, where the world has a sky; from outside there is the room.
+    within: bool,
+}
+
+/// A `w` by `h` picture, three bytes a pixel, top row first. `sun` is how much of the sunlight comes
+/// through the dust, 0 to 1.
+pub fn picture(look: [u32], sun: f32, cam: Camera, w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks }
+    requires look.len == CELLS && w > 0 && h > 0 {
+    let world = World.of(look, sun.clamp(0.0, 1.0), cam)
+    let lens = Lens.of(cam, w, h)
+    let once: Vec<sanguine.Vec3> = [NIGHT for _ in 0..w * h]
+    std.tasks.par_for_chunks_mut(mut once, w) { row, mut out =>
+        for col in 0..w { out[col] = lens.shot(world, look, col.to_f32() + 0.5, row.to_f32() + 0.5) }
+    }
+    // Where a pixel differs from its neighbours, four more rays share it with the first.
+    let light = once.clone()
+    std.tasks.par_for_chunks_mut(mut light, w) { row, mut out =>
+        for col in 0..w {
+            let at = row * w + col
+            let here = once[at]
+            let edge = false
+            for n in [if col > 0 { at - 1 } else { at }, if col + 1 < w { at + 1 } else { at }, if row > 0 { at - w } else { at }, if row + 1 < h { at + w } else { at }] {
+                let d = here.sub(once[n]).abs()
+                if d.x.max(d.y).max(d.z) > 0.10 * (bright(here) + bright(once[n])) + 0.002 { edge = true }
+            }
+            if !edge { continue }
+            // Each ray counts less the brighter it is, or one bright one would leave a hard step.
+            let sum = here.scale(1.0 / (1.0 + bright(here)))
+            let all = 1.0 / (1.0 + bright(here))
+            for (x, y) in [(0.12f32, 0.38f32), (0.62, 0.12), (0.88, 0.62), (0.38, 0.88)] {
+                let c = lens.shot(world, look, col.to_f32() + x, row.to_f32() + y)
+                sum = sum.add_scaled(c, 1.0 / (1.0 + bright(c)))
+                all += 1.0 / (1.0 + bright(c))
+            }
+            out[col] = sum.scale(1.0 / all)
+        }
+    }
+    develop(light, w, h)
+}
+
+// ---- What is worked out beforehand ----
+
+priv fn World.of(look: [u32], power: f32, cam: Camera) -> World needs { std.tasks.Tasks } {
+    let sun = cam.sun.unit_or(rgb(0.0, 1.0, 0.0))
+    // What light passes a cell, of 255: none through rock, some through what lives or lived.
+    let thin: Vec<u8> = [if c >> 24 == primordia.CLEAR { 255u8 } else if c >> 24 <= primordia.VENT { 0 } else { 96 } for c in look]
+    // The sun first, not lower than `fall` can follow it, then the sky from five sides.
+    let steep = sun.y.max(0.7).max(sun.x.abs() * 1.01).max(sun.z.abs() * 1.01)
+    let (falls, gap, glow, clouds) = all {
+        std.tasks.par_map([(sun.x / steep, sun.z / steep), (0.05f32, 0.05f32), (0.85, 0.3), (-0.3, 0.85), (-0.85, -0.3), (0.3, -0.85)]) { d => fall(thin, d.0, d.1) },
+        gap_of(thin), glow_of(look), clouds_at(cam.time, 1.0 - power),
+    }
+    let dust = 1.0 - power
+    let within = cam.eye.sub(grey(64.0)).abs().max(grey(63.0)) == grey(63.0)
+    // Air that hides a little tells near from far.
+    let haze = if within { 0.004 } else { 0.0008 } + 0.011 * dust * dust
+    let soft: Vec<sanguine.Vec3> = [NIGHT for _ in 0..CELLS / 8]
+    std.tasks.par_for_chunks_mut(mut soft, LAYER / 4) { y, mut out =>
+        let deep = (LEVEL - y.to_f32() * 2.0 - 1.0).max(0.0)
+        let sky = SKY.mul(fade(WATER, deep * 1.25)).scale(power * 0.92 + 0.08)
+        for a in 0..LAYER / 4 {
+            let v = y * 2 * LAYER + a / 64 * 2 * SIDE + a % 64 * 2
+            let open: u64 = 0
+            for k in 1..6 { for c in [v, v + 1, v + SIDE, v + SIDE + 1, v + LAYER, v + LAYER + 1, v + LAYER + SIDE, v + LAYER + SIDE + 1] { open += falls[k][c].to_u64() } }
+            let p = rgb((a % 64).to_f32() * 2.0 + 1.0, y.to_f32() * 2.0 + 1.0, (a / 64).to_f32() * 2.0 + 1.0)
+            out[a] = sky.scale(open.to_f32() / 10200.0).add(among(glow, 32, 0.25, p))
+        }
+    }
+    let beams = falls[0].clone()
+    let mist: Vec<sanguine.Vec3> = [NIGHT for _ in 0..CELLS / 8]
+    std.tasks.par_for_chunks_mut(mut mist, LAYER / 4) { y, mut out =>
+        let deep = LEVEL - y.to_f32() * 2.0 - 1.0
+        let ray = SUN.scale(power).mul(fade(WATER, deep.max(0.0) / sun.y.max(0.3)))
+        for a in 0..LAYER / 4 {
+            let v = y * 2 * LAYER + a / 64 * 2 * SIDE + a % 64 * 2
+            let lit = (beams[v].to_f32() + beams[v + LAYER + SIDE + 1].to_f32()) / 510.0
+            let p = rgb((a % 64).to_f32() * 2.0 + 1.0, y.to_f32() * 2.0 + 1.0, (a / 64).to_f32() * 2.0 + 1.0)
+            let hot = among(glow, 32, 0.25, p)
+            let sky = soft[y * LAYER / 4 + a].sub(hot)
+            hot = hot.scale(0.22 / (1.0 + 1.6 * bright(hot)))
+            out[a] = if deep > 0.0 { sky.scale(0.45).add_scaled(ray, 0.24 * lit).mul(rgb(0.10, 0.50, 0.78)).add(hot) }
+                else { sky.scale(0.45).add_scaled(ray, 0.10 * lit).mul(rgb(0.50, 0.72, 1.0).lerp(rgb(0.95, 0.62, 0.36), dust)).add(hot) }
+        }
+    }
+    World { gap, beams, soft, mist, waves: waves_at(cam.time), clouds, strata: strata(), sun, power, haze, within }
+}
+
+/// For each cell how far it is to the nearest one that is not clear, counting diagonal steps as one, up
+/// to 24. In the glass itself it means nothing.
+pub fn gap_of(thin: [u8]) -> Vec<u8> requires thin.len == CELLS {
+    // Full cells grow by one cell in every direction, 24 times; each time a cell is still clear counts.
+    let full: Vec<u8> = [if t == 255 { 0u8 } else { 1u8 } for t in thin]
+    let gap: Vec<u8> = [0u8 for _ in 0..CELLS]
+    let wider: Vec<u8> = [0u8 for _ in 0..CELLS]
+    for _ in 0..24 {
+        count(mut gap, full)
+        for step in [1u64, SIDE, LAYER] {
+            let n = CELLS - 2 * step
+            grow(mut wider[step..step + n], full[0..n], full[step..step + n], full[2 * step..2 * step + n])
+            std.mem.swap(mut full, mut wider)
+        }
+    }
+    gap
+}
+
+@inline(never)
+priv fn count(mut gap: [u8], full: [u8]) requires gap.len == full.len { for i in 0..gap.len { gap[i] = gap[i].wrapping_add(1 - full[i]) } }
+
+@inline(never)
+priv fn grow(mut out: [u8], a: [u8], b: [u8], c: [u8]) requires out.len == a.len && a.len == b.len && b.len == c.len {
+    for i in 0..out.len { out[i] = a[i] | b[i] | c[i] }
+}
+
+/// The light of a far lamp in each cell. It falls from layer to layer and `dx` and `dz` cells, both less
+/// than one, against its direction sideways; `thin` says what it passes. It also comes in through the sides.
+priv fn fall(thin: [u8], dx: f32, dz: f32) -> Vec<u8> {
+    let out: Vec<u8> = [255u8 for _ in 0..CELLS]
+    let above: Vec<f32> = [1.0f32 for _ in 0..LAYER]
+    let here = above.clone()
+    let from = if dx < 0.0 { 0u64 } else { 1 } + if dz < 0.0 { 0 } else { SIDE }
+    for down in 1..SIDE - 1 {
+        let y = SIDE - 1 - down
+        pass(mut above, thin[(y + 1) * LAYER..(y + 2) * LAYER])
+        for z in 0..SIDE - 2 {
+            let at = z * SIDE + from
+            let to = (z + 1) * SIDE + 1
+            slant(mut here[to..to + 126], above[at..at + 126], above[at + 1..at + 127], above[at + SIDE..at + SIDE + 126], above[at + SIDE + 1..at + SIDE + 127], dx - dx.floor(), dz - dz.floor())
+        }
+        store(mut out[y * LAYER..(y + 1) * LAYER], here)
+        std.mem.swap(mut above, mut here)
+    }
+    out
+}
+
+@inline(never)
+priv fn pass(mut light: [f32], thin: [u8]) requires light.len == thin.len { for i in 0..light.len { light[i] *= thin[i].to_f32() * 0.003921569 } }
+
+@inline(never)
+priv fn slant(mut out: [f32], a: [f32], b: [f32], c: [f32], d: [f32], u: f32, v: f32)
+    requires out.len == a.len && a.len == b.len && b.len == c.len && c.len == d.len {
+    let (p, q, r, s) = ((1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v)
+    for i in 0..out.len { out[i] = a[i] * p + b[i] * q + c[i] * r + d[i] * s }
+}
+
+@inline(never)
+priv fn store(mut out: [u8], light: [f32]) requires out.len == light.len { for i in 0..out.len { out[i] = (light[i] * 254.9).to_i32().to_u8() } }
+
+/// The light that vents and mouths give to what is near them, for every 4x4x4 cells.
+priv fn glow_of(look: [u32]) -> Vec<sanguine.Vec3> {
+    let from: Vec<sanguine.Vec3> = [NIGHT for _ in 0..CELLS / 64]
+    for v in 0..CELLS {
+        let kind = look[v] >> 24
+        if kind != primordia.VENT && kind != primordia.FLESH { continue }
+        let g = v / LAYER / 4 * 1024 + v / SIDE % SIDE / 4 * 32 + v % SIDE / 4
+        if kind == primordia.FLESH { from[g] = from[g].add_scaled(albedo(look[v]), 0.09); continue }
+        // The hot water that rises from a vent shines a little too.
+        let heat = (look[v] & 255).to_f32() / 255.0
+        for up in 0..4 { if g + up * 1024 < CELLS / 64 { from[g + up * 1024] = from[g + up * 1024].add_scaled(rgb(1.0, 0.25, 0.05), heat * [1.6f32, 1.1, 0.7, 0.35][up]) } }
+    }
+    let sum = from.clone()
+    for round in 0..5 {
+        for s in [1u64, 32, 1024] {
+            from = [from[i].scale(0.5).add_scaled(from[if i / s % 32 > 0 { i - s } else { i }].add(from[if i / s % 32 < 31 { i + s } else { i }]), 0.25) for i in 0..CELLS / 64]
+        }
+        for i in 0..sum.len() { sum[i] = sum[i].add_scaled(from[i], 1.0 + round.to_f32()) }
+    }
+    [c.scale(0.22) for c in sum]
+}
+
+/// Ten waves that fit the cube, so that their pattern repeats at its sides.
+priv fn waves_at(time: f32) -> Vec<sanguine.Vec3> needs { std.tasks.Tasks } {
+    let out: Vec<sanguine.Vec3> = [NIGHT for _ in 0u64..256 * 256]
+    std.tasks.par_for_chunks_mut(mut out, 256) { z, mut row =>
+        for x in 0u64..256 {
+            let (sx, sz, xx, zz, xz) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+            for (a, b) in [(3.0f32, 1.0f32), (-2.0, 4.0), (5.0, 3.0), (6.0, -4.0), (-7.0, -5.0), (2.0, 9.0), (11.0, 2.0), (-9.0, 8.0), (5.0, -13.0), (14.0, 7.0)] {
+                let k = (a * a + b * b).sqrt()
+                let (s, c) = ((a * x.to_f32() + b * z.to_f32()) * std.f32.TAU / 256.0 + a * 1.7 + b * 2.9 + time * 0.9 * k.sqrt()).sin_cos()
+                sx += a / k * c; sz += b / k * c
+                xx += a * a / k * s; zz += b * b / k * s; xz += a * b / k * s
+            }
+            // Light gathers where the bent surface makes neighbouring rays meet.
+            let q: f32 = 0.055
+            let spread = ((1.0 - xx * q) * (1.0 - zz * q) - xz * xz * q * q).abs()
+            row[x] = rgb(sx * 0.022, sz * 0.022, (0.55 / (spread + 0.22)).min(2.4))
+        }
+    }
+    out
+}
+
+/// Drifting clouds, few under a clear sky; after an impact they close over the world.
+priv fn clouds_at(time: f32, dust: f32) -> Vec<f32> {
+    [{
+        let (x, z) = ((a % SIDE).to_f32() + time * 0.8, (a / SIDE).to_f32() + time * 0.3)
+        let n = noise(x / 34.0, z / 26.0) * 0.55 + noise(x / 15.0, z / 13.0) * 0.27 + noise(x / 6.5, z / 6.0) * 0.18
+        std.f32.smoothstep(0.57 - 0.5 * dust, 0.86 - 0.2 * dust, n).sqrt()
+    } for a in 0..LAYER]
+}
+
+/// Smooth noise over the plane, 0 to 1.
+priv fn noise(x: f32, y: f32) -> f32 {
+    let (i, j) = (x.floor(), y.floor())
+    let (u, v) = (std.f32.smoothstep(0.0, 1.0, x - i), std.f32.smoothstep(0.0, 1.0, y - j))
+    let (a, b) = (i.to_i64().to_u64(), j.to_i64().to_u64())
+    let (c, d) = (a.wrapping_add(1), b.wrapping_add(1))
+    chance(a, b).lerp(chance(c, b), u).lerp(chance(a, d).lerp(chance(c, d), u), v)
+}
+
+/// Colours of 160 layers of rock from the bottom up: bands a few cells thick, basalt below, then slate,
+/// sandstone and lime.
+priv fn strata() -> Vec<sanguine.Vec3> {
+    let out: Vec<sanguine.Vec3> = []
+    let band: u64 = 0
+    while out.len() < 160 {
+        let h = out.len().to_f32()
+        let luck = chance(band, 7)
+        let other = chance(band, 8)
+        let basalt = rgb(0.045, 0.046, 0.056).lerp(rgb(0.085, 0.075, 0.075), luck)
+        let slate = rgb(0.105, 0.115, 0.135).lerp(rgb(0.20, 0.115, 0.075), other * other)
+        let sand = rgb(0.46, 0.235, 0.105).lerp(rgb(0.58, 0.44, 0.28), luck).lerp(rgb(0.30, 0.095, 0.05), if other > 0.72 { 0.8 } else { 0.0 })
+        let lime = rgb(0.44, 0.40, 0.35).lerp(rgb(0.62, 0.59, 0.54), luck)
+        let c = basalt.lerp(slate, std.f32.smoothstep(18.0, 30.0, h)).lerp(sand, std.f32.smoothstep(38.0, 48.0, h)).lerp(lime, std.f32.smoothstep(66.0, 80.0, h))
+        for _ in 0..1 + (other * 4.9).to_u64() { out.push(c) }
+        band += 1
+    }
+    out
+}
+
+/// A number from 0 to 1 that is always the same for the same two.
+@inline
+priv fn chance(a: u64, b: u64) -> f32 {
+    let h = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+    let m = (h ^ h >> 31).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    (m >> 48).to_f32() / 65535.0
+}
+
+/// What a grid of `n` cubed values, `per` of them to a cell, says of a point: a blend of the eight
+/// around it.
+@inline
+priv fn among(grid: [sanguine.Vec3], n: u64, per: f32, p: sanguine.Vec3) -> sanguine.Vec3 {
+    let top = n.to_f32() - 1.001
+    let (x, y, z) = ((p.x * per - 0.5).clamp(0.0, top), (p.y * per - 0.5).clamp(0.0, top), (p.z * per - 0.5).clamp(0.0, top))
+    let (i, j, k) = (x.to_i32(), y.to_i32(), z.to_i32())
+    let (u, v, w) = (x - i.to_f32(), y - j.to_f32(), z - k.to_f32())
+    let at = (j.to_u64() * n + k.to_u64()) * n + i.to_u64()
+    let low = grid[at].lerp(grid[at + 1], u).lerp(grid[at + n].lerp(grid[at + n + 1], u), w)
+    let up = at + n * n
+    low.lerp(grid[up].lerp(grid[up + 1], u).lerp(grid[up + n].lerp(grid[up + n + 1], u), w), v)
+}
+
+/// Sunlight at a point, 0 to 1, blending the eight cells around it: a shadow with soft edges.
+@inline
+priv fn beam(beams: [u8], p: sanguine.Vec3) -> f32 {
+    let (x, y, z) = ((p.x - 0.5).clamp(0.0, 126.9), (p.y - 0.5).clamp(0.0, 126.9), (p.z - 0.5).clamp(0.0, 126.9))
+    let (i, j, k) = (x.to_i32(), y.to_i32(), z.to_i32())
+    let (u, v, w) = (x - i.to_f32(), y - j.to_f32(), z - k.to_f32())
+    let sum: f32 = 0.0
+    for up in 0u64..2 {
+        let at = ((j.to_u64() + up) * SIDE + k.to_u64()) * SIDE + i.to_u64()
+        let a = beams[at].to_f32() * (1.0 - u) + beams[at + 1].to_f32() * u
+        let b = beams[at + SIDE].to_f32() * (1.0 - u) + beams[at + SIDE + 1].to_f32() * u
+        sum += (a * (1.0 - w) + b * w) * if up == 0 { 1.0 - v } else { v }
+    }
+    sum / 255.0
+}
+
+/// Slope and gathered light of the water at a place.
+@inline
+priv fn wave(waves: [sanguine.Vec3], x: f32, z: f32) -> sanguine.Vec3 {
+    let (a, b) = ((x * 2.0).clamp(0.0, 254.9), (z * 2.0).clamp(0.0, 254.9))
+    let (i, k) = (a.to_i32(), b.to_i32())
+    let at = k.to_u64() * 256 + i.to_u64()
+    waves[at].lerp(waves[at + 1], a - i.to_f32()).lerp(waves[at + 256].lerp(waves[at + 257], a - i.to_f32()), b - k.to_f32())
+}
+
+// ---- Rays ----
+
+/// How pixels become rays: `wide` is the size of a pixel one cell away.
+@derive(Copy)
+priv struct Lens { eye: sanguine.Vec3, fwd: sanguine.Vec3, right: sanguine.Vec3, up: sanguine.Vec3, wide: f32, w: f32, h: f32 }
+
+priv fn Lens.of(cam: Camera, w: u64, h: u64) -> Lens {
+    let fwd = cam.target.sub(cam.eye).unit_or(rgb(0.0, 0.0, 1.0))
+    let right = rgb(0.0, 1.0, 0.0).cross(fwd).unit_or(rgb(1.0, 0.0, 0.0))
+    Lens { eye: cam.eye, fwd, right, up: fwd.cross(right), wide: 2.0 * (cam.fov_deg * 0.008726646).tan() / h.to_f32(), w: w.to_f32(), h: h.to_f32() }
+}
+
+priv fn Lens.shot(l: Lens, w: World, look: [u32], x: f32, y: f32) -> sanguine.Vec3 {
+    let d = l.fwd.add_scaled(l.right, (x - l.w * 0.5) * l.wide).add_scaled(l.up, (l.h * 0.5 - y) * l.wide).unit_or(l.fwd)
+    seen(w, look, l.eye, d, l.wide, 0)
+}
+
+/// The first cell along a ray that is not clear, how far away, and which axis its face looks along; axis
+/// 3 is a ray that starts in it.
+@derive(Copy, Eq, Show)
+pub struct Hit { pub cell: u64, pub far: f32, pub axis: u64 }
+
+/// Follows a ray from `from` to `to`, both inside the glass. Counted in f64, for a ray must not slip
+/// between two cells.
+@inline(never)
+pub fn walk(gap: [u8], o: sanguine.Vec3, d: sanguine.Vec3, from: f32, to: f32) -> Option<Hit> requires gap.len == CELLS {
+    let (ox, oy, oz) = (o.x.to_f64(), o.y.to_f64(), o.z.to_f64())
+    let (dx, dy, dz) = (off_zero(d.x.to_f64()), off_zero(d.y.to_f64()), off_zero(d.z.to_f64()))
+    let (ix, iy, iz) = (1.0 / dx, 1.0 / dy, 1.0 / dz)
+    let t = from.to_f64()
+    let end = to.to_f64()
+    let axis: u64 = 3
+    let x = (ox + dx * t).clamp(1.0, 126.0).to_i64()
+    let y = (oy + dy * t).clamp(1.0, 126.0).to_i64()
+    let z = (oz + dz * t).clamp(1.0, 126.0).to_i64()
+    while true {
+        let cell = ((y * 128 + z) * 128 + x).to_u64()
+        let g = gap[cell].to_i64()
+        if g == 0 { return .Some(Hit { cell, far: t.to_f32(), axis }) }
+        // Everything less than g cells away is clear, so the ray can leave all of it at once.
+        let nx = if dx > 0.0 { x + g } else { x + 1 - g }
+        let ny = if dy > 0.0 { y + g } else { y + 1 - g }
+        let nz = if dz > 0.0 { z + g } else { z + 1 - g }
+        let tx = (nx.to_f64() - ox) * ix
+        let ty = (ny.to_f64() - oy) * iy
+        let tz = (nz.to_f64() - oz) * iz
+        t = tx.min(ty).min(tz)
+        if t >= end { return .None }
+        axis = if t == tx { 0 } else if t == ty { 1 } else { 2 }
+        x = if axis == 0 { if dx > 0.0 { nx } else { nx - 1 } } else { near(ox + dx * t, x, g) }
+        y = if axis == 1 { if dy > 0.0 { ny } else { ny - 1 } } else { near(oy + dy * t, y, g) }
+        z = if axis == 2 { if dz > 0.0 { nz } else { nz - 1 } } else { near(oz + dz * t, z, g) }
+        if x < 1 || y < 1 || z < 1 || x > 126 || y > 126 || z > 126 { return .None }
+    }
+    .None
+}
+
+/// The cell of a coordinate, which rounding must not put outside the clear ones around `c`.
+@inline
+priv fn near(v: f64, c: i64, g: i64) -> i64 { if g == 1 { c } else { std.num.clamp(v.to_i64(), c + 1 - g, c + g - 1) } }
+
+/// Rays never run exactly along a wall, so nothing is divided by zero.
+@inline
+priv fn off_zero(v: f64) -> f64 { if v.abs() < 1e-9 { 1e-9 } else { v } }
+
+/// Where a ray enters and leaves a box, and through which pair of its walls it enters.
+priv fn span(o: sanguine.Vec3, d: sanguine.Vec3, low: sanguine.Vec3, high: sanguine.Vec3) -> (f32, f32, u64) {
+    let (ix, iy, iz) = (1.0 / off_zero(d.x.to_f64()).to_f32(), 1.0 / off_zero(d.y.to_f64()).to_f32(), 1.0 / off_zero(d.z.to_f64()).to_f32())
+    let (x0, x1) = ((low.x - o.x) * ix, (high.x - o.x) * ix)
+    let (y0, y1) = ((low.y - o.y) * iy, (high.y - o.y) * iy)
+    let (z0, z1) = ((low.z - o.z) * iz, (high.z - o.z) * iz)
+    let (nx, ny, nz) = (x0.min(x1), y0.min(y1), z0.min(z1))
+    let enter = nx.max(ny).max(nz)
+    (enter, x0.max(x1).min(y0.max(y1)).min(z0.max(z1)), if enter == nx { 0 } else if enter == ny { 1 } else { 2 })
+}
+
+/// The light that comes back along a ray. `wide` is as in `Lens`; `bounce` is 0 for a ray from the eye, 1
+/// for one the sea has mirrored and 2 for one the floor has: those are not mirrored again.
+priv fn seen(w: World, look: [u32], o: sanguine.Vec3, d: sanguine.Vec3, wide: f32, bounce: u64) -> sanguine.Vec3 {
+    let (enter, leave, side) = span(o, d, grey(LOW), grey(HIGH))
+    if leave <= enter.max(0.0) { return room(w, look, o, d, wide, bounce) }
+    let light = NIGHT
+    let left = grey(1.0)
+    let far = enter.max(0.0)
+    let p = o.add_scaled(d, far)
+    if enter > 0.0 {
+        let (added, clear) = pane(w, p, d, side, wide * enter)
+        light = added
+        left = grey(clear)
+    }
+    let dir = d
+    let wet = p.y < LEVEL
+    // Through air and water, the sea's surface and what has dissolved, until something is in the way.
+    for _ in 0u64..24 {
+        let reach = span(p, dir, grey(LOW), grey(HIGH)).1
+        let surface = if (dir.y < 0.0) == wet || dir.y == 0.0 { 1e9f32 } else { (LEVEL - p.y) / dir.y }
+        let end = reach.min(surface.max(0.0))
+        let hit = walk(w.gap, p, dir, 0.0, end)
+        let t = if hit is .Some(h) { h.far } else { end }
+        let (thrown, passed) = haze(w, p, dir, t, wet)
+        light = light.add(left.mul(thrown))
+        left = left.mul(passed)
+        if hit is .Some(h) {
+            // What lives close to the eye dissolves, or it would fill the picture.
+            let low = rgb((h.cell % SIDE).to_f32(), (h.cell / LAYER).to_f32(), (h.cell / SIDE % SIDE).to_f32())
+            let solid = if bounce > 0 || look[h.cell] >> 24 <= primordia.VENT { 1.0 } else { std.f32.smoothstep(20.0, 34.0, low.add(grey(0.5)).sub(o).len_sq()) }
+            if solid > 0.0 { light = light.add(left.mul(shade(w, look, Hit { axis: if h.axis == 3 { side } else { h.axis }, ..h }, p, dir, wide * (far + t), wet)).scale(solid)) }
+            if solid == 1.0 { return light }
+            left = left.scale(1.0 - solid)
+            t = span(p, dir, low, low.add(grey(1.0))).1 + 0.001
+        }
+        p = p.add_scaled(dir, t)
+        far += t
+        if hit.is_some() { continue }
+        if surface >= reach { break }
+        // The surface: part of the light is mirrored, the rest goes on with a bend.
+        let slope = wave(w.waves, p.x, p.z)
+        let n = rgb(-slope.x, 1.0, -slope.y).unit_or(rgb(0.0, 1.0, 0.0)).scale(if wet { -1.0 } else { 1.0 })
+        let cos = (-dir.dot(n)).clamp(0.0, 1.0)
+        let ratio: f32 = if wet { 1.333 } else { 0.75 }
+        let rest = 1.0 - ratio * ratio * (1.0 - cos * cos)
+        let mirrored = dir.add_scaled(n, 2.0 * cos)
+        if rest <= 0.0 { dir = mirrored; p.y = LEVEL - 0.002; continue }
+        let edge = 1.0 - if wet { rest.sqrt() } else { cos }
+        let share = 0.02 + 0.98 * edge * edge * edge * edge * edge
+        if !wet && bounce == 0 {
+            let up = rgb(mirrored.x, mirrored.y.abs().max(0.01), mirrored.z)
+            // Where little is mirrored, the sky will do.
+            let above = if share > 0.05 { seen(w, look, rgb(p.x, LEVEL + 0.002, p.z), up, wide, 1) } else { sky(w, up) }
+            light = light.add(left.mul(above).scale(share))
+            // The sun itself, on the slopes that face it.
+            let half = w.sun.sub(dir).unit_or(n)
+            let glint = half.dot(rgb(-slope.x * 5.0, 1.0, -slope.y * 5.0).unit_or(n)).max(0.0).pow(700.0)
+            if glint > 0.002 { light = light.add(left.mul(SUN).scale(glint * 2.0 * w.power * beam(w.beams, p))) }
+        }
+        left = left.scale(1.0 - share)
+        dir = dir.scale(ratio).add_scaled(n, ratio * cos - rest.sqrt()).unit_or(dir)
+        wet = !wet
+        p.y = if wet { LEVEL - 0.002 } else { LEVEL + 0.002 }
+    }
+    let rear = if bounce == 0 && !w.within { frame(p, wide * 300.0) * 0.05 } else { 0.0 }
+    let back = if w.within { beyond(w, p, dir, wet) } else if bounce == 1 { sky(w, dir) } else { room(w, look, p, dir, wide, 2) }
+    light.add(left.mul(back.add(grey(rear))))
+}
+
+/// What a stretch of air or water throws into the eye, and how much of what is behind it comes through.
+priv fn haze(w: World, p: sanguine.Vec3, d: sanguine.Vec3, far: f32, wet: bool) -> (sanguine.Vec3, sanguine.Vec3) {
+    let by = if wet { WATER } else { grey(w.haze) }
+    let n = (far / if wet { 6.0f32 } else { 30.0f32 }).clamp(0.0, 11.0).floor() + 1.0
+    let step = far / n
+    let pass = fade(by, step)
+    // Water throws back about as much as it takes; the least of the three stands for all.
+    let part = (1.0 - pass.z) * if wet { 1.7f32 } else { 1.0f32 }
+    let light = NIGHT
+    let left = grey(1.0)
+    for i in 0..n.to_i32() {
+        light = light.add(left.mul(among(w.mist, 64, 0.5, p.add_scaled(d, (i.to_f32() + 0.5) * step))).scale(part))
+        left = left.mul(pass)
+    }
+    if wet { return (light, left) }
+    // Clouds: 24 looks into the layer they float in. They are flat below and billow above.
+    let (a, b) = ((CLOUDS - p.y) / off_zero(d.y.to_f64()).to_f32(), (CLOUDS + 16.0 - p.y) / off_zero(d.y.to_f64()).to_f32())
+    let from = a.min(b).max(0.0)
+    let long = (a.max(b).min(far) - from) / 24.0
+    if long <= 0.0 { return (light, left) }
+    let shade = SKY.scale(0.55 * w.power).lerp(rgb(0.10, 0.065, 0.045), 1.0 - w.power)
+    // Not in the same places for every ray, or the clouds show layers.
+    let shift = chance(d.x.to_bits().to_u64(), d.y.to_bits().to_u64())
+    for i in 0..24 {
+        let q = p.add_scaled(d, from + (i.to_f32() + shift) * long)
+        let up = (q.y - CLOUDS) / 16.0
+        let cover = cloud(w, q.x, q.z)
+        if cover < up { continue }
+        let rough = noise((q.x + q.y * 0.6) / 5.0 + 64.0, (q.z - q.y * 0.5) / 5.0 + 64.0) * 0.6 + noise((q.x - q.y * 0.7) / 3.2 + 99.0, (q.z + q.y * 0.6) / 3.2 + 99.0) * 0.4
+        let thick = (cover - up - 0.75 * rough * (0.35 + up)) * std.f32.smoothstep(0.0, 0.22, up)
+        if thick <= 0.0 { continue }
+        let hides = 1.0 - (-thick * long * 0.9).exp()
+        // The side towards the sun, where the cloud thins out that way, is bright.
+        let lit = (0.25 + 1.1 * up + 1.4 * (cover - cloud(w, q.x + w.sun.x * 9.0, q.z + w.sun.z * 9.0))).clamp(0.0, 1.2)
+        light = light.add(left.mul(shade.add_scaled(SUN, 0.62 * lit * w.power)).scale(hides))
+        left = left.scale(1.0 - hides)
+    }
+    (light, left)
+}
+
+/// How thick the clouds are over a place.
+@inline
+priv fn cloud(w: World, x: f32, z: f32) -> f32 {
+    let (a, b) = ((x - 0.5).clamp(0.0, 126.9), (z - 0.5).clamp(0.0, 126.9))
+    let (i, k) = (a.to_i32(), b.to_i32())
+    let at = k.to_u64() * SIDE + i.to_u64()
+    w.clouds[at].lerp(w.clouds[at + 1], a - i.to_f32()).lerp(w.clouds[at + SIDE].lerp(w.clouds[at + SIDE + 1], a - i.to_f32()), b - k.to_f32())
+}
+
+/// How near a point on the glass is to one of the cube's edges: 1 on it, 0 beside it.
+priv fn frame(p: sanguine.Vec3, wide: f32) -> f32 {
+    let (x, y, z) = ((p.x - LOW).min(HIGH - p.x), (p.y - LOW).min(HIGH - p.y), (p.z - LOW).min(HIGH - p.z))
+    let second = x.max(y).min(y.max(z)).min(x.max(z))
+    1.0 - std.f32.smoothstep(0.16, 0.24 + wide, second)
+}
+
+/// What the front glass adds to the light, with a bright line where the water ends, and how much it lets
+/// through.
+priv fn pane(w: World, p: sanguine.Vec3, d: sanguine.Vec3, side: u64, wide: f32) -> (sanguine.Vec3, f32) {
+    let edge = frame(p, wide)
+    let cos = if side == 0 { d.x.abs() } else if side == 1 { d.y.abs() } else { d.z.abs() }
+    let graze = (1.0 - cos) * (1.0 - cos) * (1.0 - cos)
+    let line = if side != 1 { 1.0 - std.f32.smoothstep(0.10, 0.22 + wide, (p.y - LEVEL).abs()) } else { 0.0 }
+    (rgb(0.80, 0.90, 1.0).scale(0.0012 + 0.016 * graze + edge * 0.16).add(rgb(0.25, 0.50, 0.55).scale(line * 0.22 * w.power)), 1.0 - edge * 0.6)
+}
+
+/// The sky inside the cube, with a glow around the sun.
+priv fn sky(w: World, d: sanguine.Vec3) -> sanguine.Vec3 {
+    let c = rgb(0.50, 0.86, 1.25).lerp(rgb(0.03, 0.17, 0.66), d.y.max(0.0).sqrt()).add_scaled(SUN, 0.40 * d.dot(w.sun).max(0.0).pow(9.0))
+    c.lerp(rgb(0.30, 0.19, 0.12), (1.0 - w.power) * 0.8).scale(0.9 * w.power + 0.05)
+}
+
+/// What an eye inside the cube sees through the glass at `p`: there sea and sky go on without end.
+priv fn beyond(w: World, p: sanguine.Vec3, d: sanguine.Vec3, wet: bool) -> sanguine.Vec3 {
+    // What `haze` comes to over a long way: water takes the colours at different rates.
+    if wet { return among(w.mist, 64, 0.5, p).scale(1.7 * WATER.z).mul(rgb(1.0 / WATER.x, 1.0 / WATER.y, 1.0 / WATER.z)) }
+    if d.y >= 0.0 { return sky(w, d) }
+    let far = (p.y - LEVEL).max(0.0) / -d.y
+    let sea = among(w.mist, 64, 0.5, rgb(p.x, LEVEL - 4.0, p.z)).scale(1.5).lerp(sky(w, rgb(d.x, -d.y, d.z)), (1.0 + d.y).pow(5.0))
+    sea.lerp(sky(w, rgb(d.x, 0.0, d.z)), 1.0 - (-far * 0.004).exp())
+}
+
+/// The dark room around the cube: a slab it stands on, and a floor that mirrors a little and on which the
+/// sun throws the shadow of the world, blue where it came through the sea.
+priv fn room(w: World, look: [u32], o: sanguine.Vec3, d: sanguine.Vec3, wide: f32, bounce: u64) -> sanguine.Vec3 {
+    // A breath of light on the wall behind the cube.
+    let to = grey(64.0).sub(o)
+    let off = to.add_scaled(d, -to.dot(d)).len_sq() / 26000.0
+    let dark = rgb(0.0035, 0.0042, 0.0065).add_scaled(rgb(0.0060, 0.0085, 0.0140), 1.0 / (1.0 + off * off))
+    if d.y >= -0.0005 { return dark }
+    // The slab, with a thin bright edge.
+    let (enter, leave, side) = span(o, d, rgb(-2.0, FLOOR, -2.0), rgb(130.0, 0.4, 130.0))
+    if leave > enter && enter > 0.0 {
+        let p = o.add_scaled(d, enter)
+        let line = if side == 1 { 0.0 } else { std.f32.smoothstep(0.7 + wide * enter, 0.4, -p.y) }
+        return rgb(0.010, 0.010, 0.012).add_scaled(rgb(0.5, 0.42, 0.30), 0.35 * line)
+    }
+    let t = (FLOOR - o.y) / d.y
+    let p = o.add_scaled(d, t)
+    let (u, v) = ((p.x - 64.0) / 128.0, (p.z - 64.0) / 128.0)
+    let pool = (1.0 - (u * u + v * v) * 0.16).max(0.0)
+    let c = dark.add(rgb(0.036, 0.034, 0.034).mul(cast(w, p)).scale(pool * pool * pool * w.power))
+    if bounce == 0 { c = c.add(seen(w, look, rgb(p.x, FLOOR + 0.01, p.z), rgb(d.x, -d.y, d.z), wide, 2).scale(0.10)) }
+    c
+}
+
+/// What of the sunlight arrives at a point on the floor.
+priv fn cast(w: World, p: sanguine.Vec3) -> sanguine.Vec3 {
+    let (enter, leave, _) = span(p, w.sun, grey(LOW), grey(HIGH))
+    if leave <= enter.max(0.0) { return grey(1.0) }
+    let q = p.add_scaled(w.sun, enter.max(0.0))
+    if walk(w.gap, q, w.sun, 0.0, leave - enter.max(0.0)).is_some() { return grey(0.12) }
+    let far = ((LEVEL - q.y) / w.sun.y).clamp(0.0, leave - enter.max(0.0))
+    if far == 0.0 { return grey(0.92) }
+    fade(WATER, far).scale(0.3 + 1.6 * wave(w.waves, q.x + w.sun.x * far, q.z + w.sun.z * far).z)
+}
+
+// ---- What a cell looks like ----
+
+/// How a creature or remains reflect light. All colours are held back evenly, so that the most garish
+/// does not hurt and two different ones stay different.
+priv fn albedo(word: u32) -> sanguine.Vec3 {
+    let c = rgb((word >> 16 & 255).to_f32(), (word >> 8 & 255).to_f32(), (word & 255).to_f32()).scale(0.003921569)
+    let l = rgb(c.x * c.x, c.y * c.y, c.z * c.z)
+    let mean = bright(l)
+    grey(mean).lerp(l, 0.86).scale(0.62).add(grey(0.012))
+}
+
+/// The light a face sends towards the eye. `px` is the size of a pixel there, in cells: what is finer
+/// is not drawn.
+priv fn shade(w: World, look: [u32], h: Hit, o: sanguine.Vec3, d: sanguine.Vec3, px: f32, wet: bool) -> sanguine.Vec3 {
+    let p = o.add_scaled(d, h.far)
+    let (x, y, z) = (h.cell % SIDE, h.cell / LAYER, h.cell / SIDE % SIDE)
+    let (fx, fy, fz) = ((p.x - x.to_f32()).clamp(0.0, 1.0), (p.y - y.to_f32()).clamp(0.0, 1.0), (p.z - z.to_f32()).clamp(0.0, 1.0))
+    // The face: where on it, from 0 to 1, the steps to its neighbours, and its normal.
+    let (toward, a, b, sa, sb) = if h.axis == 0 { (d.x, fz, fy, 128i64, 16384i64) } else if h.axis == 1 { (d.y, fx, fz, 1i64, 128i64) } else { (d.z, fx, fy, 1i64, 16384i64) }
+    let sign: f32 = if toward > 0.0 { -1.0 } else { 1.0 }
+    let flat = if h.axis == 0 { rgb(sign, 0.0, 0.0) } else if h.axis == 1 { rgb(0.0, sign, 0.0) } else { rgb(0.0, 0.0, sign) }
+    let at = h.cell.to_i64()
+    let out = at + (if h.axis == 0 { 1 } else if h.axis == 1 { 16384 } else { 128 }) * if toward > 0.0 { -1 } else { 1 }
+    // How much its neighbours stand in the way of the light at each corner.
+    let (l, r, e, f) = (full(w, out - sa), full(w, out + sa), full(w, out - sb), full(w, out + sb))
+    let open = (corner(l, e, full(w, out - sa - sb)) * (1.0 - a) + corner(r, e, full(w, out + sa - sb)) * a) * (1.0 - b)
+        + (corner(l, f, full(w, out - sa + sb)) * (1.0 - a) + corner(r, f, full(w, out + sa + sb)) * a) * b
+    // Edges that stand free are a little round and catch the light. What is finer than a pixel fades out.
+    let fine = 1.0 - std.f32.smoothstep(0.12, 0.40, px)
+    let (da, db) = (if h.axis == 0 { rgb(0.0, 0.0, 1.0) } else { rgb(1.0, 0.0, 0.0) }, if h.axis == 1 { rgb(0.0, 0.0, 1.0) } else { rgb(0.0, 1.0, 0.0) })
+    let round = 0.10 + px * 0.5
+    let n = flat
+    if a < round && !l && !full(w, at - sa) { n = n.add_scaled(da, (a / round - 1.0) * 0.8) }
+    if a > 1.0 - round && !r && !full(w, at + sa) { n = n.add_scaled(da, (1.0 - (1.0 - a) / round) * 0.8) }
+    if b < round && !e && !full(w, at - sb) { n = n.add_scaled(db, (b / round - 1.0) * 0.8) }
+    if b > 1.0 - round && !f && !full(w, at + sb) { n = n.add_scaled(db, (1.0 - (1.0 - b) / round) * 0.8) }
+    n = n.unit_or(flat)
+    let word = look[h.cell]
+    let kind = word >> 24
+    let rim = a.min(1.0 - a).min(b).min(1.0 - b)
+    let grain = chance(h.cell * 512 + (fx * 7.99).to_u64() * 64 + (fy * 7.99).to_u64() * 8 + (fz * 7.99).to_u64(), 3)
+    let vary = 0.88 + 0.24 * chance(h.cell, 5)
+    let seam = 1.0 - 0.16 * fine * (1.0 - std.f32.smoothstep(0.02, 0.07, rim))
+    let c = if kind <= primordia.VENT { rock(w, x, y, z, h.axis == 1 && sign > 0.0) } else { albedo(word) }
+    c = c.scale(vary * seam * (1.0 + (grain - 0.5) * 0.15 * fine))
+    // What it shines by itself, how polished it is, and how much light passes through it.
+    let shine = NIGHT
+    let polish: f32 = 0.0
+    let thin: f32 = 0.0
+    if kind == primordia.VENT {
+        let heat = (word & 255).to_f32() / 255.0
+        shine = rgb(1.0, 0.14, 0.02).scale(heat * 1.4).add_scaled(rgb(1.0, 0.17, 0.02), heat * heat * 9.0 * crack(p, fine))
+        c = c.scale(0.3)
+    } else if kind == primordia.STONE && y < 12 {
+        // Deep down it is still hot.
+        let near = 1.0 - (y.to_f32() + 5.0 * noise((x + z).to_f32() / 9.0, 3.0)) / 11.0
+        let spot = noise((x + z).to_f32() / 3.4, (y * 3 + x + SIDE - z).to_f32() / 8.0)
+        if near > 0.0 { shine = rgb(1.0, 0.12, 0.012).add_scaled(rgb(0.4, 0.22, 0.05), spot * spot * near).scale(near * near * (0.08 + 3.0 * spot * spot * spot * spot) * (0.6 + 0.8 * chance(h.cell, 12))) }
+    } else if kind == primordia.LITTER {
+        c = c.lerp(grey(bright(c)), 0.35).scale(0.62)
+    } else if kind == primordia.FLESH {
+        shine = c.scale(0.07 + 0.57 * std.f32.smoothstep(4.0, 30.0, LEVEL - p.y))
+        thin = 0.24
+    } else if kind == primordia.FLESH + 1 {
+        polish = 0.35
+        c = c.scale(1.0 - 0.18 * fine * (if (b * 5.0) % 1.0 < 0.35 { 1.0 } else { 0.0 }))
+    } else if kind == primordia.FLESH + 2 {
+        c = c.lerp(grey(0.42), 0.40).scale(0.75 + 0.5 * std.f32.smoothstep(0.0, 0.35, rim))
+    } else if kind == primordia.FLESH + 3 {
+        // An eye: a dark pupil with a spark in it, in a pale ring.
+        let s = ((a - 0.5) * (a - 0.5) + (b - 0.5) * (b - 0.5)).sqrt()
+        if s < 0.44 { c = rgb(0.80, 0.80, 0.74); shine = c.scale(0.25) }
+        if s < 0.27 { c = grey(0.004); shine = NIGHT; polish = 0.6 }
+        if (a - 0.42) * (a - 0.42) + (b - 0.60) * (b - 0.60) < 0.006 { shine = grey(1.6) }
+    } else if kind >= primordia.FLESH + 4 {
+        c = c.lerp(rgb(0.80, 0.66, 0.42), 0.18)
+        thin = 0.18
+    }
+    // Sunlight: a crisp shadow in the air, a soft one under water, where waves gather it.
+    let cut = h.axis != 1 && w.is_glass(out)
+    let dry = !wet || p.y > LEVEL || cut
+    let deep = (LEVEL - p.y).max(0.0)
+    let face = n.dot(w.sun).max(0.0)
+    let low = 0.25 + 0.75 * std.f32.smoothstep(0.0, 64.0, p.y)
+    let lit = NIGHT
+    if dry {
+        let shadow: f32 = if face <= 0.0 { 0.0 } else { sunny(w, look, p.add_scaled(flat, 0.01)) }
+        let far = (CLOUDS - p.y).max(0.0) / w.sun.y.max(0.3)
+        lit = SUN.scale(face * shadow * (1.0 - 0.65 * cloud(w, p.x + w.sun.x * far, p.z + w.sun.z * far)))
+    } else {
+        let q = p.add_scaled(flat, 0.6)
+        let far = deep / w.sun.y.max(0.3)
+        let gather = 1.0 + (wave(w.waves, p.x + w.sun.x * far, p.z + w.sun.z * far).z - 1.0) * std.f32.smoothstep(0.0, 5.0, deep) * (1.0 - std.f32.smoothstep(16.0, 44.0, deep))
+        lit = SUN.mul(fade(WATER, far)).scale(face * beam(w.beams, q) * gather)
+    }
+    if thin > 0.0 { lit = lit.add(SUN.mul(fade(WATER, deep)).scale(thin * beam(w.beams, p.add_scaled(flat, 0.5)) * (1.0 - 0.6 * face))) }
+    lit = lit.scale(w.power)
+    // A cut face has the room before it, not the sea, and the lamp leaves its foot in the dark.
+    let soft = if cut { lit = lit.scale(low); rgb(0.30, 0.38, 0.52).scale(low * w.power) } else { among(w.soft, 64, 0.5, p.add_scaled(flat, 1.1)).scale(0.66 + 0.30 * flat.y) }
+    let sum = c.mul(lit.add(soft.add(grey(0.010)).scale(open))).add(shine)
+    if polish > 0.0 {
+        let half = w.sun.sub(d).unit_or(n)
+        sum = sum.add(lit.scale(polish * half.dot(n).max(0.0).pow(40.0))).add(soft.scale(polish * 0.12))
+    }
+    sum
+}
+
+/// How near a point is to a crack in the crust; `fine` as in `shade`.
+priv fn crack(p: sanguine.Vec3, fine: f32) -> f32 {
+    let off = (noise((p.x + p.y * 0.6) * 1.3 + 99.0, (p.z - p.y * 0.7) * 1.3 + 99.0) - 0.5).abs()
+    std.f32.smoothstep(0.17, 0.0, off) * fine + 0.35 * (1.0 - fine)
+}
+
+/// How much sun reaches a point in the air. What is not rock lets a little through.
+priv fn sunny(w: World, look: [u32], p: sanguine.Vec3) -> f32 {
+    let out = span(p, w.sun, grey(LOW), grey(HIGH)).1
+    if out <= 0.0 { return 1.0 }
+    let .Some(h) = walk(w.gap, p, w.sun, 0.0, out) else { return 1.0 }
+    if look[h.cell] >> 24 <= primordia.VENT { 0.0 } else { 0.2 }
+}
+
+/// Whether a cell belongs to one of the glass sides.
+@inline
+priv fn World.is_glass(w: World, v: i64) -> bool { let (x, z) = (v % 128, v / 128 % 128); x == 0 || x == 127 || z == 0 || z == 127 }
+
+/// Whether a cell is not clear.
+@inline
+priv fn full(w: World, v: i64) -> bool { w.gap[v.to_u64()] == 0 }
+
+/// The light left in a corner between cells `a` and `b` beside it and `c` across.
+@inline
+priv fn corner(a: bool, b: bool, c: bool) -> f32 { if a && b { 0.42 } else if a || b { if c { 0.58 } else { 0.76 } } else if c { 0.82 } else { 1.0 } }
+
+/// The colour of rock: bands that dip and bend, sand by the shore, and pale peaks.
+priv fn rock(w: World, x: u64, y: u64, z: u64, top: bool) -> sanguine.Vec3 {
+    let (a, b) = (x.to_f32(), z.to_f32())
+    let bend = 5.0 * (a * 0.043 + b * 0.021).sin() + 3.5 * (b * 0.067 - a * 0.030 + 1.0).sin() + 0.06 * (a - b)
+    let c = w.strata[(y.to_f32() + 12.0 + bend).clamp(0.0, 159.0).to_u64()]
+    if top {
+        let h = y.to_f32() + 3.0 * chance(x * SIDE + z, 9)
+        if h > 53.0 && h < 60.0 { c = c.lerp(rgb(0.62, 0.50, 0.33), 0.7) }
+        c = c.lerp(rgb(0.80, 0.81, 0.84), 0.85 * std.f32.smoothstep(76.0, 84.0, h))
+    }
+    c
+}
+
+// ---- From light to bytes ----
+
+/// Lets the brightest places shine over their surroundings, darkens the corners, and turns light into
+/// bytes as film does: bright colours pale instead of being cut off.
+priv fn develop(light: [sanguine.Vec3], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let n = std.num.max(h / 135, 1)
+    let (gw, gh) = (w / n + 1, h / n + 1)
+    let glow: Vec<sanguine.Vec3> = [NIGHT for _ in 0..gw * gh]
+    std.tasks.par_for_chunks_mut(mut glow, gw) { j, mut out =>
+        for i in 0..gw {
+            let sum = NIGHT
+            for y in j * n..std.num.min(j * n + n, h) { for x in i * n..std.num.min(i * n + n, w) {
+                let c = light[y * w + x]
+                sum = sum.add_scaled(c, std.f32.smoothstep(0.5, 2.0, c.x.max(c.y).max(c.z)))
+            } }
+            out[i] = sum.scale(1.0 / (n * n).to_f32())
+        }
+    }
+    let wide = glow.clone()
+    for round in 0..4 {
+        for s in [1u64, gw] { wide = [wide[i].scale(0.4).add_scaled(wide[if i >= s { i - s } else { i }].add(wide[if i + s < gw * gh { i + s } else { i }]), 0.3) for i in 0..gw * gh] }
+        for i in 0..glow.len() { glow[i] = glow[i].add_scaled(wide[i], 0.8 + round.to_f32() * 0.4) }
+    }
+    let tone: Vec<f32> = [film(i.to_f32() / 4095.0) for i in 0..4096]
+    let pixels: Vec<u8> = [0u8 for _ in 0..w * h * 3]
+    std.tasks.par_for_chunks_mut(mut pixels, w * 3) { row, mut out =>
+        let v = (row.to_f32() + 0.5) / n.to_f32()
+        let y = 2.0 * row.to_f32() / h.to_f32() - 1.0
+        for col in 0..w {
+            let u = (col.to_f32() + 0.5) / n.to_f32()
+            let x = 2.0 * col.to_f32() / w.to_f32() - 1.0
+            let (i, j) = ((u - 0.5).max(0.0).to_i32().to_u64(), (v - 0.5).max(0.0).to_i32().to_u64())
+            let (p, q) = ((u - 0.5 - i.to_f32()).clamp(0.0, 1.0), (v - 0.5 - j.to_f32()).clamp(0.0, 1.0))
+            let (r, d) = (if i + 1 < gw { 1u64 } else { 0 }, if j + 1 < gh { gw } else { 0 })
+            let at = j * gw + i
+            let g = glow[at].lerp(glow[at + r], p).lerp(glow[at + d].lerp(glow[at + d + r], p), q)
+            let c = light[row * w + col].add_scaled(g, 0.035).scale(1.0 - 0.10 * (x * x + y * y))
+            // A little of each colour spills into the others, so that a very bright one turns white.
+            let m = grey((c.x + c.y + c.z) * 0.025).add_scaled(c, 0.925)
+            // Rounded up or down by a fine, even pattern, so that slow changes in the dark show no steps.
+            let up = (col.to_f32() * 0.7548777 + row.to_f32() * 0.5698403) % 1.0
+            out[col * 3] = (tone[level(m.x)] + up).to_i32().to_u8()
+            out[col * 3 + 1] = (tone[level(m.y)] + up).to_i32().to_u8()
+            out[col * 3 + 2] = (tone[level(m.z)] + up).to_i32().to_u8()
+        }
+    }
+    pixels
+}
+
+/// The place of an amount of light in the table of `film`, which has more room for the dark.
+@inline
+priv fn level(v: f32) -> u64 { let r = v.max(0.0).sqrt(); (r / (r + 1.0) * 4095.0).to_i32().to_u64() }
+
+/// What a place in the table is on the screen, 0 to 255.
+priv fn film(place: f32) -> f32 {
+    let r = place / (1.0 - place).max(0.0001)
+    let v = r * r * 0.5
+    (v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0).pow(0.4545) * 254.99
+}
+
+// ---- Cameras ----
+
+/// Once round the cube in 60 seconds of 30 frames. The sun goes with the camera, as if the cube stood
+/// on a turntable under a lamp.
+pub fn orbit(frame: u64) -> Camera {
+    let turn = frame.to_f32() * std.f32.TAU / 1800.0 + 0.62
+    let (s, c) = turn.sin_cos()
+    let (a, b) = (turn - 1.0).sin_cos()
+    Camera { eye: rgb(64.0 + s * 445.0, 222.0, 64.0 - c * 445.0), target: rgb(64.0, 50.0, 64.0), fov_deg: 24.0, sun: rgb(a, 1.55, -b), time: frame.to_f32() / 30.0 }
+}
+
+/// Low around a place and slowly nearer, in 20 seconds: over land and waves or, where the sea is deep at
+/// the place, along its floor.
+pub fn flight(look: [u32], x: u64, z: u64, frame: u64) -> Camera requires look.len == CELLS && x < SIDE && z < SIDE {
+    let t = (frame.to_f32() / 600.0).min(1.0)
+    let target = rgb(x.to_f32() + 0.5, 0.0, z.to_f32() + 0.5)
+    let deep = ground(look, target, 0.0) < LEVEL - 12.0
+    let least = if deep { 0.0 } else { LEVEL }
+    target.y = ground(look, target, least) + if deep { 5.0 } else { 1.0 }
+    // From the outside of the place, looking towards the middle of the cube, with the sun from one side.
+    let turn = (target.x - 63.9).atan2(target.z - 63.9)
+    let (s, c) = (turn - 1.0 + 2.0 * t).sin_cos()
+    let far = 30.0 - 14.0 * t
+    let eye = rgb((target.x + s * far).clamp(4.0, 124.0), 0.0, (target.z + c * far).clamp(4.0, 124.0))
+    eye.y = (ground(look, eye, least) + if deep { 8.0 } else { 11.0 }).min(HIGH - 1.0)
+    let (a, b) = (turn + 1.9).sin_cos()
+    Camera { eye, target, fov_deg: 55.0, sun: rgb(a, 1.1, b), time: frame.to_f32() / 30.0 }
+}
+
+/// How high the rock stands around a place, `least` where it is lower. It changes smoothly from place to
+/// place and is never more than 3.3 below any rock there, so that a camera above it neither jumps nor hits.
+priv fn ground(look: [u32], at: sanguine.Vec3, least: f32) -> f32 {
+    // The highest of all columns, each counting less the further away it is, with the steps rounded off.
+    let sum: f32 = 0.0
+    for a in 0..LAYER {
+        let (dx, dz) = ((a % SIDE).to_f32() + 0.5 - at.x, (a / SIDE).to_f32() + 0.5 - at.z)
+        let y: u64 = 1
+        while y < SIDE - 1 && { let kind = look[y * LAYER + a] >> 24; kind != primordia.CLEAR && kind <= primordia.VENT } { y += 1 }
+        sum += (y.to_f32().max(least) - 64.0 - (dx * dx + dz * dz) / 8.0).exp()
+    }
+    // On a plain the sum is that of one column times 8 pi.
+    (sum / 25.1).ln() + 64.0
+}

@@ -1,0 +1,71 @@
+/// What there is to see: one number per cell, for whoever draws the world.
+namespace primordia
+
+/// What a cell is, in the top byte of its look. The rest is its colour, 0xRRGGBB; air, water and rock
+/// have none of their own. Water is every clear cell below `SEA`.
+pub const CLEAR: u32 = 0
+pub const STONE: u32 = 1
+/// Rock at the mouth of a vent; its blue byte says how hot it is.
+pub const VENT: u32 = 2
+pub const LITTER: u32 = 3
+/// A cell of a creature is `FLESH` plus the number of its tissue: mouth, muscle, shell, eye, fat. Its
+/// colour is inherited, so relatives look alike.
+pub const FLESH: u32 = 4
+
+/// The look of every cell, in the order of `cell`: x runs fastest, then z, then y, which is up. The first
+/// is a corner of the glass, where nothing ever is; it says how much dust is in the air, of 256.
+pub fn look(e: Earth) -> Vec<u32> {
+    let out: Vec<u32> = [0u32 for _ in 0..e.who.len()]
+    for v in 0..out.len() {
+        let there = e.who[v]
+        if there == EMPTY || there == GLASS { continue }
+        if there == ROCK {
+            let heat = e.heat[v % LAYER].to_u32()
+            out[v] = if heat > 0 && v / LAYER == e.ground[v % LAYER].to_u64() { VENT << 24 | heat } else { STONE << 24 }
+            continue
+        }
+        let word = e.skin[v]
+        if there == REMAINS { out[v] = LITTER << 24 | word; continue }
+        // Skin counts tissues from 1.
+        out[v] = word + (FLESH - 1 << 24)
+    }
+    out[0] = e.dust
+    out
+}
+
+/// The same without the dead and without all who live on light, for most others live underneath them. The
+/// colours say what the rest live on: hot springs violet, the dead amber, the living red.
+pub fn look_beneath(s: sanguine.Sim<Parts, Cube, Input>) -> Vec<u32> {
+    let ways: [u32; 5] = [0, 0x9085E9, 0xF0A000, 0xF02C74, 0]
+    let colour: Vec<u32> = [0u32 for _ in 0..s.res.earth.tags.len()]
+    s.world.scan(Parts.bits().life) { t, ids => for i in 0..ids.len() { colour[ids[i].index.to_u64()] = ways[t.life[i].lives_on()] } }
+    let out = look(s.res.earth)
+    for v in 0..out.len() {
+        let there = s.res.earth.who[v]
+        if there < REMAINS { continue }
+        let c = if there == REMAINS { 0 } else { colour[(there / BODY - 1).to_u64()] }
+        out[v] = if c == 0 { CLEAR << 24 } else { out[v] & 0xFF00_0000 | c }
+    }
+    out
+}
+
+/// The same for an agent that asks for a picture: rock, remains and creatures as boxes, without the sea.
+pub fn view(s: sanguine.Sim<Parts, Cube, Input>, mut scene: sanguine.Scene) {
+    scene.camera = sanguine.Camera { eye: sanguine.vec3(170.0, 150.0, 210.0), target: sanguine.vec3(64.0, 40.0, 64.0), fov_deg: 40.0 }
+    let e = s.res.earth
+    for a in 0..LAYER {
+        let high = e.ground[a].to_f32() + 1.0
+        let at = sanguine.vec3((a % SIDE).to_f32(), high * 0.5, (a / SIDE).to_f32())
+        if high > 1.0 { scene.mesh(.Box, sanguine.Pose { at, scale: sanguine.vec3(0.5, high * 0.5, 0.5) }, sanguine.Color { r: 0.2, g: 0.17, b: 0.14 }, sanguine.Entity.none()) }
+    }
+    let half = sanguine.Vec3.splat(0.5)
+    for v in LAYER..e.who.len() - LAYER {
+        let there = e.who[v]
+        // Nobody sees what is under something else.
+        if there < REMAINS || e.who[v + LAYER] >= REMAINS { continue }
+        let c = colour_of(e.skin[v])
+        let color = sanguine.Color { r: c.r.to_f32() / 255.0, g: c.g.to_f32() / 255.0, b: c.b.to_f32() / 255.0 }
+        let who = if there >= BODY { e.tags[(there / BODY - 1).to_u64()].id } else { sanguine.Entity.none() }
+        scene.mesh(.Box, sanguine.Pose { at: sanguine.vec3((v % SIDE).to_f32(), (v / LAYER).to_f32() + 0.5, (v / SIDE % SIDE).to_f32()), scale: half }, color, who)
+    }
+}

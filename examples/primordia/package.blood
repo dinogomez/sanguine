@@ -1,0 +1,9 @@
+/// A cube in which life starts by itself and evolves.
+Package {
+    name: "primordia"
+    entry: "primordia.main"
+    src: "."
+    test_caps: [.Scheduler]
+    caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine" }, Dep { name: "serve", caps: [.Stdio, .Fs, .Env, .Scheduler] }]
+}

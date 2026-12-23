@@ -1,0 +1,577 @@
+/// The living half: how a creature eats, grows, moves, breeds and comes apart. There is one law of
+/// feeding for all: a mouth takes in what touches it, light, hot water, remains or somebody, in
+/// proportion to how well that fits its taste. Which of them are plants, grazers, hunters or mould is
+/// for nobody here to say; `diet` only records what each one lived on.
+namespace primordia
+
+@derive(Copy, sanguine.Component)
+pub struct Life {
+    /// The cell its heart is in.
+    pub at: u32 = 0,
+    /// Which cells of the plan it has grown, one bit each.
+    pub has: u32 = 1,
+    pub energy: u32 = 0,
+    /// Matter taken in and not yet built with.
+    pub matter: u32 = 0,
+    pub born: u32 = 0,
+    pub kind: u32 = 0,
+    pub heading: u8 = 0,
+    /// How many ticks it lives through at once.
+    pub pace: u8 = 1,
+    /// Energy got so far from light, from vents, from remains and from the living.
+    pub diet: Diet = Diet {},
+}
+
+@derive(Copy, sanguine.Component)
+pub struct Diet { pub light: u32 = 0, pub vents: u32 = 0, pub remains: u32 = 0, pub flesh: u32 = 0 }
+
+/// Where the cells of the plan are, counted from the heart, and which of them are not in each
+/// other's way. Follows from the genome, and is kept because everything needs it.
+@derive(Copy)
+pub struct Form { pub off: [i32; 21], pub able: u32 }
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub life: Vec<Life> = [], pub genome: Vec<Genome> = [] }
+
+/// One line of descent. Only a record for whoever watches: nothing in the world depends on it.
+@derive(Copy, sanguine.Component)
+pub struct Kind {
+    pub parent: u32, pub born: u32, pub founder: Genome,
+    pub alive: u32 = 0, pub peak: u32 = 0, pub gone: u32 = 0,
+}
+
+@derive(Default, sanguine.Component)
+pub struct Cube {
+    pub earth: Earth = Earth {},
+    pub kinds: Vec<Kind> = [],
+    /// The form of the creature with entity index i, in the numbers from 22 i on.
+    priv forms: Vec<i32> = [],
+    pub births: u64 = 0,
+    pub deaths: Deaths = Deaths {},
+    /// Lives that came together by chance.
+    pub sparks: u64 = 0,
+    /// Off to see what the world is like without it.
+    pub mutates: bool = true,
+}
+
+/// What creatures died of.
+@derive(Copy, Default, sanguine.Component)
+pub struct Deaths { pub hunger: u64 = 0, pub wear: u64 = 0, pub bite: u64 = 0, pub rock: u64 = 0 }
+
+/// What whoever plays can do: drop a rock of some size on a place.
+@derive(Copy, Default, sanguine.Component)
+pub struct Input { pub x: u8 = 0, pub z: u8 = 0, pub rock: u8 = 0 }
+
+/// The sides of a cell: west, east, down, up, front, back.
+pub const SIDES: [i32; 6] = [-1, 1, -16384, 16384, -128, 128]
+
+priv const STORE: u32 = 6000
+priv const FAT_STORE: u32 = 5000
+
+/// Energy per tick that keeps a heart beating, however large the body: the larger, the cheaper is each
+/// of its cells.
+priv const HEART: u32 = 20
+/// Energy per tick that keeps a cell alive: mouth, muscle, shell, eye, fat.
+priv const UPKEEP: [u32; 5] = [5, 4, 1, 5, 1]
+/// How hard a cell is to bite off.
+priv const TOUGH: [u32; 5] = [1, 1, 8, 1, 1]
+priv const WEIGHT: [u32; 5] = [3, 3, 6, 3, 2]
+
+@inline
+pub fn moved(at: u32, by: i32) -> u64 { (at.to_i32() + by).to_u32().to_u64() }
+
+@inline
+priv fn high(v: u64) -> u64 { v / LAYER }
+
+/// What a cell of a creature tastes like, and what it is.
+@inline
+pub fn skin(g: Genome, k: u64) -> u32 { word_of(g.flesh, number(g.plan.tissue_at(k)).to_u32() + 1) }
+
+pub fn Form.of(g: Genome) -> Form {
+    let f = Form { off: [0; 21], able: 1 }
+    for k in 1..g.len.to_u64() {
+        let on = g.plan.on_at(k)
+        if (f.able >> on.to_u32()) & 1 == 0 { continue }
+        let place = f.off[on] + SIDES[g.plan.side_at(k)]
+        let free = true
+        for j in 0..k { if (f.able >> j.to_u32()) & 1 == 1 && f.off[j] == place { free = false } }
+        if free { f.off[k] = place; f.able |= 1u32 << k.to_u32() }
+    }
+    f
+}
+
+/// What there is to know about one creature.
+priv fn creature(s: sanguine.Sim<Parts, Cube, Input>, id: sanguine.Entity) -> Option<(Life, Form, Genome)> {
+    let i = id.index.to_u64() * 22
+    s.world.get(id, Parts.bits().life | Parts.bits().genome) { t, row =>
+        let f = Form { off: [0; 21], able: s.res.forms[i + CELLS].to_u32() }
+        for k in 0..t.genome[row].len.to_u64() { f.off[k] = s.res.forms[i + k] }
+        (t.life[row], f, t.genome[row])
+    }
+}
+
+/// A world of bare rock and water.
+pub fn setup(mut s: sanguine.Sim<Parts, Cube, Input>) {
+    let r = s.random(0)
+    s.res.earth = Earth.new(r.next())
+}
+
+pub fn world(seed: u64) -> sanguine.Sim<Parts, Cube, Input> {
+    let s = sanguine.Sim.new<Parts, Cube, Input>(seed)
+    setup(mut s)
+    s
+}
+
+pub fn tick(mut s: sanguine.Sim<Parts, Cube, Input>) {
+    let r = s.random(1)
+    let part = s.tick % 16
+    s.res.earth.shine(part)
+    s.res.earth.spread(mut r, part)
+    s.res.earth.rot(mut r, part)
+    s.res.earth.weather(s.tick)
+    shift_ground(mut s, mut r)
+    if r.below(40_000) == 0 { s.res.earth.open_vent(mut r) }
+    if r.below(200_000) == 0 { strike(mut s, r.below(SIDE), r.below(SIDE), 40 + r.below(120)) }
+    if s.input.rock > 0 {
+        strike(mut s, s.input.x.to_u64(), s.input.z.to_u64(), s.input.rock.to_u64())
+        // One, not one a tick for as long as the input stands.
+        s.input.rock = 0
+    }
+    spark(mut s, mut r)
+    let all: Vec<sanguine.Entity> = []
+    let now = s.tick
+    s.world.scan(Parts.bits().life) { t, ids =>
+        for i in 0..ids.len() { if t.life[i].pace == 1 || (ids[i].index.to_u64() + now) % SLOW.to_u64() == 0 { all.push(ids[i]) } }
+    }
+    // First come, first served, so everyone gets to be first.
+    for n in 0..all.len() { live(mut s, all[if s.tick % 2 == 0 { n } else { all.len() - 1 - n }], mut r) }
+}
+
+/// Puts a one-celled creature into an empty cell.
+priv fn appear(mut s: sanguine.Sim<Parts, Cube, Input>, g: Genome, v: u64, energy: u32, matter: u32, parent: u32) {
+    let now = s.tick.to_u32()
+    let kind = parent
+    if parent == NOBODY || g.apart(s.res.kinds[parent.to_u64()].founder) > 40 {
+        kind = s.res.kinds.len().to_u32()
+        s.res.kinds.push(Kind { parent, born: now, founder: g })
+    }
+    let k = kind.to_u64()
+    s.res.kinds[k].alive += 1
+    s.res.kinds[k].peak = std.num.max(s.res.kinds[k].peak, s.res.kinds[k].alive)
+    let id = s.world.spawn(Parts { life: [Life { at: v.to_u32(), energy, matter, born: now, kind }], genome: [g] })
+    let i = id.index.to_u64()
+    while s.res.earth.tags.len() <= i {
+        s.res.earth.tags.push(Tag { id, palate: g.palate() })
+        for _ in 0..22 { s.res.forms.push(0) }
+    }
+    let form = Form.of(g)
+    for k in 0..CELLS { s.res.forms[i * 22 + k] = form.off[k] }
+    s.res.forms[i * 22 + CELLS] = form.able.to_i32()
+    s.res.earth.tags[i] = Tag { id, palate: g.palate() }
+    s.res.earth.who[v] = name_of(id)
+    s.res.earth.skin[v] = skin(g, 0)
+}
+
+priv const NOBODY: u32 = 0xFFFF_FFFF
+/// Not much happens in a tick to who cannot move, and that is nearly everybody. They live this many
+/// ticks at once, with as many times the income, the cost and the risk.
+priv const SLOW: u32 = 4
+
+@inline
+pub fn name_of(id: sanguine.Entity) -> u32 { (id.index + 1) * BODY }
+
+/// Where much loose matter has gathered in the sea, some of it comes together by chance now and then.
+/// Most of what does cannot live. Once life has used the matter up, this stops by itself.
+priv fn spark(mut s: sanguine.Sim<Parts, Cube, Input>, mut r: std.rand.Rng) {
+    let v = cell(1 + r.below(SIDE - 2), 1 + r.below(SEA - 1), 1 + r.below(SIDE - 2))
+    let there = s.res.earth.soil[v % LAYER].to_u64()
+    if there > 4 && r.below(4) < there - 4 { let _ = place(mut s, Genome.chance(mut r), v, 1000) }
+}
+
+/// Puts a creature of these genes into an empty cell, made out of matter lying around there. `false` if
+/// the place is taken or bare.
+pub fn place(mut s: sanguine.Sim<Parts, Cube, Input>, g: Genome, v: u64, energy: u32) -> bool {
+    if s.res.earth.who[v] != EMPTY || s.res.earth.soil[v % LAYER] == 0 { return false }
+    s.res.earth.soil[v % LAYER] -= 1
+    s.res.earth.came += (BOUND + energy).to_u64()
+    s.res.sparks += 1
+    appear(mut s, g, v, energy, 0, NOBODY)
+    true
+}
+
+/// What happens to one creature in as many ticks as its pace says.
+priv fn live(mut s: sanguine.Sim<Parts, Cube, Input>, id: sanguine.Entity, mut r: std.rand.Rng) {
+    let .Some((life, form, g)) = creature(s, id) else { return }
+    let me = id.index + 1
+    let pace = life.pace.to_u32()
+    // What it is made of, whether something holds it up, and what it gets to eat.
+    let count = [0u32; 5]
+    let cells: u32 = 0
+    let held = false
+    let wet = false
+    let rooted = false
+    let bits = life.has
+    while bits != 0 {
+        let k = first(mut bits)
+        let v = moved(life.at, form.off[k])
+        let t = number(g.plan.tissue_at(k))
+        count[t] += 1
+        cells += 1
+        wet = wet || high(v) < SEA
+        if rooted { continue }
+        let below = s.res.earth.who[v - LAYER]
+        rooted = below == ROCK || below == REMAINS
+        held = held || (below != EMPTY && below / BODY != me)
+    }
+    let palate = s.res.earth.tags[id.index.to_u64()].palate
+    let sun = palate.fits(light_at(high(life.at.to_u64())))
+    let sulphur = palate.fits(SULPHUR)
+    // Whoever is full stops eating, and so leaves something for later.
+    let hold = STORE + count[4] * FAT_STORE
+    bits = life.has
+    while bits != 0 && life.energy < hold {
+        let k = first(mut bits)
+        if g.plan.tissue_at(k) is .Mouth { eat(mut s, mut life, palate, sun * pace, sulphur * pace, me, moved(life.at, form.off[k]), mut r) }
+    }
+    // Staying alive.
+    let dry = if wet { 0 } else { (cells - count[2]) * (if rooted { 1 } else { 4 }) }
+    let cost = HEART + dry
+    for t in 0..5 { cost += count[t] * UPKEEP[t] }
+    cost *= pace
+    if life.energy < cost { s.res.deaths.hunger += 1; die(mut s, id, life, form, g); return }
+    life.energy -= cost
+    s.res.earth.burn(cost)
+    if life.energy > hold { s.res.earth.burn(life.energy - hold); life.energy = hold }
+    // Everything wears out some day.
+    if r.below(1024) < (cells * pace).to_u64() {
+        let k = nth(life.has, r.below(cells.to_u64()).to_u32())
+        if k == 0 { s.res.deaths.wear += 1; die(mut s, id, life, form, g); return }
+        s.res.earth.shed(mut life, form, g, k)
+        s.res.earth.leave(moved(life.at, form.off[k]), skin(g, k), BOUND)
+        let _ = s.world.edit(id, Parts.bits().life) { mut t, i => t.life[i] = life }
+        return
+    }
+    // Loose matter is there for all who stand on the ground, and thin in open water.
+    let column = life.at.to_u64() % LAYER
+    if rooted || wet {
+        for _ in 0..pace {
+            let soil = s.res.earth.soil[column]
+            if life.matter > 3 || r.below((soil + 6).to_u64() * (if rooted { 1 } else { 16 })) >= soil.to_u64() { continue }
+            s.res.earth.soil[column] -= 1
+            life.matter += 1
+        }
+    }
+    if life.matter > 8 { s.res.earth.soil[column] += life.matter - 8; life.matter = 8 }
+    let spare = cost / pace * 8 + g.thrift.to_u32() * 16
+    if life.matter > 0 && life.energy > BOUND + WORK + spare {
+        if !grow(mut s.res.earth, mut life, form, g, me) { breed(mut s, mut life, g, spare, mut r) }
+    }
+    go(mut s.res.earth, mut life, form, g, me, count, cells, wet, held, mut r)
+    life.pace = if count[1] > 0 || (!wet && !held) { 1 } else { SLOW.to_u8() }
+    let _ = s.world.edit(id, Parts.bits().life) { mut t, i => t.life[i] = life }
+}
+
+/// Takes the lowest bit out and says which it was: how to go through the cells a body has.
+@inline
+priv fn first(mut bits: u32) -> u64 {
+    let k = bits.trailing_zeros().to_u64()
+    bits &= bits - 1
+    k
+}
+
+/// The place of the n-th bit that is set.
+priv fn nth(bits: u32, n: u32) -> u64 {
+    let left = bits
+    for _ in 0..n { left &= left - 1 }
+    left.trailing_zeros().to_u64()
+}
+
+/// A mouth in cell `v` takes in the light and heat it is in, and snaps at what is on one side of it, now
+/// here, now there.
+priv fn eat(mut s: sanguine.Sim<Parts, Cube, Input>, mut life: Life, p: Palate, sun: u32, sulphur: u32, me: u32, v: u64, mut r: std.rand.Rng) {
+    let light = s.res.earth.light[v].to_u32()
+    if light * sun > 0 {
+        let got = FEAST * light * sun >> 16
+        life.energy += got
+        life.diet.light += got
+        s.res.earth.came += got.to_u64()
+        s.res.earth.breathe_out(got)
+    }
+    let warm = s.res.earth.warmth(v)
+    if warm * sulphur > 0 {
+        let got = FEAST * warm * sulphur >> 16
+        life.energy += got
+        life.diet.vents += got
+        s.res.earth.came += got.to_u64()
+    }
+    for _ in 0..life.pace { snap(mut s, mut life, p, me, moved(v.to_u32(), SIDES[r.below(6)]), mut r) }
+}
+
+/// Tries to take a bite out of cell `w`.
+priv fn snap(mut s: sanguine.Sim<Parts, Cube, Input>, mut life: Life, p: Palate, me: u32, w: u64, mut r: std.rand.Rng) {
+    let there = s.res.earth.who[w]
+    if there < REMAINS || there / BODY == me { return }
+    let word = s.res.earth.skin[w]
+    let fit = p.fits(colour_of(word))
+    if fit == 0 { return }
+    if there == REMAINS {
+        let bite = std.num.min(s.res.earth.fuel[w].to_u32(), 1 + fit * 8)
+        s.res.earth.fuel[w] -= bite.to_u16()
+        life.diet.remains += life.digest(mut s.res.earth, bite)
+        if s.res.earth.fuel[w] == 0 { let _ = s.res.earth.clear(w); life.matter += 1 }
+        return
+    }
+    if r.below((256 * TOUGH[(word >> 24).to_u64() - 1]).to_u64()) < fit.to_u64() { bite_off(mut s, mut life, there, w) }
+}
+
+/// Burns what was eaten; how much good that does depends on the air.
+priv fn Life.digest(mut life: Life, mut e: Earth, amount: u32) -> u32 {
+    let got = amount * e.breath() / 256
+    life.energy += got
+    e.burn(amount - got)
+    got
+}
+
+/// Takes the cell in `w` out of its owner. What grew on it falls off, and a creature that loses its
+/// heart is dead.
+priv fn bite_off(mut s: sanguine.Sim<Parts, Cube, Input>, mut life: Life, there: u32, w: u64) {
+    let prey = s.res.earth.tags[(there / BODY - 1).to_u64()].id
+    let .Some((other, form, g)) = creature(s, prey) else { return }
+    let k = (there % BODY).to_u64()
+    let gain = BOUND
+    s.res.earth.shed(mut other, form, g, k)
+    if k == 0 {
+        gain += std.num.min(other.energy, 60_000)
+        s.res.earth.burn(other.energy - std.num.min(other.energy, 60_000))
+        life.matter += other.matter
+        s.res.deaths.bite += 1
+        forget(mut s, prey, other.kind)
+    } else {
+        let _ = s.world.edit(prey, Parts.bits().life) { mut t, i => t.life[i] = other }
+    }
+    s.res.earth.who[w] = EMPTY
+    s.res.earth.skin[w] = 0
+    life.matter += 1
+    life.diet.flesh += life.digest(mut s.res.earth, gain)
+}
+
+priv fn forget(mut s: sanguine.Sim<Parts, Cube, Input>, id: sanguine.Entity, kind: u32) {
+    let _ = s.world.despawn(id)
+    let k = kind.to_u64()
+    s.res.kinds[k].alive -= 1
+    if s.res.kinds[k].alive == 0 { s.res.kinds[k].gone = s.tick.to_u32() }
+}
+
+/// Takes cell `k` off the list of cells and turns all that no longer hangs on the heart into remains.
+/// The cell itself is left to the caller.
+priv fn Earth.shed(mut e: Earth, mut life: Life, form: Form, g: Genome, k: u64) {
+    life.has &= ~(1u32 << k.to_u32())
+    for j in k + 1..g.len.to_u64() {
+        let bit = 1u32 << j.to_u32()
+        if life.has & bit == 0 || (life.has >> g.plan.on_at(j).to_u32()) & 1 == 1 { continue }
+        life.has &= ~bit
+        e.leave(moved(life.at, form.off[j]), skin(g, j), BOUND)
+    }
+}
+
+priv fn die(mut s: sanguine.Sim<Parts, Cube, Input>, id: sanguine.Entity, life: Life, form: Form, g: Genome) {
+    let rest = life
+    s.res.earth.shed(mut rest, form, g, 0)
+    s.res.earth.leave(life.at.to_u64(), skin(g, 0), BOUND + life.energy)
+    s.res.earth.soil[life.at.to_u64() % LAYER] += life.matter
+    forget(mut s, id, life.kind)
+}
+
+/// Adds the first cell of the plan that is missing and has room. `false` if there is none.
+priv fn grow(mut e: Earth, mut life: Life, form: Form, g: Genome, me: u32) -> bool {
+    for k in 1..g.len.to_u64() {
+        let bit = 1u32 << k.to_u32()
+        if life.has & bit != 0 || form.able & bit == 0 || (life.has >> g.plan.on_at(k).to_u32()) & 1 == 0 { continue }
+        let v = moved(life.at, form.off[k])
+        if e.who[v] != EMPTY { continue }
+        e.who[v] = me * BODY + k.to_u32()
+        e.skin[v] = skin(g, k)
+        life.has |= bit
+        life.matter -= 1
+        life.energy -= BOUND + WORK
+        e.burn(WORK)
+        return true
+    }
+    false
+}
+
+/// Drops a child somewhere around, if it has enough to give and there is room.
+priv fn breed(mut s: sanguine.Sim<Parts, Cube, Input>, mut life: Life, g: Genome, spare: u32, mut r: std.rand.Rng) {
+    let gift = 100 + g.gift.to_u32() * 16
+    let far = 2 + g.cast.to_u64() / 32
+    let throw = (far * far).to_u32() * 4
+    if life.energy < BOUND + WORK + gift + throw + spare { return }
+    let x = life.at.to_u64() % SIDE + r.below(2 * far + 1)
+    let y = life.at.to_u64() / LAYER + r.below(2 * far + 1)
+    let z = life.at.to_u64() / SIDE % SIDE + r.below(2 * far + 1)
+    if x < far || y < far || z < far || x - far >= SIDE || y - far >= SIDE || z - far >= SIDE { return }
+    let v = cell(x - far, y - far, z - far)
+    if s.res.earth.who[v] != EMPTY { return }
+    life.energy -= BOUND + WORK + gift + throw
+    // The child gets half of what is left to grow with.
+    let share = (life.matter - 1) / 2
+    life.matter -= 1 + share
+    s.res.earth.burn(WORK + throw)
+    s.res.births += 1
+    appear(mut s, if s.res.mutates { g.copied(mut r) } else { g }, v, gift, share, life.kind)
+}
+
+/// Falls, drifts, or goes where it likes best.
+priv fn go(mut e: Earth, mut life: Life, form: Form, g: Genome, me: u32, count: [u32; 5], cells: u32, wet: bool, held: bool, mut r: std.rand.Rng) {
+    if !wet && !held { let _ = e.step(mut life, form, g, me, 2); return }
+    if wet && g.float != 0 && r.below(512) < g.float.to_i32().abs().to_u64() * life.pace.to_u64() {
+        let up = g.float > 0
+        if !up || life.at.to_u64() / LAYER + 1 < SEA { let _ = e.step(mut life, form, g, me, if up { 3 } else { 2 }) }
+    }
+    if count[1] == 0 || r.below(cells.to_u64()) >= 2 * count[1].to_u64() { return }
+    let load: u32 = 0
+    for t in 0..5 { load += count[t] * WEIGHT[t] }
+    if life.energy < load * 4 { return }
+    let d = choose(e, life, g, me, count[3], mut r)
+    if d == NOWHERE { return }
+    life.heading = d.to_u8()
+    let went = e.step(mut life, form, g, me, d)
+    // A step up, for whoever walks into a slope.
+    if !went && !wet && d != 2 && d != 3 && e.step(mut life, form, g, me, 3) { went = e.step(mut life, form, g, me, d) }
+    if went { life.energy -= load; e.burn(load) }
+}
+
+priv const NOWHERE: u64 = 6
+
+/// Weighs the six directions by what it notices in each and by its own temperament. It looks along
+/// one line in each, starting a little to the side by chance, so in time it sees all there is around.
+priv fn choose(e: Earth, life: Life, g: Genome, me: u32, eyes: u32, mut r: std.rand.Rng) -> u64 {
+    let palate = e.tags[(me - 1).to_u64()].palate
+    let want = [0i32; 6]
+    let at = life.at.to_u64()
+    let here = e.light[at].to_i32()
+    let reach = 6 + eyes * 6
+    let wide = 2 + eyes.to_u64()
+    let x = aside(mut r, at % SIDE, wide)
+    let y = aside(mut r, at / LAYER, wide)
+    let z = aside(mut r, at / SIDE % SIDE, wide)
+    let from = [cell(at % SIDE, y, z), cell(x, at / LAYER, z), cell(x, y, at / SIDE % SIDE)]
+    for d in 0..6 {
+        let pull: i32 = 0
+        let v = from[d / 2]
+        for step in 1..reach + 1 {
+            v = moved(v.to_u32(), SIDES[d])
+            let there = e.who[v]
+            if there == EMPTY || there / BODY == me { continue }
+            if there < REMAINS { break }
+            let c = colour_of(e.skin[v])
+            pull = palate.fits(c).to_i32() * g.food.to_i32()
+            if there >= BODY {
+                let other = e.tags[(there / BODY - 1).to_u64()]
+                pull += other.palate.fits(g.flesh).to_i32() * g.fear.to_i32()
+                if apart(c, g.flesh) < 900 { pull += 64 * g.kin.to_i32() }
+            }
+            pull = pull * 4 / (step.to_i32() + 3)
+            break
+        }
+        let near = moved(life.at, SIDES[d])
+        if e.who[near] == EMPTY { pull += (e.light[near].to_i32() - here) * g.light.to_i32() / 2 }
+        want[d] += pull
+        // What draws it one way keeps it from going the other.
+        want[d ^ 1] -= pull / 2
+    }
+    want[life.heading.to_u64()] += g.keep.to_i32() * 16
+    let best = NOWHERE
+    let most = g.calm.to_i32() * 16
+    for d in 0..6 {
+        let w = want[d] + r.below(1024).to_i32()
+        if w > most { most = w; best = d }
+    }
+    best
+}
+
+/// A place up to `wide` cells beside `at`, inside the glass.
+priv fn aside(mut r: std.rand.Rng, at: u64, wide: u64) -> u64 { std.num.clamp(at + r.below(2 * wide + 1), wide + 1, wide + SIDE - 2) - wide }
+
+/// Moves a whole body one cell over, if there is room for all of it.
+priv fn Earth.step(mut e: Earth, mut life: Life, form: Form, g: Genome, me: u32, d: u64) -> bool {
+    let bits = life.has
+    while bits != 0 {
+        let there = e.who[moved(life.at, form.off[first(mut bits)] + SIDES[d])]
+        if there != EMPTY && there / BODY != me { return false }
+    }
+    bits = life.has
+    while bits != 0 {
+        let v = moved(life.at, form.off[first(mut bits)])
+        e.who[v] = EMPTY
+        e.skin[v] = 0
+    }
+    life.at = moved(life.at, SIDES[d]).to_u32()
+    bits = life.has
+    while bits != 0 {
+        let k = first(mut bits)
+        let v = moved(life.at, form.off[k])
+        e.who[v] = me * BODY + k.to_u32()
+        e.skin[v] = skin(g, k)
+    }
+    true
+}
+
+/// The rock follows the drift of the continents, a few columns at a time.
+priv fn shift_ground(mut s: sanguine.Sim<Parts, Cube, Input>, mut r: std.rand.Rng) {
+    for _ in 0..4 {
+        let x = 1 + r.below(SIDE - 2)
+        let z = 1 + r.below(SIDE - 2)
+        let a = z * SIDE + x
+        let top = s.res.earth.ground[a].to_u64()
+        let want = s.res.earth.height(x, z, s.tick)
+        if want < top { s.res.earth.who[cell(x, top, z)] = EMPTY; s.res.earth.ground[a] -= 1 }
+        if want > top {
+            let v = cell(x, top + 1, z)
+            let there = s.res.earth.who[v]
+            if there >= BODY { crush(mut s, there, v) }
+            if s.res.earth.who[v] == REMAINS { s.res.earth.bury(v) }
+            s.res.earth.who[v] = ROCK
+            s.res.earth.ground[a] += 1
+        }
+    }
+}
+
+/// Breaks the cell in `v` off its owner and leaves it as remains.
+pub fn crush(mut s: sanguine.Sim<Parts, Cube, Input>, there: u32, v: u64) {
+    let id = s.res.earth.tags[(there / BODY - 1).to_u64()].id
+    let .Some((life, form, g)) = creature(s, id) else { return }
+    let k = (there % BODY).to_u64()
+    if k == 0 { s.res.deaths.rock += 1; die(mut s, id, life, form, g); return }
+    s.res.earth.shed(mut life, form, g, k)
+    s.res.earth.leave(v, skin(g, k), BOUND)
+    let _ = s.world.edit(id, Parts.bits().life) { mut t, i => t.life[i] = life }
+}
+
+/// A rock from the sky: a hole in the ground, nothing left alive in it, and dust that hides the sun for
+/// thousands of ticks. That is what kills far away.
+priv fn strike(mut s: sanguine.Sim<Parts, Cube, Input>, east: u64, south: u64, rock: u64) {
+    let far = 3 + rock / 16
+    let (x, z) = (std.num.clamp(east, 1, SIDE - 2), std.num.clamp(south, 1, SIDE - 2))
+    let top = s.res.earth.ground[z * SIDE + x].to_u64()
+    for v in std.num.max(z, far + 1) - far..std.num.min(z + far + 1, SIDE - 1) {
+        for u in std.num.max(x, far + 1) - far..std.num.min(x + far + 1, SIDE - 1) {
+            let aside = (u.to_i64() - x.to_i64()) * (u.to_i64() - x.to_i64()) + (v.to_i64() - z.to_i64()) * (v.to_i64() - z.to_i64())
+            let left = (far * far).to_i64() - aside
+            if left < 0 { continue }
+            let deep = (left.to_f32().sqrt() * 0.7).to_u64()
+            let floor = std.num.max(top, deep + 2) - deep
+            let a = v * SIDE + u
+            let ground = s.res.earth.ground[a].to_u64()
+            for y in floor + 1..std.num.min(std.num.max(ground, top + far) + 1, SIDE - 1) {
+                let w = cell(u, y, v)
+                let there = s.res.earth.who[w]
+                if there >= BODY { crush(mut s, there, w) }
+                if s.res.earth.who[w] == REMAINS { s.res.earth.bury(w) }
+                s.res.earth.who[w] = EMPTY
+            }
+            if ground > floor { s.res.earth.ground[a] = floor.to_u8() }
+        }
+    }
+    s.res.earth.dust = std.num.min(s.res.earth.dust + rock.to_u32(), 240)
+}

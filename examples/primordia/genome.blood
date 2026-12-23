@@ -1,0 +1,250 @@
+/// What is inherited: a body plan, two colours and a temperament. Copying it goes wrong now and then,
+/// and that is all there is to evolution here.
+namespace primordia
+
+/// What a cell can be good for. How many a creature has and where is up to its genes.
+@derive(Copy, sanguine.Component)
+pub enum Tissue {
+    /// Takes in whatever touches it, as well as that fits the creature's taste.
+    Mouth
+    /// Moves the body.
+    Muscle
+    /// Hard to bite, and does not dry out.
+    Shell
+    /// Lets it notice things further away.
+    Eye
+    /// Keeps energy for later.
+    Fat
+}
+
+/// One cell of a body plan: what it is, and on which side of which earlier cell it grows.
+@derive(Copy)
+pub struct Gene { pub tissue: Tissue = .Mouth, pub on: u8 = 0, pub side: u8 = 0 }
+
+/// The most cells a body can have.
+pub const CELLS: u64 = 21
+
+/// A string of genes: three bits of `tissue` and of `side` for each, and five of `low` or, from the
+/// twelfth on, of `high` to say which cell it grows on.
+@derive(Copy, sanguine.Component)
+pub struct Plan { priv tissue: u64 = 0, priv side: u64 = 0, priv low: u64 = 0, priv high: u64 = 0 }
+
+@inline
+pub fn Plan.at(p: Plan, k: u64) -> Gene { Gene { tissue: p.tissue_at(k), on: p.on_at(k).to_u8(), side: p.side_at(k).to_u8() } }
+
+@inline
+pub fn Plan.tissue_at(p: Plan, k: u64) -> Tissue { tissue((p.tissue >> (3 * k).to_u32()) & 7) }
+
+@inline
+pub fn Plan.side_at(p: Plan, k: u64) -> u64 { (p.side >> (3 * k).to_u32()) & 7 }
+
+@inline
+pub fn Plan.on_at(p: Plan, k: u64) -> u64 { (if k < 12 { p.low >> (5 * k).to_u32() } else { p.high >> (5 * k - 60).to_u32() }) & 31 }
+
+priv fn Plan.set(mut p: Plan, k: u64, g: Gene) {
+    p.tissue = with(p.tissue, 3 * k, 7, number(g.tissue))
+    p.side = with(p.side, 3 * k, 7, g.side.to_u64())
+    if k < 12 { p.low = with(p.low, 5 * k, 31, g.on.to_u64()) } else { p.high = with(p.high, 5 * k - 60, 31, g.on.to_u64()) }
+}
+
+priv fn with(word: u64, at: u64, mask: u64, v: u64) -> u64 { word & ~(mask << at.to_u32()) | v << at.to_u32() }
+
+@inline
+pub fn number(t: Tissue) -> u64 { match t { .Mouth => 0, .Muscle => 1, .Shell => 2, .Eye => 3, .Fat => 4 } }
+
+@inline
+priv fn tissue(n: u64) -> Tissue { match n { 0 => .Mouth, 1 => .Muscle, 2 => .Shell, 3 => .Eye, _ => .Fat } }
+
+/// Colours are flavours: what a thing looks like is what it tastes like.
+@derive(Copy, sanguine.Component)
+pub struct Colour { pub r: u8 = 0, pub g: u8 = 0, pub b: u8 = 0 }
+
+@derive(Copy, sanguine.Component)
+pub struct Genome {
+    /// The first cell is the heart. `len` of the rest are in use.
+    pub plan: Plan,
+    pub len: u8,
+    /// What it is made of, for whoever would eat it.
+    pub flesh: Colour,
+    /// What its mouths are made for, and how far from that things may be. A narrow taste gets more
+    /// out of what it fits.
+    pub taste: Colour,
+    pub breadth: u8,
+    /// Energy given to a child, and how far away it is dropped.
+    pub gift: u8,
+    pub cast: u8,
+    /// How much energy it keeps for bad days before it grows or breeds.
+    pub thrift: u8,
+    /// In water it rises, or sinks if this is below 0.
+    pub float: i8,
+    /// What it makes of what it notices: things to its taste, things that have a taste for it, light,
+    /// its own kind, and keeping on the way it is going. Below 0 it turns away.
+    pub food: i8,
+    pub fear: i8,
+    pub light: i8,
+    pub kin: i8,
+    pub keep: i8,
+    /// How strongly it must be drawn before it moves at all.
+    pub calm: u8,
+    /// How often copying goes wrong.
+    pub change: u8,
+}
+
+priv fn some_colour(mut r: std.rand.Rng) -> Colour { Colour { r: r.below(256).to_u8(), g: r.below(256).to_u8(), b: r.below(256).to_u8() } }
+
+priv fn some_tissue(mut r: std.rand.Rng) -> Tissue { tissue(r.below(5)) }
+
+priv fn some_byte(mut r: std.rand.Rng) -> u8 { r.below(256).to_u8() }
+priv fn some_weight(mut r: std.rand.Rng) -> i8 { (r.below(256).to_i64() - 128).to_i8() }
+
+/// No creature at all.
+pub fn Genome.none() -> Genome { Genome { plan: Plan {}, len: 0, flesh: Colour {}, taste: Colour {}, breadth: 0, gift: 0, cast: 0, thrift: 0, float: 0, food: 0, fear: 0, light: 0, kin: 0, keep: 0, calm: 0, change: 0 } }
+
+/// Genes drawn at random, for what comes together by chance: up to three cells of anything.
+pub fn Genome.chance(mut r: std.rand.Rng) -> Genome {
+    let plan = Plan {}
+    let len = 1 + r.below(3)
+    for i in 0..len {
+        plan.set(i, Gene { tissue: some_tissue(mut r), on: if i == 0 { 0 } else { r.below(i).to_u8() }, side: r.below(6).to_u8() })
+    }
+    Genome {
+        plan, len: len.to_u8(), flesh: some_colour(mut r), taste: some_colour(mut r), breadth: some_byte(mut r),
+        gift: some_byte(mut r), cast: some_byte(mut r), thrift: some_byte(mut r), float: some_weight(mut r), food: some_weight(mut r), fear: some_weight(mut r),
+        light: some_weight(mut r), kin: some_weight(mut r), keep: some_weight(mut r), calm: some_byte(mut r), change: some_byte(mut r),
+    }
+}
+
+/// Moves a byte a little either way, more often a little than a lot, and not past its ends. Once in
+/// sixteen it leaps instead, or nothing would ever get out of a dead end.
+priv fn nudge(mut r: std.rand.Rng, v: u8) -> u8 {
+    if r.below(16) == 0 { return some_byte(mut r) }
+    let by = (r.below(33) + r.below(33)).to_i64() - 32
+    std.num.clamp(v.to_i64() + by, 0, 255).to_u8()
+}
+priv fn nudge_weight(mut r: std.rand.Rng, v: i8) -> i8 {
+    if r.below(16) == 0 { return some_weight(mut r) }
+    let by = (r.below(65) + r.below(65)).to_i64() - 64
+    std.num.clamp(v.to_i64() + by, -128, 127).to_i8()
+}
+
+/// One channel a little, or a leap to a whole new colour.
+priv fn tint(mut r: std.rand.Rng, c: Colour) -> Colour {
+    if r.below(16) == 0 { return some_colour(mut r) }
+    match r.below(3) {
+        0 => Colour { r: nudge(mut r, c.r), g: c.g, b: c.b },
+        1 => Colour { r: c.r, g: nudge(mut r, c.g), b: c.b },
+        _ => Colour { r: c.r, g: c.g, b: nudge(mut r, c.b) },
+    }
+}
+
+/// The genes of a child. Each round of the loop is one mistake; there may be none or several.
+pub fn Genome.copied(g: Genome, mut r: std.rand.Rng) -> Genome {
+    let c = g
+    for _ in 0..8 {
+        // No copying is perfect, and none is all noise.
+        if r.below(512) >= c.change.to_u64() / 2 + 32 { break }
+        match r.below(26) {
+            0 | 1 | 2 => c.flesh = tint(mut r, c.flesh),
+            3 | 4 | 5 => c.taste = tint(mut r, c.taste),
+            6 => c.breadth = nudge(mut r, c.breadth),
+            7 => c.gift = nudge(mut r, c.gift),
+            8 => c.cast = nudge(mut r, c.cast),
+            9 => c.float = nudge_weight(mut r, c.float),
+            10 => c.food = nudge_weight(mut r, c.food),
+            11 => c.fear = nudge_weight(mut r, c.fear),
+            12 => c.light = nudge_weight(mut r, c.light),
+            13 => c.kin = nudge_weight(mut r, c.kin),
+            14 => c.keep = nudge_weight(mut r, c.keep),
+            15 => c.change = nudge(mut r, c.change),
+            16 | 17 | 18 => c.gain(mut r),
+            19 => c.drop(r.below(c.len.to_u64())),
+            20 => { let k = r.below(c.len.to_u64()); let g = c.plan.at(k); g.tissue = some_tissue(mut r); c.plan.set(k, g) }
+            22 => c.calm = nudge(mut r, c.calm),
+            23 => c.thrift = nudge(mut r, c.thrift),
+            21 => { let k = r.below(c.len.to_u64()); let g = c.plan.at(k); g.side = r.below(6).to_u8(); c.plan.set(k, g) }
+            _ => c.double(mut r),
+        }
+    }
+    c
+}
+
+/// One more cell somewhere.
+priv fn Genome.gain(mut g: Genome, mut r: std.rand.Rng) {
+    let n = g.len.to_u64()
+    if n == CELLS { return }
+    g.plan.set(n, Gene { tissue: some_tissue(mut r), on: r.below(n).to_u8(), side: r.below(6).to_u8() })
+    g.len += 1
+}
+
+/// Leaves out gene `i`. What grew on it grows on what it grew on. The last cell stays.
+priv fn Genome.drop(mut g: Genome, i: u64) {
+    if g.len < 2 { return }
+    let below = g.plan.at(i).on
+    for k in i..g.len.to_u64() - 1 {
+        let next = g.plan.at(k + 1)
+        if next.on.to_u64() == i { next.on = below } else if next.on.to_u64() > i { next.on -= 1 }
+        if k == 0 { next.on = 0 }
+        g.plan.set(k, next)
+    }
+    g.len -= 1
+}
+
+/// Copies a cell and all that grows on it to another place: how a body comes to have many limbs of
+/// one kind.
+priv fn Genome.double(mut g: Genome, mut r: std.rand.Rng) {
+    let n = g.len.to_u64()
+    let from = r.below(n)
+    let to = r.below(n).to_u8()
+    let new = [255u8; 21]
+    for i in from..n {
+        let gene = g.plan.at(i)
+        let on = if i == from { to } else { new[gene.on.to_u64()] }
+        if on == 255 || g.len.to_u64() == CELLS { continue }
+        if i == from { gene.side = r.below(6).to_u8() }
+        gene.on = on
+        new[i] = g.len
+        g.plan.set(g.len.to_u64(), gene)
+        g.len += 1
+    }
+}
+
+/// A taste, made ready for asking often.
+@derive(Copy, sanguine.Component)
+pub struct Palate { pub taste: Colour = Colour {}, priv steep: u32 = 0, priv most: u32 = 0 }
+
+pub fn Genome.palate(g: Genome) -> Palate {
+    let width = g.breadth.to_u32() / 4 + 16
+    Palate { taste: g.taste, steep: (64 << 14) / (width * width), most: 24 * 256 / (width + 8) }
+}
+
+/// How well something of colour `c` fits, 0 to 256: a bell around the taste that ends at four widths.
+@inline
+pub fn Palate.fits(p: Palate, c: Colour) -> u32 {
+    let far = apart(p.taste, c).to_u64() * p.steep.to_u64() >> 14
+    if far >= 1024 { return 0 }
+    let near = 1024 - far.to_u32()
+    let two = near * near >> 10
+    let four = two * two >> 10
+    (four * four >> 10) * p.most >> 10
+}
+
+/// The square of the distance between two colours.
+@inline
+pub fn apart(a: Colour, b: Colour) -> u32 {
+    let r = a.r.to_i32() - b.r.to_i32()
+    let g = a.g.to_i32() - b.g.to_i32()
+    let l = a.b.to_i32() - b.b.to_i32()
+    (r * r + g * g + l * l).to_u32()
+}
+
+/// How different two creatures are, in body, colours and temperament.
+pub fn Genome.apart(a: Genome, b: Genome) -> u32 {
+    let plan: u32 = 0
+    for i in 0..std.num.max(a.len, b.len).to_u64() {
+        if i >= a.len.to_u64() || i >= b.len.to_u64() { plan += 3; continue }
+        let (p, q) = (a.plan.at(i), b.plan.at(i))
+        if p.tissue != q.tissue { plan += 2 }
+        if p.on != q.on || p.side != q.side { plan += 1 }
+    }
+    primordia.apart(a.flesh, b.flesh) / 400 + primordia.apart(a.taste, b.taste) / 200 + plan * 4
+}

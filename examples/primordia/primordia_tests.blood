@@ -1,0 +1,103 @@
+/// What stays true whatever evolves.
+namespace primordia.tests
+
+/// A world with creatures that can live, so that no test has to wait for one: most live on light, and
+/// some have a taste for those.
+fn eden(seed: u64) -> sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input> {
+    let s = primordia.world(seed)
+    let r = std.rand.seeded(seed)
+    let food = primordia.Genome.chance(mut r).flesh
+    let made: u64 = 0
+    while made < 80 {
+        let g = primordia.Genome.chance(mut r)
+        if !(g.plan.tissue_at(0) is .Mouth) { continue }
+        g.thrift = 20
+        g.gift = 60
+        if made % 4 == 0 { g.taste = food } else { g.taste = primordia.SUNLIGHT; g.flesh = food }
+        if primordia.place(mut s, g, primordia.cell(1 + r.below(126), 40 + r.below(16), 1 + r.below(126)), 3000) { made += 1 }
+    }
+    s
+}
+
+fn run(mut s: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>, ticks: u64) {
+    for _ in 0..ticks { s.step { mut s => primordia.tick(mut s) } }
+}
+
+test "nothing is made from nothing, and nothing is lost" {
+    let (births, d) = (0u64, primordia.Deaths {})
+    for seed in 1u64..4 {
+        let s = eden(seed)
+        let matter = primordia.matter(s)
+        for i in 0..10 {
+            if i == 8 { s.input = primordia.Input { x: 60, z: 60, rock: 250 } }
+            run(mut s, 100)
+            assert primordia.matter(s) == matter
+            assert primordia.energy(s) == s.res.earth.came - s.res.earth.left
+            assert primordia.sound(s)
+        }
+        births += s.res.births
+        d.bite += s.res.deaths.bite
+        d.wear += s.res.deaths.wear
+        d.rock += s.res.deaths.rock
+    }
+    // It all means little if hardly anything happened.
+    assert births > 500 && d.bite > 0 && d.wear > 30 && d.rock > 10
+}
+
+test "the same seed gives the same history, also from a saved world" {
+    let a = eden(5)
+    let b = eden(5)
+    run(mut a, 600)
+    run(mut b, 300)
+    let c: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input> = sanguine.load(1, sanguine.save(1, b))?
+    run(mut b, 300)
+    run(mut c, 300)
+    assert sanguine.fingerprint(a) == sanguine.fingerprint(b)
+    assert sanguine.fingerprint(a) == sanguine.fingerprint(c)
+    assert differ(a, eden(6))
+}
+
+fn differ(a: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>, b: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>) -> bool {
+    sanguine.fingerprint(a) != sanguine.fingerprint(b)
+}
+
+test "however often it is copied, a genome stays one" {
+    let r = std.rand.seeded(3)
+    for _ in 0..200 {
+        let g = primordia.Genome.chance(mut r)
+        g.change = 255
+        for _ in 0..200 {
+            g = g.copied(mut r)
+            let n = g.len.to_u64()
+            assert n >= 1 && n <= primordia.CELLS
+            for k in 1..n { assert g.plan.on_at(k) < k && g.plan.side_at(k) < 6 }
+        }
+        // No two cells of a body are in one place, and each touches the one it grows on.
+        let f = primordia.Form.of(g)
+        for k in 1..g.len.to_u64() {
+            if (f.able >> k.to_u32()) & 1 == 0 { continue }
+            assert primordia.SIDES[g.plan.side_at(k)] == f.off[k] - f.off[g.plan.on_at(k)]
+            for j in 0..k { assert (f.able >> j.to_u32()) & 1 == 0 || f.off[j] != f.off[k] }
+        }
+    }
+}
+
+test "a taste fits its own colour best, and a narrow one better than a wide one" {
+    let r = std.rand.seeded(4)
+    for _ in 0..500 {
+        let g = primordia.Genome.chance(mut r)
+        let p = g.palate()
+        let own = p.fits(g.taste)
+        for _ in 0..50 { assert p.fits(primordia.Genome.chance(mut r).flesh) <= own }
+        if g.breadth < 255 { g.breadth += 1; assert g.palate().fits(g.taste) <= own }
+    }
+}
+
+test "without mistakes in copying there is nobody new" {
+    let s = eden(7)
+    s.res.mutates = false
+    let kinds = s.res.kinds.len()
+    run(mut s, 1500)
+    assert s.res.births > 500
+    assert s.res.kinds.len() - kinds <= s.res.sparks
+}
