@@ -1,0 +1,184 @@
+/// Where two bodies touch, and where a ray meets one. Every shape but the plane is a box grown by
+/// a radius, so one formula covers every pair.
+namespace sanguine
+
+/// The way from one surface to another: `normal` is the unit direction from `a` to `b`, `size`
+/// the distance along it, below zero when they overlap.
+@derive(Copy)
+priv struct Gap { normal: Vec3, size: f32 }
+
+@inline
+priv fn sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+@inline
+priv fn positive(x: f32) -> f32 { if x > 0.0 { x } else { 0.0 } }
+
+/// The gap from `a` to `b` if `b`'s middle were `by` away from `a`'s.
+priv fn body_gap(a: Item, b: Item, by: Vec3) -> Gap {
+    if a.plane { return flipped(body_gap(b, a, by.neg())) }
+    if b.plane {
+        let reach = a.solid.dot(b.solid.abs()) + a.round
+        return Gap { normal: b.solid.neg(), size: -by.dot(b.solid) - reach }
+    }
+    let round = a.round + b.round
+    let apart = by.abs().sub(a.solid.add(b.solid))
+    if round > 0.0 {
+        let out = vec3(positive(apart.x), positive(apart.y), positive(apart.z))
+        let n = out.len_sq()
+        if n > 1e-12 {
+            let len = n.sqrt()
+            let k = 1.0 / len
+            let normal = vec3(out.x * sign(by.x) * k, out.y * sign(by.y) * k, out.z * sign(by.z) * k)
+            return Gap { normal, size: len - round }
+        }
+    }
+    // Two boxes, or a ball's middle inside the other body: the axis they overlap least along.
+    if apart.y >= apart.x && apart.y >= apart.z {
+        return Gap { normal: vec3(0.0, sign(by.y), 0.0), size: apart.y - round }
+    }
+    if apart.x >= apart.z { return Gap { normal: vec3(sign(by.x), 0.0, 0.0), size: apart.x - round } }
+    Gap { normal: vec3(0.0, 0.0, sign(by.z)), size: apart.z - round }
+}
+
+@inline
+priv fn flipped(g: Gap) -> Gap { Gap { normal: g.normal.neg(), size: g.size } }
+
+/// From the middle of a body to the nearest point of its surface.
+@inline
+priv fn thickness(it: Item) -> f32 { smallest(it.solid) + it.round }
+
+/// The least overlap worth stopping for: a centimetre, less for small bodies.
+priv fn sliver(a: Item, b: Item) -> f32 {
+    let small = if thickness(a) < thickness(b) { thickness(a) } else { thickness(b) }
+    if small < 0.04 { small * 0.25 } else { 0.01 }
+}
+
+/// The smallest gap on the straight way from `by` to `by + way`. The gap of two convex shapes
+/// falls and then rises, so halving finds it.
+priv fn least_gap(a: Item, b: Item, by: Vec3, way: Vec3) -> Gap {
+    let from: f32 = 0.0
+    let to: f32 = 1.0
+    for _ in 0..20 {
+        let t = (from + to) * 0.5
+        if body_gap(a, b, by.add_scaled(way, t)).normal.dot(way) < 0.0 { from = t } else { to = t }
+    }
+    body_gap(a, b, by.add_scaled(way, to))
+}
+
+/// Whether two boxes meet along `normal` with no more than a sliver of their edges, and overlap no
+/// deeper anywhere on the rest of the way. Such a contact is left out, or a box sliding over a
+/// floor of boxes would trip at every seam.
+priv fn clips(a: Item, b: Item, by: Vec3, way: Vec3, normal: Vec3) -> bool {
+    if a.round + b.round > 0.0 || a.plane || b.plane { return false }
+    let apart = by.abs().sub(a.solid.add(b.solid))
+    let edge = -sliver(a, b)
+    ((normal.x == 0.0 && apart.x > edge) || (normal.y == 0.0 && apart.y > edge) || (normal.z == 0.0 && apart.z > edge))
+        && least_gap(a, b, by, way).size > edge
+}
+
+/// Whether a ball will pass over an edge and hardly touch it. The solver puts a plane in the place
+/// of the edge, which the ball would bump into: so the contact goes if the two would sink more
+/// than twice as far into that plane as they will into each other.
+priv fn glides(a: Item, b: Item, by: Vec3, way: Vec3, g: Gap) -> bool {
+    let after = g.size + way.dot(g.normal)
+    let now = if g.size < 0.0 { g.size } else { 0.0 }
+    if after > now - 0.001 || a.plane || b.plane { return false }
+    let least = least_gap(a, b, by, way).size
+    least > -sliver(a, b) && least > 0.5 * (now + after)
+}
+
+/// The contact two bodies need for the next `dt` seconds: now if they are within the margin, or
+/// where they will first touch if they are fast enough to get there.
+priv fn body_meet(a: Item, b: Item, dt: f32) -> Option<Gap> {
+    let by = b.at.sub(a.at)
+    let way = b.vel.sub(a.vel).scale(dt)
+    let g = body_gap(a, b, by)
+    if a.sensor || b.sensor {
+        // It pushes nothing, so every real overlap counts, however slight, and nothing else does.
+        let least = if g.size < 0.0 { g } else { least_gap(a, b, by, way) }
+        return if least.size < 0.0 { .Some(least) } else { .None }
+    }
+    if g.size < MARGIN || a.plane || b.plane {
+        if g.size >= positive(-way.dot(g.normal)) + MARGIN { return .None }
+        if clips(a, b, by, way, g.normal) { return .None }
+        return if a.round + b.round > 0.0 && glides(a, b, by, way.scale(2.0), g) { .None } else { .Some(g) }
+    }
+    // Walk up to the first touch. The gap is never larger than the true distance, so this cannot
+    // step past it.
+    let far = way.len()
+    let t: f32 = 0.0
+    for _ in 0..64 {
+        t += g.size / far
+        if !(t < 1.0) { return .None }
+        g = body_gap(a, b, by.add_scaled(way, t))
+        if g.size < 0.001 { break }
+    }
+    let closing = -way.dot(g.normal)
+    let touch = Gap { normal: g.normal, size: g.size + closing * t }
+    // A glancing touch is left to the next tick, which sees the true surface instead of this one
+    // plane, unless it would go deep.
+    let a_is_smaller = largest(a.solid) + a.round < largest(b.solid) + b.round
+    let size = if a_is_smaller { thickness(a) } else { thickness(b) }
+    if closing < 0.2 * far && closing * (1.0 - t) < 0.25 * size { return .None }
+    if clips(a, b, by.add_scaled(way, t), way.scale(1.0 - t), g.normal) { return .None }
+    .Some(touch)
+}
+
+/// The middle of where `a` and `b` touch, relative to `a`'s position. If they are apart it is still
+/// on one of them, towards the other.
+priv fn touch_point(a: Item, b: Item, normal: Vec3) -> Vec3 {
+    if a.round > 0.0 { return normal.scale(a.round) }
+    let by = b.at.sub(a.at)
+    if b.round > 0.0 { return by.add_scaled(normal, -b.round) }
+    if b.plane { return corner(a.solid, normal) }
+    if a.plane { return by.add(corner(b.solid, normal.neg())) }
+    let middle = a.solid.neg().max(by.sub(b.solid)).add(a.solid.min(by.add(b.solid))).scale(0.5)
+    middle.max(a.solid.neg()).min(a.solid)
+}
+
+/// Where a box is touched by a plane in the direction of `normal`: at a corner, or in the middle of
+/// an edge or a face.
+priv fn corner(half: Vec3, normal: Vec3) -> Vec3 {
+    vec3(to_side(half.x, normal.x), to_side(half.y, normal.y), to_side(half.z, normal.z))
+}
+
+priv fn to_side(half: f32, normal: f32) -> f32 { if normal.abs() < 1e-3 { 0.0 } else { half * sign(normal) } }
+
+/// Where the ray from `from` along the unit vector `dir` enters a body: the distance and the
+/// surface's normal there. Nothing if it starts inside.
+priv fn body_ray(it: Item, from: Vec3, dir: Vec3) -> Option<Gap> {
+    let to = it.at.sub(from)
+    if it.plane {
+        let toward = dir.dot(it.solid)
+        let depth = to.dot(it.solid)
+        return if toward < 0.0 && depth <= 0.0 { .Some(Gap { normal: it.solid, size: depth / toward }) } else { .None }
+    }
+    if it.round > 0.0 {
+        let along = to.dot(dir)
+        let aside = to.add_scaled(dir, -along)
+        let deep = it.round * it.round - aside.len_sq()
+        if deep < 0.0 || along < 0.0 || to.len_sq() < it.round * it.round { return .None }
+        let t = positive(along - deep.sqrt())
+        return .Some(Gap { normal: dir.scale(t).sub(to).unit_or(dir.neg()), size: t })
+    }
+    // In through the last of the three pairs of faces to be entered, unless it left one before.
+    let enter: f32 = -1.0
+    let leave = std.f32.INFINITY
+    let normal = Vec3 {}
+    for (d, v, half, axis) in [
+        (to.x, dir.x, it.solid.x, vec3(1.0, 0.0, 0.0)),
+        (to.y, dir.y, it.solid.y, vec3(0.0, 1.0, 0.0)),
+        (to.z, dir.z, it.solid.z, vec3(0.0, 0.0, 1.0)),
+    ] {
+        if v == 0.0 {
+            if d.abs() > half { return .None }
+            continue
+        }
+        let k = 1.0 / v
+        let near = if v > 0.0 { (d - half) * k } else { (d + half) * k }
+        let far = if v > 0.0 { (d + half) * k } else { (d - half) * k }
+        if near > enter { enter = near; normal = axis.scale(-sign(v)) }
+        if far < leave { leave = far }
+    }
+    if enter < 0.0 || enter > leave { .None } else { .Some(Gap { normal, size: enter }) }
+}

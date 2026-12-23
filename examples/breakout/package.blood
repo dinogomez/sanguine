@@ -1,0 +1,7 @@
+/// `breakout`: a whole game with physics, sparks and rules, played by an agent in its test.
+Package {
+    name: "breakout"
+    entry: "breakout.main"
+    test_caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine" }, Dep { name: "serve", caps: [.Stdio, .Fs, .Env, .Scheduler] }]
+}

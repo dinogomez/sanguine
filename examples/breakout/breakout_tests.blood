@@ -1,0 +1,50 @@
+namespace breakout.tests
+
+/// Keeps the paddle under the ball, a little off its middle so as to send it to the leftmost brick.
+fn aim(s: sanguine.Sim<breakout.Parts, breakout.Court, breakout.Input>) -> f32 {
+    let c = breakout.Parts.bits()
+    let (ball, paddle, brick) = (0.0f32, 0.0f32, 8.0f32)
+    s.world.scan(c.role | c.pos) { t, ids =>
+        for i in 0..ids.len() {
+            let x = t.pos[i].x
+            match t.role[i] {
+                .Ball => ball = x,
+                .Paddle => paddle = x,
+                .Brick { points: _ } => brick = brick.min(x),
+                .Wall => {}
+            }
+        }
+    }
+    (ball + ((ball - brick) * 0.12).clamp(-1.3, 1.3) - paddle) * 4.0
+}
+
+test "a bot that aims wins, and a game saved half way ends the same" {
+    provide { std.tasks.PoolTasks } {
+        let s = sanguine.Sim.new<breakout.Parts, breakout.Court, breakout.Input>(4)
+        breakout.setup(mut s)
+        let saved: Vec<u8> = []
+        while s.res.stage is .Playing && s.tick < 10_000 {
+            if s.tick == 1500 { saved = sanguine.save(1, s) }
+            s.input.push = aim(s)
+            s.step { mut s => breakout.tick(mut s) }
+        }
+        assert s.res.stage is .Won && s.res.score == 1000 && s.res.drops == 0
+        let again: sanguine.Sim<breakout.Parts, breakout.Court, breakout.Input> = sanguine.load(1, saved)?
+        assert again.tick == 1500
+        while again.res.stage is .Playing {
+            again.input.push = aim(again)
+            again.step { mut s => breakout.tick(mut s) }
+        }
+        assert again.tick == s.tick && sanguine.fingerprint(again) == sanguine.fingerprint(s)
+    }
+}
+
+test "a player who does nothing loses after three balls" {
+    provide { std.tasks.PoolTasks } {
+        let s = sanguine.Sim.new<breakout.Parts, breakout.Court, breakout.Input>(2)
+        breakout.setup(mut s)
+        s.input.push = -1.0
+        while s.res.stage is .Playing && s.tick < 10_000 { s.step { mut s => breakout.tick(mut s) } }
+        assert s.res.stage is .Lost && s.res.drops == 3
+    }
+}

@@ -1,0 +1,587 @@
+/// The solver: soft contacts, solved in small substeps ("TGS soft", as in Box2D 3).
+///
+/// The grid is cut into slabs of whole layers. A slab's bodies touch only bodies in their own and
+/// the next slab, so slabs can be solved two at a time in parallel: first 1-2, 3-4, .., then 2-3,
+/// 4-5, ... Where the cuts fall depends on the bodies alone, never on the number of threads.
+namespace sanguine
+
+/// Bodies in a slab before the next one starts.
+priv const SLAB: u64 = 512
+/// Contacts between movable bodies a slab makes room for, per body. Only a crowd on one spot has
+/// more; without a limit every pair of it would cost time and memory.
+priv const CROWDED: u64 = 64
+/// Below this many bodies one thread is faster than waking the others.
+priv const PARALLEL_FROM: u64 = 1024
+
+/// A body while it is being solved.
+@derive(Copy)
+priv struct Mover {
+    vel: Vec3 = Vec3 {}, im: f32 = 0.0,
+    /// How far it has come since the tick began.
+    moved: Vec3 = Vec3 {},
+    /// The sum of its contacts' impulses in this substep: the next one starts from them.
+    pushed: Vec3 = Vec3 {},
+}
+
+/// A contact while it is being solved. `a` and `b` index the movers of the slabs at hand.
+@derive(Copy)
+priv struct Touch {
+    a: u32, b: u32, normal: Vec3, gap: f32,
+    /// The mass a push has to move: 0 for a sensor, which so never pushes.
+    mass: f32,
+    friction: f32, bounce: f32,
+    /// Speed along the normal when the tick began, negative when closing.
+    speed: f32,
+    /// How deep the pair may be in each other after the tick, if one of them is immovable.
+    most: f32,
+    push: f32 = 0.0, drag: Vec3 = Vec3 {}, total: f32 = 0.0,
+}
+
+/// The two items a contact is about, kept away from the hot data.
+@derive(Copy)
+priv struct About { a: u32, b: u32, sensor: bool }
+
+priv struct Touches { hot: Vec<Touch> = [], about: Vec<About> = [] }
+
+/// The lists of a slab, by where the other body is: here, in the next slab, among the large bodies
+/// that nothing can push, or among those that can be.
+priv const HERE: u64 = 0
+priv const NEXT: u64 = 1
+priv const FIXED: u64 = 2
+priv const LOOSE: u64 = 3
+
+priv struct Slab {
+    /// Its first body in `Bodies.sorted`, and its cells: none for the large bodies.
+    first: u64 = 0, first_cell: u64 = 0, cells: u64 = 0,
+    movers: Vec<Mover> = [],
+    lists: [Touches; 4] = [Touches {}, Touches {}, Touches {}, Touches {}],
+}
+
+priv fn Mover.of(it: Item) -> Mover { Mover { vel: it.vel, im: it.im } }
+
+/// Slab 0 holds the large bodies, the others the grid from its first layer to its last.
+priv fn cut_slabs(b: Bodies) -> Vec<Slab> {
+    let slabs: Vec<Slab> = [Slab { movers: [Mover.of(b.items[who]) for who in b.large.who] }]
+    let major = b.grid.order[2]
+    let layer = 1u64 << b.grid.shift[major].to_u64()
+    let layers = b.grid.mask[major].to_u64() + 1
+    let first: u64 = 0
+    let first_cell: u64 = 0
+    for k in 1..layers + 1 {
+        let end = b.start[k * layer].to_u64()
+        if end - first < SLAB && k < layers || end == first { continue }
+        let movers: Vec<Mover> = Vec.with_capacity(end - first)
+        for i in first..end { movers.push(Mover.of(b.items[b.sorted.who[i]])) }
+        slabs.push(Slab { first, first_cell, cells: k * layer - first_cell, movers: move movers })
+        first = end
+        first_cell = k * layer
+    }
+    slabs
+}
+
+/// Whether each is on a layer the other can touch.
+@inline
+priv fn can_touch(p: Item, q: Item) -> bool { p.layer & q.hits != 0 && q.layer & p.hits != 0 }
+
+/// Adds the contact between two bodies to a list, if they have one.
+priv fn Touches.meet(mut to: Touches, p: Item, q: Item, ia: u32, ib: u32, la: u64, lb: u64, dt: f32) {
+    if p.im + q.im == 0.0 || p.id == q.id || !can_touch(p, q) { return }
+    let .Some(g) = body_meet(p, q, dt) else { return }
+    let sensor = p.sensor || q.sensor
+    to.hot.push(Touch {
+        a: la.to_u32(), b: lb.to_u32(), normal: g.normal, gap: g.size,
+        mass: if sensor { 0.0 } else { 1.0 / (p.im + q.im) },
+        friction: (p.friction * q.friction).sqrt(), bounce: if p.bounce > q.bounce { p.bounce } else { q.bounce },
+        speed: q.vel.sub(p.vel).dot(g.normal), most: 0.25 * (if p.im == 0.0 { thickness(q) } else { thickness(p) }),
+    })
+    to.about.push(About { a: ia, b: ib, sensor })
+}
+
+/// Finds every contact whose first body is in this slab.
+priv fn Slab.find(mut s: Slab, b: Bodies, dt: f32) {
+    if s.cells == 0 {
+        for i in 0..b.loose { s.scan_large(b, i, i + 1, b.large.who.len(), dt) }
+        return
+    }
+    for c in s.first_cell..s.first_cell + s.cells {
+        let from = b.start[c].to_u64()
+        let to = b.start[c + 1].to_u64()
+        if from == to { continue }
+        let runs = Runs.around(b.grid, b.start, c.to_u32())
+        for i in from..to {
+            // Two that cannot be pushed never touch, and a level may be made of thousands.
+            let others = if s.movers[i - s.first].im > 0.0 { b.large.who.len() } else { b.loose }
+            s.scan_large(b, i - s.first, 0, others, dt)
+            s.scan(b, i, i + 1, to, dt)
+            for k in 0..runs.n { s.scan(b, i, runs.at[k].0.to_u64(), runs.at[k].1.to_u64(), dt) }
+        }
+    }
+}
+
+/// Runs of neighbours in `Bodies.sorted`.
+priv struct Runs { at: [(u32, u32); 13], n: u64 = 0 }
+
+/// The bodies in half of the 26 cells around `c`, so that each pair is found once: the next cell
+/// in the row, and four rows of three.
+priv fn Runs.around(g: BodyGrid, start: [u32], c: u32) -> Runs {
+    let row = g.mask[g.order[0]]
+    let mid = g.mask[g.order[1]] << g.shift[g.order[1]]
+    let major = g.mask[g.order[2]] << g.shift[g.order[2]]
+    let mid_one = 1u32 << g.shift[g.order[1]]
+    let on = wrapped(c, major, 1u32 << g.shift[g.order[2]])
+    let runs = Runs { at: [(0, 0); 13] }
+    runs.add(start, wrapped(c, row, 1), 1)
+    let x = c & row
+    for r in [wrapped(c, mid, mid_one), wrapped(on, mid, 0u32.wrapping_sub(mid_one)), on, wrapped(on, mid, mid_one)] {
+        if x > 0 && x < row { runs.add(start, r - 1, 3); continue }
+        for d in [0xFFFF_FFFFu32, 0u32, 1u32] { runs.add(start, wrapped(r, row, d), 1) }
+    }
+    runs
+}
+
+@inline
+priv fn Runs.add(mut r: Runs, start: [u32], c: u32, cells: u32) {
+    if start[c] == start[c + cells] { return }
+    r.at[r.n] = (start[c], start[c + cells])
+    r.n += 1
+}
+
+/// Cell `c` moved by `by` along the axis whose bits are `field`, around the end if need be.
+@inline
+priv fn wrapped(c: u32, field: u32, by: u32) -> u32 { (c & ~field) | (c.wrapping_add(by) & field) }
+
+/// Meets mover `la` of this slab with some of the large bodies.
+priv fn Slab.scan_large(mut s: Slab, b: Bodies, la: u64, from: u64, to: u64, dt: f32) {
+    let box = if s.cells == 0 { b.large.boxes[la] } else { b.sorted.boxes[s.first + la] }
+    let who = s.who(b, la)
+    for j in from..to {
+        if !boxes_meet(box, b.large.boxes[j]) { continue }
+        let other = b.large.who[j]
+        let kind = if s.cells == 0 { HERE } else if j < b.loose { LOOSE } else { FIXED }
+        s.lists[kind].meet(b.items[who], b.items[other], who, other, la, j, dt)
+    }
+}
+
+/// Meets body `i` of the grid with a run of others.
+priv fn Slab.scan(mut s: Slab, b: Bodies, i: u64, from: u64, to: u64, dt: f32) {
+    let box = b.sorted.boxes[i]
+    let full = s.lists[HERE].hot.len() + s.lists[NEXT].hot.len() > CROWDED * (s.movers.len() + 1024)
+    for j in from..to {
+        if !boxes_meet(box, b.sorted.boxes[j]) { continue }
+        let end = s.first + s.movers.len()
+        // Beyond this slab is the next one or, around the end of the grid, the first one.
+        let (list, lb) = if j >= end { (NEXT, j - end) } else if j < s.first { (NEXT, j) } else { (HERE, j - s.first) }
+        let (p, q) = (b.sorted.who[i], b.sorted.who[j])
+        if full && b.items[p].im > 0.0 && b.items[q].im > 0.0 { continue }
+        s.lists[list].meet(b.items[p], b.items[q], p, q, i - s.first, lb, dt)
+    }
+}
+
+/// The numbers of one substep.
+@derive(Copy)
+priv struct Pace {
+    h: f32, per_h: f32, pull: Vec3, soft: Spring, hard: Spring,
+    /// Hits slower than this do not bounce.
+    calm: f32,
+}
+
+/// How firmly an overlap is pushed out: a damped spring that no step size can make explode.
+@derive(Copy)
+priv struct Spring { rate: f32, firm: f32, slack: f32 }
+
+priv fn Spring.of(hertz: f32, h: f32) -> Spring {
+    let w = std.f32.TAU * hertz
+    let a = 20.0 + h * w
+    let k = h * w * a
+    Spring { rate: w / a, firm: k / (1.0 + k), slack: 1.0 / (1.0 + k) }
+}
+
+priv fn Pace.of(gravity: Vec3, dt: f32, substeps: u64) -> Pace {
+    let h = dt / substeps.to_f32()
+    let hertz = if h * 30.0 < 0.125 { 30.0f32 } else { 0.125 / h }
+    Pace {
+        h, per_h: 1.0 / h, pull: gravity.scale(h), soft: Spring.of(hertz, h), hard: Spring.of(2.0 * hertz, h),
+        calm: gravity.len() * 0.1,
+    }
+}
+
+@inline
+priv fn shove(mut a: Mover, mut b: Mover, p: Vec3) {
+    a.vel = a.vel.add_scaled(p, -a.im)
+    b.vel = b.vel.add_scaled(p, b.im)
+}
+
+/// One thing to do with every contact. A trait and not a closure, so that each loop over
+/// contacts is compiled for its rule: that halves the time.
+priv trait Rule { fn apply(r: Self, mut a: Mover, mut b: Mover, mut c: Touch) }
+
+/// Remembers what a contact ended a substep with, for both bodies' next one.
+@derive(Copy)
+priv struct Keep {}
+
+impl Rule for Keep {
+    @inline(always)
+    fn apply(r: Keep, mut a: Mover, mut b: Mover, mut c: Touch) {
+        let p = c.drag.add_scaled(c.normal, c.push)
+        a.pushed = a.pushed.sub(p)
+        b.pushed = b.pushed.add(p)
+    }
+}
+
+/// Stops the two from closing faster than their gap allows, and drives an overlap apart.
+@derive(Copy)
+priv struct Press { p: Pace }
+
+impl Rule for Press {
+    @inline(always)
+    fn apply(r: Press, mut a: Mover, mut b: Mover, mut c: Touch) {
+        let gap = c.gap + b.moved.sub(a.moved).dot(c.normal)
+        let speed = b.vel.sub(a.vel).dot(c.normal)
+        let old = c.push
+        if gap > 0.0 {
+            c.push = positive(old - c.mass * (speed + gap * r.p.per_h))
+        } else {
+            let s = if a.im == 0.0 || b.im == 0.0 { r.p.hard } else { r.p.soft }
+            let out = s.firm * s.rate * gap
+            let most = if out < -3.0 { -3.0f32 } else { out }
+            c.push = positive(old - c.mass * (s.firm * speed + most) - s.slack * old)
+        }
+        shove(mut a, mut b, c.normal.scale(c.push - old))
+    }
+}
+
+/// Takes out the speed that pressing an overlap apart put in, then rubs.
+@derive(Copy)
+priv struct Relax { p: Pace }
+
+impl Rule for Relax {
+    @inline(always)
+    fn apply(r: Relax, mut a: Mover, mut b: Mover, mut c: Touch) {
+        let gap = c.gap + b.moved.sub(a.moved).dot(c.normal)
+        let speed = b.vel.sub(a.vel).dot(c.normal)
+        let old = c.push
+        c.push = positive(old - c.mass * (speed + positive(gap) * r.p.per_h))
+        c.total += c.push
+        shove(mut a, mut b, c.normal.scale(c.push - old))
+        let v = b.vel.sub(a.vel)
+        let slip = v.add_scaled(c.normal, -v.dot(c.normal))
+        let want = c.drag.add_scaled(slip, -c.mass)
+        let most = c.friction * c.push
+        let n = want.len_sq()
+        let drag = if n > most * most { want.scale(most / n.sqrt()) } else { want }
+        shove(mut a, mut b, drag.sub(c.drag))
+        c.drag = drag
+        Rule.apply(Keep {}, mut a, mut b, mut c)
+    }
+}
+
+/// Ends the tick: two bodies get back a part of the speed they hit each other with, and what was
+/// squeezed too deep into something immovable is lifted out of it.
+@derive(Copy)
+priv struct Finish { calm: f32 }
+
+impl Rule for Finish {
+    @inline(always)
+    fn apply(r: Finish, mut a: Mover, mut b: Mover, mut c: Touch) {
+        if c.total == 0.0 { return }
+        if a.im == 0.0 || b.im == 0.0 {
+            let came = -b.moved.sub(a.moved).dot(c.normal)
+            let deep = came - c.gap - c.most
+            let out = c.normal.scale(positive(if deep < came { deep } else { came }))
+            if a.im == 0.0 { b.moved = b.moved.add(out) } else { a.moved = a.moved.sub(out) }
+        }
+        if c.bounce == 0.0 || c.speed >= -r.calm { return }
+        let speed = b.vel.sub(a.vel).dot(c.normal)
+        let old = c.push
+        c.push = positive(old - c.mass * (speed + c.bounce * c.speed))
+        c.total += c.push - old
+        shove(mut a, mut b, c.normal.scale(c.push - old))
+    }
+}
+
+/// Applies `r` to contacts between bodies of one slab.
+priv fn apply_within<R: Rule>(mut touches: [Touch], mut movers: [Mover], r: R) {
+    for c in mut touches {
+        let a = movers[c.a]
+        let b = movers[c.b]
+        Rule.apply(r, mut a, mut b, mut c)
+        movers[c.a] = a
+        movers[c.b] = b
+    }
+}
+
+/// Applies `r` to contacts with bodies kept elsewhere.
+priv fn apply_across<R: Rule>(mut touches: [Touch], mut movers: [Mover], mut others: [Mover], r: R) {
+    for c in mut touches {
+        let a = movers[c.a]
+        let b = others[c.b]
+        Rule.apply(r, mut a, mut b, mut c)
+        movers[c.a] = a
+        others[c.b] = b
+    }
+}
+
+/// Applies `r` to contacts with bodies that nothing can push.
+priv fn apply_against<R: Rule>(mut touches: [Touch], mut movers: [Mover], fixed: [Mover], r: R) {
+    for c in mut touches {
+        let a = movers[c.a]
+        let b = fixed[c.b]
+        Rule.apply(r, mut a, mut b, mut c)
+        movers[c.a] = a
+    }
+}
+
+priv fn Slab.within<R: Rule>(mut s: Slab, r: R) { apply_within(mut s.lists[HERE].hot, mut s.movers, r) }
+
+priv fn Slab.across<R: Rule>(mut s: Slab, list: u64, mut others: [Mover], r: R) {
+    apply_across(mut s.lists[list].hot, mut s.movers, mut others, r)
+}
+
+priv fn Slab.against<R: Rule>(mut s: Slab, fixed: [Mover], r: R) {
+    apply_against(mut s.lists[FIXED].hot, mut s.movers, fixed, r)
+}
+
+/// Everything two neighbouring slabs can solve without the others.
+priv fn sweep_even<R: Rule>(mut two: [Slab], large: [Mover], r: R) {
+    for s in mut two { s.within(r) }
+    sweep_odd(mut two, r)
+    for s in mut two { s.against(large, r) }
+}
+
+/// The contacts across the cut between two slabs.
+priv fn sweep_odd<R: Rule>(mut two: [Slab], r: R) {
+    if two.len() == 2 { sweep_cut(mut two, 0, 1, r) }
+}
+
+/// The contacts from one slab to another.
+priv fn sweep_cut<R: Rule>(mut slabs: [Slab], from: u64, to: u64, r: R) {
+    let others = std.mem.take(mut slabs[to].movers)
+    slabs[from].across(NEXT, mut others, r)
+    slabs[to].movers = move others
+}
+
+/// Contacts no pair of slabs can solve on its own: with large bodies that can be pushed, and
+/// around the end of the grid, from the last slab to the first.
+priv fn sweep_loose<R: Rule>(mut slabs: [Slab], mut large: Slab, r: R) {
+    large.within(r)
+    for s in mut slabs { s.across(LOOSE, mut large.movers, r) }
+    if slabs.len() > 2 { sweep_cut(mut slabs, slabs.len() - 1, 1, r) }
+}
+
+/// Calls `f` with the slabs two by two, on every core if `wide`.
+priv fn in_pairs(mut slabs: [Slab], wide: bool, f: |u64, mut [Slab]| -> () from {}) needs { std.tasks.Tasks } {
+    if wide { std.tasks.par_for_chunks_mut(mut slabs, 2, f); return }
+    let at: u64 = 0
+    while at < slabs.len() {
+        let end = std.num.min(at + 2, slabs.len())
+        f(at / 2, mut slabs[at..end])
+        at = end
+    }
+}
+
+/// Starts a substep: gravity, and the pushes the last one ended with.
+priv fn begin_substep(mut movers: [Mover], p: Pace) {
+    for m in mut movers {
+        if m.im > 0.0 { m.vel = m.vel.add(p.pull).add_scaled(m.pushed, m.im) }
+        m.pushed = Vec3 {}
+    }
+}
+
+priv fn advance(mut movers: [Mover], h: f32) {
+    for m in mut movers { m.moved = m.moved.add_scaled(m.vel, h) }
+}
+
+/// Runs the substeps. Slab 0 is empty here, so that every other slab has a turn in both halves.
+priv fn run_substeps(mut slabs: [Slab], mut large: Slab, p: Pace, substeps: u64, wide: bool) needs { std.tasks.Tasks } {
+    in_pairs(mut slabs, wide) { _, mut two => sweep_even(mut two, large.movers, Keep {}) }
+    sweep_loose(mut slabs, mut large, Keep {})
+    in_pairs(mut slabs[1..], wide) { _, mut two => sweep_odd(mut two, Keep {}) }
+    begin_substep(mut large.movers, p)
+    for k in 0..substeps {
+        // Every contact of these slabs has been pressed and relaxed once this substep is over, so
+        // the next can begin at once.
+        in_pairs(mut slabs, wide) { _, mut two =>
+            if k > 0 { sweep_even(mut two, large.movers, Relax { p }) }
+            for s in mut two { begin_substep(mut s.movers, p) }
+            sweep_even(mut two, large.movers, Press { p })
+        }
+        sweep_loose(mut slabs, mut large, Press { p })
+        advance(mut large.movers, p.h)
+        in_pairs(mut slabs[1..], wide) { _, mut two =>
+            sweep_odd(mut two, Press { p })
+            for s in mut two { advance(mut s.movers, p.h) }
+            sweep_odd(mut two, Relax { p })
+        }
+        sweep_loose(mut slabs, mut large, Relax { p })
+        if k + 1 < substeps { begin_substep(mut large.movers, p) }
+    }
+    in_pairs(mut slabs, wide) { _, mut two =>
+        sweep_even(mut two, large.movers, Relax { p })
+        sweep_even(mut two, large.movers, Finish { calm: p.calm })
+    }
+    sweep_loose(mut slabs, mut large, Finish { calm: p.calm })
+    in_pairs(mut slabs[1..], wide) { _, mut two => sweep_odd(mut two, Finish { calm: p.calm }) }
+}
+
+/// Where a contact is kept: its two entities' slots as a sorting key, then slab, list and place.
+@derive(Copy)
+priv struct Ref { key: u64, slab: u32, list: u32, at: u64 }
+
+/// Every contact found, in entity order. No contact is listed twice, even if a body was added
+/// twice.
+priv fn contacts_in_order(slabs: [Slab], b: Bodies) -> Vec<Ref> {
+    let refs: Vec<Ref> = []
+    for k in 0..slabs.len() {
+        for l in 0..4u64 {
+            let about = slabs[k].lists[l].about.view_of()
+            refs.reserve(about.len())
+            for i in 0..about.len() {
+                let (p, q) = ordered(b.items[about[i].a].id, b.items[about[i].b].id)
+                let key = (p.index.to_u64() << 32) | q.index.to_u64()
+                refs.push(Ref { key, slab: k.to_u32(), list: l.to_u32(), at: i })
+            }
+        }
+    }
+    refs.sort_by_key { r => r.key }
+    refs.dedup_by { p, q => p.key == q.key }
+    refs
+}
+
+@inline
+priv fn ordered(p: Entity, q: Entity) -> (Entity, Entity) { if p.index < q.index { (p, q) } else { (q, p) } }
+
+/// Starts the new contact list from the old one: a contact that goes on picks up its pushes where
+/// they were, one that is gone is reported as ended.
+priv fn resume(mut slabs: [Slab], b: Bodies, refs: [Ref], old: Vec<Contact>) -> Vec<Contact> {
+    let next: Vec<Contact> = Vec.with_capacity(refs.len() + 16)
+    let o: u64 = 0
+    for r in refs {
+        let about = slabs[r.slab].lists[r.list].about[r.at]
+        let c = slabs[r.slab].lists[r.list].hot[r.at]
+        let (p, q) = ordered(b.items[about.a].id, b.items[about.b].id)
+        let turn: f32 = if b.items[about.a].id == p { 1.0 } else { -1.0 }
+        while o < old.len() && comes_before(old[o], p, q) { report_end(mut next, old[o]); o += 1 }
+        let normal = c.normal.scale(turn)
+        let now = Contact { a: p, b: q, phase: .Began, at: Vec3 {}, normal, impulse: 0.0, push: 0.0, drag: Vec3 {} }
+        if o < old.len() && old[o].a == p && old[o].b == q {
+            let was = old[o]
+            o += 1
+            if !(was.phase is .Ended) { now.phase = .Stays }
+            // What was read from a file may be anything; no push may ask for more than this.
+            let most = c.mass * MAX_SPEED
+            if now.phase is .Stays && was.normal.dot(normal) > 0.5 && was.push > 0.0 {
+                c.push = if was.push < most { was.push } else { most }
+                let along = capped(was.drag, c.friction * c.push).scale(turn)
+                c.drag = along.add_scaled(c.normal, -along.dot(c.normal))
+                slabs[r.slab].lists[r.list].hot[r.at] = c
+            }
+        }
+        next.push(now)
+    }
+    while o < old.len() { report_end(mut next, old[o]); o += 1 }
+    next
+}
+
+/// Reports the end of a contact, unless that was done last tick.
+priv fn report_end(mut next: Vec<Contact>, c: Contact) {
+    if !(c.phase is .Ended) { next.push(Contact { phase: .Ended, impulse: 0.0, push: 0.0, drag: Vec3 {}, ..c }) }
+}
+
+/// The item behind mover `i`.
+@inline
+priv fn Slab.who(s: Slab, b: Bodies, i: u64) -> u32 {
+    if s.cells == 0 { b.large.who[i] } else { b.sorted.who[s.first + i] }
+}
+
+/// Contacts were looked for where each body was going. One that was slowed or turned aside goes no
+/// further than the first immovable body on its new way, which then takes it along; the next tick
+/// sees the two touch.
+priv fn halt_strays(mut s: Slab, b: Bodies, dt: f32) {
+    for i in 0..s.movers.len() {
+        let moved = s.movers[i].moved
+        let who = s.who(b, i)
+        if !strays(b.items[who], moved, dt) { continue }
+        let path = Item { vel: moved.scale(1.0 / dt), ..b.items[who].clone() }
+        let free: f32 = 1.0
+        let taken = Vec3 {}
+        bodies_around(b, item_box(path, dt)) { wall =>
+            let k = free_way(path, b.items[wall], dt)
+            if k < free {
+                free = k
+                taken = b.items[wall].vel.scale(dt * (1.0 - k))
+            }
+        }
+        s.movers[i].moved = moved.scale(free).add(taken)
+    }
+}
+
+/// The part of its way a body can go before it meets `wall`: all of it if that is no wall, or if
+/// it ends no more than halfway into it.
+priv fn free_way(it: Item, wall: Item, dt: f32) -> f32 {
+    if wall.im > 0.0 || wall.sensor || it.sensor || !can_touch(it, wall) { return 1.0 }
+    let .Some(g) = body_meet(it, wall, dt) else { return 1.0 }
+    let closing = it.vel.sub(wall.vel).dot(g.normal) * dt
+    if closing > 0.0 && closing - g.size > 0.5 * thickness(it) { positive(g.size) / closing } else { 1.0 }
+}
+
+/// Whether a body ends further from where it was going than a quarter of its size.
+@inline
+priv fn strays(it: Item, moved: Vec3, dt: f32) -> bool {
+    it.im > 0.0 && largest(moved.sub(it.vel.scale(dt)).abs()) > 0.25 * thickness(it)
+}
+
+/// Moves the bodies to where the solver left them.
+priv fn settle(mut b: Bodies, slabs: [Slab]) {
+    for s in slabs {
+        for i in 0..s.movers.len() {
+            let at = s.who(b, i)
+            b.items[at].at = b.items[at].at.add(s.movers[i].moved)
+            b.items[at].vel = capped(s.movers[i].vel, MAX_SPEED)
+        }
+    }
+}
+
+/// Fills in what the solve found out and drops the contacts that never touched.
+priv fn conclude(mut next: Vec<Contact>, slabs: [Slab], b: Bodies, refs: [Ref]) {
+    let kept: u64 = 0
+    let r: u64 = 0
+    for i in 0..next.len() {
+        let c = next[i]
+        if !(c.phase is .Ended) {
+            let list = slabs[refs[r].slab].lists[refs[r].list]
+            let hot = list.hot[refs[r].at]
+            let about = list.about[refs[r].at]
+            let p = about.a
+            r += 1
+            if c.phase is .Began && hot.total == 0.0 && !about.sensor { continue }
+            c.at = b.items[p].at.add(touch_point(b.items[p], b.items[about.b], hot.normal))
+            c.impulse = hot.total
+            c.push = hot.push
+            c.drag = if b.items[p].id == c.a { hot.drag } else { hot.drag.neg() }
+        }
+        next[kept] = c
+        kept += 1
+    }
+    next.truncate(kept)
+}
+
+/// Moves everything in `b` by `dt` seconds and works out who touches whom. `dt` must be above 0
+/// and at most 1, or nothing happens.
+pub fn Physics.solve(mut p: Physics, mut b: Bodies, dt: f32) needs { std.tasks.Tasks } {
+    if !(dt > 0.0 && dt <= 1.0) { return }
+    index_bodies(mut b, dt)
+    let slabs = cut_slabs(b)
+    let wide = b.sorted.who.len() >= PARALLEL_FROM
+    in_pairs(mut slabs, wide) { _, mut two => for s in mut two { s.find(b, dt) } }
+    let refs = contacts_in_order(slabs, b)
+    let next = resume(mut slabs, b, refs, p.contacts)
+    let substeps = std.num.clamp(p.substeps, 1, 32)
+    let large = std.mem.replace(mut slabs[0], Slab {})
+    run_substeps(mut slabs, mut large, Pace.of(capped(p.gravity, 10_000.0), dt, substeps), substeps, wide)
+    slabs[0] = move large
+    in_pairs(mut slabs, wide) { _, mut two => for s in mut two { halt_strays(mut s, b, dt) } }
+    settle(mut b, slabs)
+    conclude(mut next, slabs, b, refs)
+    p.contacts = move next
+    b.indexed = false
+}

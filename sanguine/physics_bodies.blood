@@ -1,0 +1,422 @@
+/// The bodies of one tick: gathered from the world, sorted into a grid, asked questions, and
+/// written back.
+namespace sanguine
+
+/// Contacts start this many metres before surfaces meet, so a resting body keeps its contact.
+priv const MARGIN: f32 = 0.02
+
+/// A body as the solver sees it. A box is `solid` with `round` 0, a ball is a point grown by
+/// `round`, and a plane has its normal in `solid`.
+priv struct Item {
+    id: Entity, at: Vec3, vel: Vec3, solid: Vec3, round: f32,
+    /// One over the mass; 0 for what cannot be pushed.
+    im: f32,
+    friction: f32, bounce: f32, layer: u32, hits: u32,
+    plane: bool, sensor: bool, sound: bool,
+}
+
+/// The box around everywhere a body can be during the tick, half the margin added. Its corners
+/// are in the first three lanes; the fourth always passes.
+@derive(Copy)
+priv struct Near { lo: simd<f32, 4>, hi: simd<f32, 4> }
+
+@inline
+priv fn boxes_meet(a: Near, b: Near) -> bool { (a.lo < b.hi).bitmask() & (b.lo < a.hi).bitmask() == 15 }
+
+@inline
+priv fn Near.of(lo: Vec3, hi: Vec3) -> Near {
+    Near {
+        lo: std.simd.f32x4.from_array([lo.x, lo.y, lo.z, 0.0]),
+        hi: std.simd.f32x4.from_array([hi.x, hi.y, hi.z, 1.0]),
+    }
+}
+
+/// How far it reaches from its middle, along its longest side.
+@inline
+priv fn Near.reach(n: Near) -> f32 {
+    let d = n.hi - n.lo
+    largest(vec3(d.lane(0), d.lane(1), d.lane(2))) * 0.5
+}
+
+/// Boxes, and the item each belongs to.
+priv struct Crowd { boxes: Vec<Near> = [], who: Vec<u32> = [] }
+
+@inline
+priv fn Crowd.push(mut c: Crowd, n: Near, who: u32) { c.boxes.push(n); c.who.push(who) }
+
+priv fn Crowd.with_room(n: u64) -> Crowd { Crowd { boxes: Vec.with_capacity(n), who: Vec.with_capacity(n) } }
+
+/// Cubes as wide as the widest body in it, counted from the world's origin. Each axis has a power
+/// of two of them and wraps around, so the grid covers any distance: bodies a whole turn apart
+/// share a cell and are told apart by their boxes. `order` names the axes from the one whose
+/// neighbours lie side by side in memory to the longest, along which the work is cut into slabs.
+priv struct BodyGrid {
+    cell: f32 = 1.0, per_metre: f32 = 1.0, lo: [i32; 3] = [0, 0, 0], hi: [i32; 3] = [0, 0, 0],
+    order: [u64; 3] = [0, 1, 2], mask: [u32; 3] = [0, 0, 0], shift: [u32; 3] = [0, 0, 0],
+}
+
+/// This tick's bodies. Fill it with `add`, let `Physics.solve` move them, put them back with
+/// `write`. `ray` and `overlap` see the bodies as they are now, before or after the solve; to
+/// look around without moving anything, just skip `solve` and `write`.
+pub struct Bodies {
+    priv items: Vec<Item> = [],
+    /// The item `write` expects next, and where every other one is, once it needs to know.
+    priv next: u64 = 0,
+    priv rows: Map<Entity, u64> = Map.new(),
+    /// Whether the rest matches `items`, for bodies standing still.
+    priv indexed: bool = false,
+    priv grid: BodyGrid = BodyGrid {},
+    /// Everything in the grid, cell by cell; cell `c` is `sorted[start[c]..start[c + 1]]`.
+    priv sorted: Crowd = Crowd {},
+    priv start: Vec<u32> = [],
+    /// What is too large or too fast for the grid. Checked against everything. The first `loose` of
+    /// them can be pushed.
+    priv large: Crowd = Crowd {},
+    priv loose: u64 = 0,
+}
+
+pub fn Bodies.new() -> Bodies { Bodies {} }
+
+/// Adds one chunk of the world. A body that is not `Body.is_sound` is left out of everything and
+/// keeps its position and velocity.
+pub fn Bodies.add(mut b: Bodies, ids: [Entity], pos: [Vec3], body: [Body])
+    requires pos.len() == ids.len() && body.len() == ids.len() {
+    b.items.reserve(ids.len())
+    for i in 0..ids.len() { b.items.push(Item.of(ids[i], pos[i], body[i])) }
+    if b.rows.len() > 0 { b.rows = Map.new() }
+    b.indexed = false
+}
+
+/// The bodies that were left out.
+pub fn Bodies.refused(b: Bodies) -> Vec<Entity> { [it.id for it in b.items if !it.sound] }
+
+/// Copies positions and velocities back to the rows of `ids`. Rows may have come, gone or moved
+/// since `add`; an entity that was not added stays as it is.
+pub fn Bodies.write(mut b: Bodies, ids: [Entity], mut pos: [Vec3], mut body: [Body])
+    requires pos.len() == ids.len() && body.len() == ids.len() {
+    for i in 0..ids.len() {
+        let .Some(k) = b.find(ids[i]) else { continue }
+        if b.items[k].sound {
+            pos[i] = b.items[k].at
+            body[i].vel = b.items[k].vel
+        }
+    }
+}
+
+/// Rows mostly come back in the order they went in, so the next one is tried first.
+@inline
+priv fn Bodies.find(mut b: Bodies, e: Entity) -> Option<u64> {
+    let i = b.next
+    if i >= b.items.len() || b.items[i].id != e {
+        if b.rows.len() == 0 { for k in 0..b.items.len() { let _ = b.rows.insert(b.items[k].id, k) } }
+        i = b.rows.get(e) ?? return .None
+    }
+    b.next = i + 1
+    .Some(i)
+}
+
+priv fn Item.of(id: Entity, at: Vec3, body: Body) -> Item {
+    let (solid, round, plane) = match body.shape {
+        .Ball { radius } => (Vec3 {}, radius, false),
+        .Box { half } => (half, 0.0f32, false),
+        .Plane { normal } => (normal.unit_or(vec3(0.0, 1.0, 0.0)), 0.0f32, true),
+    }
+    Item {
+        id, at, vel: capped(body.vel, MAX_SPEED), solid, round, im: if body.mass > 0.0 { 1.0 / body.mass } else { 0.0 },
+        friction: body.friction, bounce: body.bounce, layer: body.layer, hits: body.hits,
+        plane, sensor: body.sensor, sound: body.is_sound(at),
+    }
+}
+
+/// `v`, shortened to `most` if it is longer. Zero if it is not finite.
+priv fn capped(v: Vec3, most: f32) -> Vec3 {
+    let n = v.len_sq()
+    if n <= most * most { v } else if n.is_finite() { v.scale(most / n.sqrt()) } else { Vec3 {} }
+}
+
+/// How far up an axis a plane reaches that crosses it at `at`.
+priv fn behind(normal: f32, at: f32) -> f32 { if normal == 1.0 { at + MARGIN } else { std.f32.INFINITY } }
+
+/// The box around everywhere the body can be in `dt` seconds.
+priv fn item_box(it: Item, dt: f32) -> Near {
+    let way = it.vel.scale(dt)
+    let back = vec3(-positive(-way.x), -positive(-way.y), -positive(-way.z))
+    let ahead = way.sub(back)
+    if it.plane {
+        // What lies behind a plane square to an axis is a box; behind any other it is everything.
+        let n = it.solid
+        let up = it.at.add(ahead)
+        let down = it.at.add(back)
+        let hi = vec3(behind(n.x, up.x), behind(n.y, up.y), behind(n.z, up.z))
+        let lo = vec3(-behind(-n.x, -down.x), -behind(-n.y, -down.y), -behind(-n.z, -down.z))
+        return Near.of(lo, hi)
+    }
+    let ext = it.solid.add(Vec3.splat(it.round + MARGIN * 0.5))
+    Near.of(it.at.sub(ext).add(back), it.at.add(ext).add(ahead))
+}
+
+priv fn largest(v: Vec3) -> f32 {
+    let m = if v.x > v.y { v.x } else { v.y }
+    if v.z > m { v.z } else { m }
+}
+
+priv fn smallest(v: Vec3) -> f32 {
+    let m = if v.x < v.y { v.x } else { v.y }
+    if v.z < m { v.z } else { m }
+}
+
+/// Sizes are told apart in eighths of a doubling: `SIZE_BASE` is the class of 2^-10.
+priv const SIZES: u64 = 256
+priv const SIZE_BASE: u32 = 936
+
+priv fn size_class(ext: f32) -> u64 {
+    let k = ext.to_bits() >> 20
+    if k < SIZE_BASE { 0 } else if k - SIZE_BASE >= 255 { 255 } else { (k - SIZE_BASE).to_u64() }
+}
+
+/// The largest size class that goes into the grid. The few that are larger are cheaper to check
+/// against everything than to widen every cell for.
+priv fn grid_class(all: [u32], movers: [u32]) -> u64 {
+    let total: u32 = 0
+    let moving: u32 = 0
+    for k in 0..SIZES { total += all[k]; moving += movers[k] }
+    let k = SIZES - 1
+    let large: u32 = 0
+    let large_moving: u32 = 0
+    while k > 0 {
+        large += all[k]
+        large_moving += movers[k]
+        if large > 64 + total / 32 || large_moving > 64 || large_moving * 8 > moving || large * 2 > total { break }
+        k -= 1
+    }
+    k
+}
+
+/// Sorts the sound bodies into the grid, each in the cell of the middle of its path over `dt`.
+priv fn index_bodies(mut b: Bodies, dt: f32) {
+    let near = Crowd.with_room(b.items.len())
+    let class: Vec<u64> = Vec.with_capacity(b.items.len())
+    b.large = Crowd {}
+    let fixed = Crowd {}
+    let all = [0u32; 256]
+    let movers = [0u32; 256]
+    for i in 0..b.items.len() {
+        if !b.items[i].sound { continue }
+        let n = item_box(b.items[i], dt)
+        if b.items[i].plane { fixed.push(n, i.to_u32()); continue }
+        let k = size_class(n.reach())
+        all[k] += 1
+        if b.items[i].im > 0.0 { movers[k] += 1 }
+        near.push(n, i.to_u32())
+        class.push(k)
+    }
+    let most = grid_class(all, movers)
+    let kept: u64 = 0
+    for i in 0..class.len() {
+        if class[i] > most {
+            if b.items[near.who[i]].im > 0.0 { b.large.push(near.boxes[i], near.who[i]) } else { fixed.push(near.boxes[i], near.who[i]) }
+            continue
+        }
+        near.boxes[kept] = near.boxes[i]
+        near.who[kept] = near.who[i]
+        kept += 1
+    }
+    b.loose = b.large.who.len()
+    for i in 0..fixed.who.len() { b.large.push(fixed.boxes[i], fixed.who[i]) }
+    near.boxes.truncate(kept)
+    near.who.truncate(kept)
+    b.grid = BodyGrid.around(near.boxes, f32.from_bits((SIZE_BASE + most.to_u32() + 1) << 20))
+    b.sort(near)
+    b.indexed = dt == 0.0
+}
+
+/// A counting sort by cell. Bodies in one cell stay in the order they were added.
+priv fn Bodies.sort(mut b: Bodies, near: Crowd) {
+    b.start = Vec.filled(b.grid.cells() + 1, 0)
+    let cell: Vec<u32> = Vec.with_capacity(near.boxes.len())
+    for n in near.boxes {
+        let c = b.grid.cell(b.grid.around_box(n))
+        cell.push(c)
+        b.start[c] += 1
+    }
+    let sum: u32 = 0
+    for s in mut b.start { let k = s; s = sum; sum += k }
+    b.sorted = near.clone()
+    for i in 0..cell.len() {
+        let to = b.start[cell[i]]
+        b.sorted.boxes[to] = near.boxes[i]
+        b.sorted.who[to] = near.who[i]
+        b.start[cell[i]] = to + 1
+    }
+    // Every start has moved on to its cell's end, which is the next cell's start.
+    let before: u32 = 0
+    for s in mut b.start { let k = s; s = before; before = k }
+}
+
+@inline
+priv fn BodyGrid.cells(g: BodyGrid) -> u64 { 1u64 << (g.shift[g.order[2]] + bits_in(g.mask[g.order[2]])).to_u64() }
+
+/// The whole-number coordinates of the cell around a point.
+@inline
+priv fn BodyGrid.at(g: BodyGrid, x: f32, y: f32, z: f32) -> [i32; 3] {
+    [(x * g.per_metre).floor().to_i32(), (y * g.per_metre).floor().to_i32(), (z * g.per_metre).floor().to_i32()]
+}
+
+@inline
+priv fn BodyGrid.around_box(g: BodyGrid, n: Near) -> [i32; 3] {
+    let twice = n.lo + n.hi
+    g.at(twice.lane(0) * 0.5, twice.lane(1) * 0.5, twice.lane(2) * 0.5)
+}
+
+@inline
+priv fn BodyGrid.cell(g: BodyGrid, at: [i32; 3]) -> u32 {
+    let c: u32 = 0
+    for k in 0..3u64 { c |= (at[k].wrapping_sub(g.lo[k]).to_u32() & g.mask[k]) << g.shift[k] }
+    c
+}
+
+/// How far a box can reach out of the cell its middle is in.
+priv fn BodyGrid.sticking_out(g: BodyGrid) -> f32 { g.cell * 0.5 + 0.015625 }
+
+priv fn bits_in(mask: u32) -> u32 { 32 - mask.leading_zeros() }
+
+/// The grid for bodies whose boxes reach at most `ext` from their middles.
+priv fn BodyGrid.around(near: [Near], ext: f32) -> BodyGrid {
+    // Wide enough that two boxes which meet are never two cells apart, rounding included.
+    let cell = 2.0 * ext + 0.015625
+    let g = BodyGrid { cell, per_metre: 1.0 / cell }
+    for i in 0..near.len() {
+        let at = g.around_box(near[i])
+        for k in 0..3u64 {
+            if i == 0 || at[k] < g.lo[k] { g.lo[k] = at[k] }
+            if i == 0 || at[k] > g.hi[k] { g.hi[k] = at[k] }
+        }
+    }
+    let size = [0u32; 3]
+    for k in 0..3u64 { size[k] = std.num.max(2, bits_in((g.hi[k] - g.lo[k]).to_u32())) }
+    // About four cells a body, at least 64.
+    let room = std.num.min(20, std.num.max(6, 2 + bits_in(near.len().to_u32())))
+    while size[0] + size[1] + size[2] > room {
+        let k: u64 = 0
+        for j in 1..3u64 { if size[j] > size[k] { k = j } }
+        size[k] -= 1
+    }
+    if size[g.order[0]] > size[g.order[2]] { g.order = [2, 1, 0] }
+    if size[g.order[1]] > size[g.order[2]] { g.order = [g.order[0], g.order[2], g.order[1]] }
+    let shift: u32 = 0
+    for k in g.order {
+        g.mask[k] = (1u32 << size[k]) - 1
+        g.shift[k] = shift
+        shift += size[k]
+    }
+    g
+}
+
+/// The first body on one of `layers` that a ray from `from` along `toward` meets within `reach`
+/// metres: `bodies.ray(eye, target.sub(eye), 50.0, 0xFFFF_FFFF)`. A body that `from` is inside of
+/// is not met, so one can look out from its own middle. Of two at the same distance it is the one
+/// lower in entity order. Sensors are met like all others: put them on a layer of their own to look
+/// past them.
+pub fn Bodies.ray(mut b: Bodies, from: Vec3, toward: Vec3, reach: f32, layers: u32) -> Option<RayHit> {
+    let dir = toward.unit_or(Vec3 {})
+    if !(from.is_finite() && dir.is_finite() && dir.len_sq() > 0.0 && reach >= 0.0) { return .None }
+    if !b.indexed { index_bodies(mut b, 0.0) }
+    let best = Best { gap: Gap { normal: Vec3 {}, size: reach } }
+    for who in b.large.who { best.see(b.items[who], from, dir, layers) }
+    b.walk(from, dir, mut best, layers)
+    if best.id.is_none() { return .None }
+    let g = best.gap
+    .Some(RayHit { entity: best.id, distance: g.size, at: from.add_scaled(dir, g.size), normal: g.normal })
+}
+
+/// The nearest body a ray has met so far.
+@derive(Copy)
+priv struct Best { gap: Gap, id: Entity = Entity.none() }
+
+priv fn Best.see(mut best: Best, it: Item, from: Vec3, dir: Vec3, layers: u32) {
+    if it.layer & layers == 0 { return }
+    let .Some(g) = body_ray(it, from, dir) else { return }
+    let ahead = g.size < best.gap.size || (g.size == best.gap.size && (best.id.is_none() || it.id < best.id))
+    if ahead { best = Best { gap: g, id: it.id } }
+}
+
+/// Follows a ray through the grid, one layer of cells after another along its main direction.
+priv fn Bodies.walk(b: Bodies, from: Vec3, dir: Vec3, mut best: Best, layers: u32) {
+    let p = [from.x, from.y, from.z]
+    let d = [dir.x, dir.y, dir.z]
+    let k: u64 = 0
+    for j in 1..3u64 { if d[j].abs() > d[k].abs() { k = j } }
+    let n = (b.grid.hi[k] - b.grid.lo[k]).to_u64() + 1
+    // A few bodies far apart are looked at one by one.
+    if n * 4 >= b.sorted.who.len() {
+        for who in b.sorted.who { best.see(b.items[who], from, dir, layers) }
+        return
+    }
+    let out = b.grid.sticking_out()
+    for i in 0..n {
+        let c = if d[k] > 0.0 { b.grid.lo[k] + i.to_i32() } else { b.grid.hi[k] - i.to_i32() }
+        let t0 = (c.to_f32() * b.grid.cell - out - p[k]) / d[k]
+        let t1 = ((c + 1).to_f32() * b.grid.cell + out - p[k]) / d[k]
+        let enter = positive(if t0 < t1 { t0 } else { t1 })
+        let leave = if t0 < t1 { t1 } else { t0 }
+        if enter > best.gap.size { return }
+        if leave < 0.0 { continue }
+        let lo = p
+        let hi = p
+        for j in 0..3u64 {
+            let x = p[j] + d[j] * enter
+            let y = p[j] + d[j] * leave
+            lo[j] = (if x < y { x } else { y }) - out
+            hi[j] = (if x < y { y } else { x }) + out
+        }
+        let from_cell = b.grid.at(lo[0], lo[1], lo[2])
+        let to_cell = b.grid.at(hi[0], hi[1], hi[2])
+        from_cell[k] = c
+        to_cell[k] = c
+        b.each_in(from_cell, to_cell) { who => best.see(b.items[who], from, dir, layers) }
+    }
+}
+
+/// Calls `f` with every item in a block of cells. A block wider than the grid repeats some.
+priv fn Bodies.each_in(b: Bodies, lo: [i32; 3], hi: [i32; 3], f: (u32) -> ()) {
+    let from = lo
+    let to = hi
+    for k in 0..3u64 {
+        if from[k] < b.grid.lo[k] { from[k] = b.grid.lo[k] }
+        if to[k] > b.grid.hi[k] { to[k] = b.grid.hi[k] }
+        if from[k] > to[k] { return }
+    }
+    for x in from[0]..to[0] + 1 { for y in from[1]..to[1] + 1 { for z in from[2]..to[2] + 1 {
+        let c = b.grid.cell([x, y, z])
+        for i in b.start[c].to_u64()..b.start[c + 1].to_u64() { f(b.sorted.who[i]) }
+    } } }
+}
+
+/// Every body on one of `layers`, sensors too, that overlaps a ball or box placed at `at`, in
+/// entity order. A plane, or anything else that is not `Body.is_sound`, overlaps nothing.
+pub fn Bodies.overlap(mut b: Bodies, shape: Shape, at: Vec3, layers: u32) -> Vec<Entity> {
+    let found: Vec<Entity> = []
+    let probe = Item.of(Entity.none(), at, Body { shape, mass: 0.0 })
+    if !probe.sound || probe.plane { return found }
+    if !b.indexed { index_bodies(mut b, 0.0) }
+    bodies_around(b, item_box(probe, 0.0)) { who =>
+        if b.items[who].layer & layers != 0 && item_gap(probe, b.items[who]).size < 0.0 { found.push(b.items[who].id) }
+    }
+    found.sort()
+    found.dedup()
+    found
+}
+
+priv fn item_gap(a: Item, b: Item) -> Gap { body_gap(a, b, b.at.sub(a.at)) }
+
+/// Calls `f` with every item whose box meets `box`, and some that are only near it or come twice.
+priv fn bodies_around(b: Bodies, box: Near, f: (u32) -> ()) {
+    for i in 0..b.large.who.len() { if boxes_meet(box, b.large.boxes[i]) { f(b.large.who[i]) } }
+    let out = b.grid.sticking_out()
+    let lo = b.grid.at(box.lo.lane(0) - out, box.lo.lane(1) - out, box.lo.lane(2) - out)
+    let hi = b.grid.at(box.hi.lane(0) + out, box.hi.lane(1) + out, box.hi.lane(2) + out)
+    let cells: f64 = 1.0
+    for k in 0..3u64 { cells *= hi[k].to_f64() - lo[k].to_f64() + 1.0 }
+    if cells < b.sorted.who.len().to_f64() { b.each_in(lo, hi, f); return }
+    for i in 0..b.sorted.who.len() { if boxes_meet(box, b.sorted.boxes[i]) { f(b.sorted.who[i]) } }
+}

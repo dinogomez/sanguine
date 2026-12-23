@@ -1,0 +1,174 @@
+/// Breakout: knock out every brick, and do not drop the ball more than twice. The input is which way
+/// to `push` the paddle, from -1 to 1. Shows physics, contacts, commands, particles and a camera.
+namespace breakout
+
+@derive(Copy, sanguine.Component)
+pub enum Role {
+    Wall
+    Paddle
+    Ball
+    Brick { points: u32 }
+}
+
+@derive(Copy, sanguine.Component)
+pub struct Paint { pub color: sanguine.Color = sanguine.Color {} }
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts {
+    pub pos: Vec<sanguine.Vec3> = [],
+    pub body: Vec<sanguine.Body> = [],
+    pub role: Vec<Role> = [],
+    pub paint: Vec<Paint> = [],
+}
+
+@derive(Copy, sanguine.Component)
+pub enum Stage { Playing, Won, Lost }
+
+@derive(Default, sanguine.Component)
+pub struct Court {
+    pub stage: Stage = .Playing,
+    pub score: u32 = 0,
+    pub drops: u32 = 0,
+    pub physics: sanguine.Physics = sanguine.Physics { gravity: sanguine.Vec3 {} },
+    pub sparks: sanguine.Particles = sanguine.Particles.new(1, 20_000),
+}
+
+@derive(Copy, Default, sanguine.Component)
+pub struct Input { pub push: f32 = 0.0 }
+
+const SPEED: f32 = 11.0
+const REACH: f32 = 6.4
+
+/// A row of parts for one box. Boxes are deep, so that the ball, which stays at z = 0, never finds
+/// a front or a back.
+fn block(role: Role, at: sanguine.Vec3, half_x: f32, half_y: f32, color: sanguine.Color) -> Parts {
+    let shape = sanguine.Shape.Box { half: sanguine.vec3(half_x, half_y, 1.0) }
+    Parts { pos: [at], body: [sanguine.Body { shape, mass: 0.0, friction: 0.0 }], role: [role], paint: [Paint { color }] }
+}
+
+/// A ball on its way up, a little to one side.
+fn new_ball(move random: std.rand.Rng) -> Parts {
+    let r = random
+    let vel = sanguine.vec3(r.range_f32(-0.4, 0.4), 1.0, 0.0).unit_or(sanguine.vec3(0.0, 1.0, 0.0)).scale(SPEED)
+    let body = sanguine.Body { vel, shape: .Ball { radius: 0.25 }, bounce: 1.0, friction: 0.0 }
+    Parts { pos: [sanguine.vec3(0.0, 1.0, 0.0)], body: [body], role: [.Ball], paint: [Paint {}] }
+}
+
+pub fn setup(mut s: sanguine.Sim<Parts, Court, Input>) {
+    let grey = sanguine.rgb(0.25, 0.27, 0.3)
+    let _ = s.world.spawn(block(.Wall, sanguine.vec3(-8.5, 6.0, 0.0), 0.5, 7.0, grey))
+    let _ = s.world.spawn(block(.Wall, sanguine.vec3(8.5, 6.0, 0.0), 0.5, 7.0, grey))
+    let _ = s.world.spawn(block(.Wall, sanguine.vec3(0.0, 13.5, 0.0), 9.0, 0.5, grey))
+    let _ = s.world.spawn(block(.Paddle, sanguine.Vec3 {}, 1.6, 0.25, sanguine.rgb(0.8, 0.8, 0.85)))
+    let rows = [sanguine.rgb(0.7, 0.08, 0.06), sanguine.rgb(0.8, 0.35, 0.04), sanguine.rgb(0.75, 0.65, 0.08), sanguine.rgb(0.1, 0.5, 0.15)]
+    for y in 0..rows.len() {
+        for x in 0..10 {
+            let at = sanguine.vec3(x.to_f32() * 1.6 - 7.2, 11.0 - y.to_f32() * 0.8, 0.0)
+            let _ = s.world.spawn(block(.Brick { points: (4 - y).to_u32() * 10 }, at, 0.75, 0.35, rows[y]))
+        }
+    }
+    let _ = s.world.spawn(new_ball(s.random(0)))
+}
+
+pub fn tick(mut s: sanguine.Sim<Parts, Court, Input>) needs { std.tasks.Tasks } {
+    s.res.sparks.step(s.dt)
+    if s.res.stage != .Playing { return }
+    let c = Parts.bits()
+    steer(mut s)
+    let bodies = sanguine.Bodies.new()
+    s.world.scan(c.pos | c.body) { t, ids => bodies.add(ids, t.pos, t.body) }
+    s.res.physics.solve(mut bodies, s.dt)
+    s.world.each(c.pos | c.body) { mut t, ids => bodies.write(ids, mut t.pos, mut t.body) }
+    hits(mut s)
+    drops(mut s)
+}
+
+/// The paddle moves as fast as it is pushed and stops at the walls.
+fn steer(mut s: sanguine.Sim<Parts, Court, Input>) {
+    let c = Parts.bits()
+    let push = if s.input.push.is_finite() { s.input.push.clamp(-1.0, 1.0) } else { 0.0 }
+    let dt = s.dt
+    s.world.each(c.pos | c.body | c.role) { mut t, ids =>
+        for i in 0..ids.len() {
+            if t.role[i] is .Paddle {
+                let to = (t.pos[i].x + push * 14.0 * dt).clamp(-REACH, REACH)
+                t.body[i].vel = sanguine.vec3((to - t.pos[i].x) / dt, 0.0, 0.0)
+            }
+        }
+    }
+}
+
+/// What the ball ran into: bricks burst, and the paddle sends it off by where it was hit.
+fn hits(mut s: sanguine.Sim<Parts, Court, Input>) {
+    let c = Parts.bits()
+    let gone = sanguine.Commands.new<Parts>()
+    for hit in s.res.physics.contacts {
+        if hit.phase is .Began {
+            for (e, ball) in [(hit.a, hit.b), (hit.b, hit.a)] {
+                let struck = s.world.get(e, c.role | c.pos | c.paint) { t, i => (t.role[i], t.pos[i], t.paint[i].color) }
+                match struck {
+                    .Some((.Brick { points }, at, color)) => {
+                        gone.despawn(e)
+                        s.res.score = s.res.score.wrapping_add(points)
+                        s.note("brick", e, points.to_f32())
+                        let shard = sanguine.Emitter {
+                            cone_deg: 180.0, speed_min: 1.0, speed_max: 5.0, spread: sanguine.vec3(0.7, 0.3, 0.3),
+                            color_start: sanguine.Color { r: color.r, g: color.g, b: color.b, a: 0.0 },
+                        }
+                        s.res.sparks.burst(shard, at, 200)
+                    }
+                    .Some((.Paddle, at, _)) => {
+                        let _ = s.world.edit(ball, c.body | c.pos | c.role) { mut t, i =>
+                            if t.role[i] is .Ball {
+                                let aim = sanguine.vec3((t.pos[i].x - at.x) * 0.7, 1.0, 0.0)
+                                t.body[i].vel = aim.unit_or(sanguine.vec3(0.0, 1.0, 0.0)).scale(SPEED)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let _ = s.world.apply(mut gone)
+}
+
+/// A ball that fell past the paddle costs a life. The game ends with the last brick or the third ball.
+fn drops(mut s: sanguine.Sim<Parts, Court, Input>) {
+    let c = Parts.bits()
+    let bricks: u64 = 0
+    let lost: Vec<sanguine.Entity> = []
+    s.world.scan(c.role | c.pos) { t, ids =>
+        for i in 0..ids.len() {
+            if t.role[i] is .Brick { points: _ } { bricks += 1 }
+            if t.role[i] is .Ball && t.pos[i].y < -2.0 { lost.push(ids[i]) }
+        }
+    }
+    for e in lost {
+        let _ = s.world.despawn(e)
+        s.res.drops = s.res.drops.wrapping_add(1)
+        s.note("drop", e, s.res.drops.to_f32())
+        if s.res.drops < 3 { let _ = s.world.spawn(new_ball(s.random(s.res.drops.to_u64()))) }
+    }
+    if bricks == 0 { s.res.stage = .Won } else if s.res.drops >= 3 { s.res.stage = .Lost }
+}
+
+pub fn view(s: sanguine.Sim<Parts, Court, Input>, mut scene: sanguine.Scene) {
+    scene.camera = sanguine.Camera { eye: sanguine.vec3(0.0, 3.0, 19.0), target: sanguine.vec3(0.0, 6.0, 0.0), fov_deg: 48.0 }
+    let c = Parts.bits()
+    s.world.scan(c.pos | c.body | c.paint) { t, ids =>
+        for i in 0..ids.len() {
+            let (mesh, scale) = match t.body[i].shape {
+                .Ball { radius } => (sanguine.Mesh.Sphere, sanguine.Vec3.splat(radius)),
+                .Box { half } => (sanguine.Mesh.Box, half),
+                .Plane { normal: _ } => (sanguine.Mesh.Plane, sanguine.Vec3.splat(100.0)),
+            }
+            scene.mesh(mesh, sanguine.Pose { at: t.pos[i], scale }, t.paint[i].color, ids[i])
+        }
+    }
+    s.res.sparks.draw(mut scene)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { std.tasks.PoolTasks } { serve.run("breakout", setup, view, tick) }
+}

@@ -1,0 +1,160 @@
+/// Rigid bodies that push, stack, slide and bounce: balls, boxes and planes. Bodies move but never
+/// turn: a box keeps its edges along the axes and a ball slides instead of rolling.
+///
+/// A game keeps a `Physics` among its resources and gives its table two columns,
+/// `pub pos: Vec<sanguine.Vec3>` and `pub body: Vec<sanguine.Body>`. One tick is then:
+///
+///     let bodies = sanguine.Bodies.new()
+///     s.world.scan(c.pos | c.body) { t, ids => bodies.add(ids, t.pos, t.body) }
+///     s.res.physics.solve(mut bodies, s.dt)
+///     s.world.each(c.pos | c.body) { mut t, ids => bodies.write(ids, mut t.pos, mut t.body) }
+///     for hit in s.res.physics.contacts { if hit.phase is .Began { .. } }
+///
+/// Everything that must outlive a tick is in those two columns and in `Physics`, so a loaded save
+/// goes on bit for bit like the original, on any number of threads. The order of the rows counts:
+/// the same bodies spawned in another order move alike, but not to the last bit.
+///
+/// Up to `MAX_SPEED` nothing passes through a body with mass 0, however thin, and two bodies that
+/// shoot at each other meet. Only a body turned aside in the middle of a tick may skip past
+/// another movable one in the rest of it. A body with a NaN in it, or otherwise not
+/// `Body.is_sound`, is left alone and touches nothing: `bodies.refused()` names it. Nothing ever
+/// falls asleep: a heap at rest costs as much as one that moves. Of many hundreds heaped on one
+/// spot, some do not notice each other, so that such a tick ends too. `Bodies.ray` and
+/// `Bodies.overlap` answer questions.
+namespace sanguine
+
+/// No body can be further than this from the origin along any axis, in metres. Beyond it `f32`
+/// is too coarse to tell touching from not, so a body that gets there is left out: see
+/// `Bodies.refused`.
+pub const WORLD_EDGE: f32 = 65536.0
+
+/// Metres per second. Faster bodies are slowed to this.
+pub const MAX_SPEED: f32 = 1000.0
+
+@derive(Copy, Component)
+pub enum Shape {
+    Ball { radius: f32 }
+    /// `half` reaches from the middle to the faces. In a flat game give boxes a deep third side,
+    /// or they may be pushed apart along it.
+    Box { half: Vec3 }
+    /// Everything behind the plane through the body's position is solid; `normal` points out of
+    /// it. Needs `mass: 0`.
+    Plane { normal: Vec3 }
+}
+
+@derive(Copy, Component)
+pub struct Body {
+    pub vel: Vec3 = Vec3 {},
+    pub shape: Shape = .Ball { radius: 0.5 },
+    /// Kilograms. With 0 nothing can push it: a wall, or with a velocity a lift or a paddle. Two
+    /// such bodies never touch, not even if one is a sensor.
+    pub mass: f32 = 1.0,
+    /// How much of its speed a hit gives back, 0 to 1. The bouncier of the two bodies counts.
+    /// A hit slower than what a tenth of a second of gravity gives does not bounce, so that things
+    /// come to rest.
+    pub bounce: f32 = 0.0,
+    pub friction: f32 = 0.5,
+    /// The layers it is on, one bit each, and the layers it can touch. Both bodies must agree.
+    pub layer: u32 = 1,
+    pub hits: u32 = 0xFFFF_FFFF,
+    /// Notices what overlaps it without pushing it.
+    pub sensor: bool = false,
+}
+
+/// Whether physics can work with this body: everything finite, the square of its speed too, and
+/// inside `WORLD_EDGE`, sizes from a millimetre up, mass 0 or from a milligram to a million
+/// tonnes, `bounce` from 0 to 1, `friction` from 0 to 1000.
+pub fn Body.is_sound(b: Body, at: Vec3) -> bool {
+    let size = match b.shape {
+        .Ball { radius } => all_within(Vec3.splat(radius), 0.001, WORLD_EDGE),
+        .Box { half } => all_within(half, 0.001, WORLD_EDGE),
+        .Plane { normal } => b.mass == 0.0 && normal.len_sq() > 1e-6 && normal.len_sq() < 1e6,
+    }
+    size && all_within(at, -WORLD_EDGE, WORLD_EDGE) && b.vel.len_sq().is_finite()
+        && (b.mass == 0.0 || (b.mass >= 1e-6 && b.mass <= 1e9))
+        && b.bounce >= 0.0 && b.bounce <= 1.0 && b.friction >= 0.0 && b.friction <= 1000.0
+}
+
+priv fn all_within(v: Vec3, lo: f32, hi: f32) -> bool {
+    v.x >= lo && v.x <= hi && v.y >= lo && v.y <= hi && v.z >= lo && v.z <= hi
+}
+
+@derive(Copy, Component)
+pub enum Phase { Began, Stays, Ended }
+
+/// Two bodies that touch, `a` before `b` in entity order.
+@derive(Copy, Component)
+pub struct Contact {
+    pub a: Entity,
+    pub b: Entity,
+    /// `Ended` is reported once, on the tick the two come apart or one of them is gone.
+    pub phase: Phase,
+    /// Where they touch when the tick is over. If they are apart again by then, as after a shot
+    /// through a sensor, it is a point on one of them.
+    pub at: Vec3,
+    /// From `a` to `b`, unit length.
+    pub normal: Vec3,
+    /// How hard they pushed each other apart over the whole tick, in kg m/s. 0 for a sensor.
+    pub impulse: f32,
+    /// Where the next tick starts looking for the balance of forces.
+    priv push: f32,
+    priv drag: Vec3,
+}
+
+/// Whether `c` comes before the contact of `p` and `q` in entity order.
+@inline
+priv fn comes_before(c: Contact, p: Entity, q: Entity) -> bool { c.a < p || (c.a == p && c.b < q) }
+
+/// The settings, and who touches whom.
+@derive(Eq, Show, std.Json)
+pub struct Physics {
+    /// Metres per second squared, up to 10,000.
+    pub gravity: Vec3 = vec3(0.0, -10.0, 0.0),
+    /// More make tall stacks stiffer and cost time in proportion. Less than 1 counts as 1, more than
+    /// 32 as 32.
+    pub substeps: u64 = 4,
+    /// The contacts of the last `solve`, sorted by `a`, then `b`.
+    pub contacts: Vec<Contact> = [],
+}
+
+impl Default for Physics { fn default() -> Physics { Physics {} } }
+
+/// Whether the contacts are ones a `solve` could have left. The settings may be anything: `solve`
+/// brings them into range, so a game that runs with them can also be loaded with them.
+priv fn Physics.is_sound(p: Physics) -> bool {
+    for i in 0..p.contacts.len() {
+        let c = p.contacts[i]
+        if !(c.a < c.b) || (i > 0 && !comes_before(p.contacts[i - 1], c.a, c.b)) { return false }
+        if !c.at.is_finite() || !c.drag.is_finite() || (c.normal.len() - 1.0).abs() > 1e-3 { return false }
+        if !(c.push >= 0.0 && c.push.is_finite() && c.impulse >= 0.0 && c.impulse.is_finite()) { return false }
+    }
+    true
+}
+
+/// The save format: the fields in order. Contacts that no `solve` could have left are refused.
+impl bind.Pack for Physics {
+    fn pack(p: Physics, mut out: buf<u8>) {
+        bind.Pack.pack(p.gravity, mut out)
+        bind.Pack.pack(p.substeps, mut out)
+        bind.Pack.pack(p.contacts, mut out)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Physics fails { Malformed } {
+        let start = r.at
+        let gravity: Vec3 = bind.Pack.unpack(bytes, mut r)?
+        let substeps: u64 = bind.Pack.unpack(bytes, mut r)?
+        let contacts: Vec<Contact> = bind.Pack.unpack(bytes, mut r)?
+        let p = Physics { gravity, substeps, contacts: move contacts }
+        if !p.is_sound() { fail Malformed { at: start } }
+        p
+    }
+}
+
+/// Where a ray first meets a body.
+@derive(Copy, Component)
+pub struct RayHit {
+    pub entity: Entity,
+    pub distance: f32,
+    pub at: Vec3,
+    /// The way out of the surface, unit length.
+    pub normal: Vec3,
+}

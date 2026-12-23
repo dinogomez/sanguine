@@ -1,0 +1,864 @@
+namespace sanguine.physics_tests
+
+const DT: f32 = 0.016666668
+const ALL: u32 = 0xFFFF_FFFF
+const UP: sanguine.Vec3 = sanguine.vec3(0.0, 1.0, 0.0)
+
+priv fn v(x: f32, y: f32, z: f32) -> sanguine.Vec3 { sanguine.vec3(x, y, z) }
+
+/// Bodies in plain lists, ticked as a game would tick them.
+@derive(Eq, Show, bind.Pack)
+struct Scene {
+    ids: Vec<sanguine.Entity> = [], pos: Vec<sanguine.Vec3> = [], body: Vec<sanguine.Body> = [],
+    physics: sanguine.Physics = sanguine.Physics {},
+}
+
+fn Scene.put(mut s: Scene, at: sanguine.Vec3, body: sanguine.Body) -> u64 {
+    s.ids.push(sanguine.Entity { index: s.ids.len().to_u32(), gen: 1 })
+    s.pos.push(at)
+    s.body.push(body)
+    s.ids.len() - 1
+}
+
+fn Scene.bodies(s: Scene) -> sanguine.Bodies {
+    let b = sanguine.Bodies.new()
+    b.add(s.ids, s.pos, s.body)
+    b
+}
+
+fn Scene.tick(mut s: Scene, n: u64) needs { std.tasks.Tasks } { for _ in 0..n { s.step(DT) } }
+
+fn Scene.step(mut s: Scene, dt: f32) needs { std.tasks.Tasks } {
+    let b = s.bodies()
+    s.physics.solve(mut b, dt)
+    b.write(s.ids, mut s.pos, mut s.body)
+}
+
+fn Scene.floating() -> Scene { Scene { physics: sanguine.Physics { gravity: sanguine.Vec3 {} } } }
+
+fn Scene.on_floor() -> Scene {
+    let s = Scene {}
+    let _ = s.put(sanguine.Vec3 {}, floor())
+    s
+}
+
+priv fn floor() -> sanguine.Body { sanguine.Body { mass: 0.0, shape: .Plane { normal: UP } } }
+priv fn ball(radius: f32) -> sanguine.Shape { .Ball { radius } }
+priv fn block(half: f32) -> sanguine.Shape { .Box { half: sanguine.Vec3.splat(half) } }
+
+priv fn some_vec(mut r: std.rand.Rng, most: f32) -> sanguine.Vec3 {
+    v(r.range_f32(-most, most), r.range_f32(-most, most), r.range_f32(-most, most))
+}
+
+priv fn some_shape(mut r: std.rand.Rng, lo: f32, hi: f32) -> sanguine.Shape {
+    if r.below(2) == 0 { return .Ball { radius: r.range_f32(lo, hi) } }
+    .Box { half: v(r.range_f32(lo, hi), r.range_f32(lo, hi), r.range_f32(lo, hi)) }
+}
+
+/// A crowd of one of several kinds, from all alike to a mix of grains and mountains.
+priv fn some_crowd(mut r: std.rand.Rng, n: u64) -> Scene {
+    let s = Scene.floating()
+    let kind = r.below(6)
+    let spread = [4.0f32, 40.0, 4000.0][r.below(3)]
+    for i in 0..n {
+        let size: f32 = match kind {
+            0 => 0.5,
+            1 => 0.002 * (r.unit_f32() * 14.0).exp(),
+            2 => if i % 50 == 0 { spread } else { 0.3 },
+            3 => if i % 2 == 0 { spread * 0.1 } else { 0.01 },
+            _ => 0.02 * spread,
+        }
+        // Every eighth sits exactly where another one is.
+        let at = if i > 0 && r.below(8) == 0 { s.pos[r.below(i)] } else { some_vec(mut r, spread) }
+        let mass: f32 = if r.below(10) == 0 { 0.0 } else { 1.0 }
+        let _ = s.put(at, sanguine.Body { shape: some_shape(mut r, size * 0.5, size), mass, sensor: true })
+    }
+    s
+}
+
+/// How deep two bodies overlap by the schoolbook rule for their shapes, below 0 when apart.
+priv fn depth(p: sanguine.Body, at: sanguine.Vec3, q: sanguine.Body, to: sanguine.Vec3) -> f64 {
+    let d = [
+        (to.x.to_f64() - at.x.to_f64()).abs(), (to.y.to_f64() - at.y.to_f64()).abs(),
+        (to.z.to_f64() - at.z.to_f64()).abs(),
+    ]
+    match (p.shape, q.shape) {
+        (.Ball { radius: a }, .Ball { radius: b }) => {
+            a.to_f64() + b.to_f64() - (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        }
+        (.Box { half: a }, .Box { half: b }) => {
+            let x = a.x.to_f64() + b.x.to_f64() - d[0]
+            let y = a.y.to_f64() + b.y.to_f64() - d[1]
+            let z = a.z.to_f64() + b.z.to_f64() - d[2]
+            x.min(y).min(z)
+        }
+        (.Ball { radius }, .Box { half }) => {
+            let x = (d[0] - half.x.to_f64()).max(0.0)
+            let y = (d[1] - half.y.to_f64()).max(0.0)
+            let z = (d[2] - half.z.to_f64()).max(0.0)
+            radius.to_f64() - (x * x + y * y + z * z).sqrt()
+        }
+        (.Plane { normal }, .Ball { radius }) => radius.to_f64() - to.sub(at).dot(normal).to_f64(),
+        (.Plane { normal }, .Box { half }) => half.dot(normal.abs()).to_f64() - to.sub(at).dot(normal).to_f64(),
+        _ => depth(q, to, p, at),
+    }
+}
+
+/// The least distance from a point to a body's surface; below 0 inside it.
+priv fn distance(b: sanguine.Body, at: sanguine.Vec3, p: sanguine.Vec3) -> f64 {
+    -depth(b, at, sanguine.Body { shape: ball(0.0) }, p)
+}
+
+test "every pair that overlaps is found, and no other, at any size and distance" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..600 {
+            let r = std.rand.seeded(seed)
+            let s = some_crowd(mut r, 60 + r.below(240))
+            s.tick(1)
+            let k: u64 = 0
+            let hits = s.physics.contacts
+            for i in 0..s.ids.len() { for j in i + 1..s.ids.len() {
+                let found = k < hits.len() && hits[k].a == s.ids[i] && hits[k].b == s.ids[j]
+                if found { k += 1 }
+                let deep = depth(s.body[i], s.pos[i], s.body[j], s.pos[j])
+                let still = s.body[i].mass + s.body[j].mass == 0.0
+                if still || deep.abs() > 0.002 { assert found == (deep > 0.0 && !still) }
+            } }
+            assert k == hits.len()
+        }
+    }
+}
+
+/// Place `i` in a block of points `wide` by `high` by as many as it takes, one apart.
+priv fn lattice(i: u64, wide: u64, high: u64) -> sanguine.Vec3 {
+    v((i % wide).to_f32(), (i / wide % high).to_f32(), (i / wide / high).to_f32())
+}
+
+test "a pair far from all others moves exactly as if it were alone" {
+    provide { std.tasks.PoolTasks } {
+        for (seed, wide, high) in [(1u64, 12u64, 12u64), (2, 1, 1), (3, 1500, 1), (4, 40, 1), (5, 40, 40)] {
+            let r = std.rand.seeded(seed)
+            let all = Scene.floating()
+            for i in 0..1500 {
+                let at = lattice(i, wide, high).scale(40.0).add(some_vec(mut r, 1.0))
+                // Some of the first bodies are too large for the grid, some cannot be pushed.
+                let big = i % 100 == 0 || i % 100 == 50
+                let shape = if big { some_shape(mut r, 8.0, 10.0) } else { some_shape(mut r, 0.2, 1.0) }
+                let toward = some_vec(mut r, 1.0).unit_or(UP)
+                let fast: f32 = if i % 8 == 0 { 300.0 } else { 8.0 }
+                let mass: f32 = if i % 100 == 50 || i % 7 == 0 { 0.0 } else { r.range_f32(0.5, 2.0) }
+                let _ = all.put(at, sanguine.Body { shape, mass, vel: some_vec(mut r, 1.0), bounce: r.unit_f32() })
+                let beside = at.add_scaled(toward, if big { 12.0 } else { 2.0 })
+                let _ = all.put(beside, sanguine.Body { shape: some_shape(mut r, 0.2, 1.0), vel: toward.scale(-fast) })
+            }
+            let start = all.clone()
+            all.tick(4)
+            let hits: u64 = 0
+            for i in 0..1500 {
+                let two = Scene.floating()
+                let _ = two.put(start.pos[2 * i], start.body[2 * i])
+                let _ = two.put(start.pos[2 * i + 1], start.body[2 * i + 1])
+                two.tick(4)
+                assert two.pos[0] == all.pos[2 * i] && two.pos[1] == all.pos[2 * i + 1]
+                assert two.body[0] == all.body[2 * i] && two.body[1] == all.body[2 * i + 1]
+                hits += two.physics.contacts.len()
+            }
+            assert hits == all.physics.contacts.len() && hits > 100
+        }
+    }
+}
+
+priv fn momentum(s: Scene) -> [f64; 3] {
+    let p = [0.0f64, 0.0, 0.0]
+    for b in s.body {
+        p[0] += b.vel.x.to_f64() * b.mass.to_f64()
+        p[1] += b.vel.y.to_f64() * b.mass.to_f64()
+        p[2] += b.vel.z.to_f64() * b.mass.to_f64()
+    }
+    p
+}
+
+priv fn energy(s: Scene) -> f64 {
+    let e: f64 = 0.0
+    for b in s.body { e += b.vel.len_sq().to_f64() * b.mass.to_f64() * 0.5 }
+    e
+}
+
+/// A block of bodies on a lattice, none touching, all moving at random.
+priv fn swarm(seed: u64, side: u64, speed: f32) -> Scene {
+    let r = std.rand.seeded(seed)
+    let s = Scene.floating()
+    for i in 0..side * side * side {
+        let _ = s.put(lattice(i, side, side).scale(1.1).add(some_vec(mut r, 0.04)), sanguine.Body {
+            shape: some_shape(mut r, 0.3, 0.5), mass: r.range_f32(0.5, 5.0), vel: some_vec(mut r, speed),
+            bounce: r.unit_f32() * 0.5, friction: r.unit_f32(),
+        })
+    }
+    s
+}
+
+test "bodies left to themselves keep their momentum and gain no energy" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..4 {
+            let s = swarm(seed, 11, 6.0)
+            let was = momentum(s)
+            let had = energy(s)
+            s.tick(60)
+            let is = momentum(s)
+            for k in 0..3u64 { assert (is[k] - was[k]).abs() < 0.02 }
+            assert energy(s) < 0.8 * had && energy(s) > 0.0
+        }
+    }
+}
+
+test "a contact's impulse is the momentum it handed over" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..40 {
+            let r = std.rand.seeded(seed)
+            let s = Scene.floating()
+            let way = some_vec(mut r, 1.0).unit_or(UP)
+            let _ = s.put(some_vec(mut r, 5.0), sanguine.Body {
+                shape: some_shape(mut r, 0.3, 1.0), mass: r.range_f32(0.1, 10.0), friction: 0.0, bounce: r.unit_f32(),
+            })
+            let _ = s.put(s.pos[0].add_scaled(way, 3.0), sanguine.Body {
+                shape: some_shape(mut r, 0.3, 1.0), vel: way.scale(-r.range_f32(5.0, 50.0)),
+            })
+            let given = sanguine.Vec3 {}
+            for _ in 0..40 {
+                s.tick(1)
+                for c in s.physics.contacts { given = given.add_scaled(c.normal, -c.impulse) }
+            }
+            let took = s.body[0].vel.scale(s.body[0].mass)
+            assert took.len() > 0.1 && took.sub(given).len() < 1e-3 * took.len()
+        }
+    }
+}
+
+test "a stack of boxes settles and stays" {
+    provide { std.tasks.PoolTasks } {
+        let s = Scene.on_floor()
+        for i in 0..10 { let _ = s.put(v(0.0, 0.55 + i.to_f32() * 1.05, 0.0), sanguine.Body { shape: block(0.5) }) }
+        s.tick(200)
+        let rest = s.clone()
+        s.tick(600)
+        for i in 1..11 {
+            let at = s.pos[i]
+            assert at.sub(rest.pos[i]).len() < 0.001 && at.x.abs() + at.z.abs() < 0.001
+            assert (at.y - (i.to_f32() - 0.5)).abs() < 0.02 * i.to_f32() && s.body[i].vel.len() < 0.001
+        }
+        // Each contact carries exactly what stands on it.
+        assert s.physics.contacts.len() == 10
+        for c in s.physics.contacts {
+            assert c.phase is .Stays && c.normal == UP
+            assert (c.impulse - (10 - c.a.index).to_f32() * 10.0 * DT).abs() < 0.001
+        }
+    }
+}
+
+/// A cube three metres each way, closed off by six planes or by boxes `thin` metres thick.
+priv fn room(thin: f32, planes: bool, vel: sanguine.Vec3) -> Scene {
+    let s = Scene {}
+    for n in [v(1.0, 0.0, 0.0), v(-1.0, 0.0, 0.0), UP, UP.neg(), v(0.0, 0.0, 1.0), v(0.0, 0.0, -1.0)] {
+        let half = v(3.0, 3.0, 3.0).add(sanguine.Vec3.splat(thin * 2.0)).sub(n.abs().scale(3.0 + thin))
+        let (shape, away): (sanguine.Shape, f32) = if planes { (.Plane { normal: n.neg() }, 3.0) } else { (.Box { half }, 3.0 + thin) }
+        let _ = s.put(n.scale(away), sanguine.Body { shape, mass: 0.0, vel })
+    }
+    s
+}
+
+test "nobody leaves a closed room, however fast or heavy the others, thin the walls, hard the flight and long the ticks" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..240 {
+            let r = std.rand.seeded(seed)
+            let flight = if r.below(2) == 0 { some_vec(mut r, 500.0) } else { sanguine.Vec3 {} }
+            let s = room(r.range_f32(0.001, 0.2), r.below(4) == 0, flight)
+            let speed: f32 = [10.0f32, 100.0, 1000.0][r.below(3)]
+            for _ in 0..[1u64, 5, 30][r.below(3)] {
+                let size: f32 = [0.01f32, 0.1, 0.5][r.below(3)]
+                let _ = s.put(some_vec(mut r, 2.4), sanguine.Body {
+                    shape: some_shape(mut r, size * 0.5, size), vel: some_vec(mut r, speed), mass: r.range_f32(-13.0, 20.0).exp(),
+                    bounce: r.unit_f32(), friction: r.unit_f32(),
+                })
+            }
+            let dt = [DT, DT, 0.1, 0.5][r.below(4)]
+            for _ in 0..25 {
+                s.step(dt)
+                let middle = s.pos[0].add(s.pos[1]).scale(0.5)
+                for i in 6..s.pos.len() {
+                    let p = s.pos[i].sub(middle).abs()
+                    assert p.x < 3.0 && p.y < 3.0 && p.z < 3.0
+                }
+            }
+        }
+    }
+}
+
+test "a box that comes in over the edge of a wall lands on it" {
+    provide { std.tasks.PoolTasks } {
+        for half in [0.01f32, 0.5] {
+            let s = Scene.floating()
+            let _ = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, shape: .Box { half: v(5.0, half, 5.0) } })
+            // Only a millimetre of it is above the wall when the tick begins, most of it when it lands.
+            let i = s.put(v(5.499, half + 0.512, 0.0), sanguine.Body { shape: block(0.5), vel: v(-300.0, -900.0, 0.0) })
+            s.tick(2)
+            assert (s.pos[i].y - half - 0.5).abs() < 0.01
+        }
+    }
+}
+
+test "a contact lies where the two surfaces meet" {
+    provide { std.tasks.PoolTasks } {
+        for a in [block(0.5), ball(0.5)] { for b in [block(0.5), ball(0.5)] {
+            let s = Scene.floating()
+            let _ = s.put(v(-4.5, 0.0, 0.0), sanguine.Body { shape: a, vel: v(300.0, 0.0, 0.0) })
+            let _ = s.put(sanguine.Vec3 {}, sanguine.Body { shape: b, mass: 0.0 })
+            s.tick(1)
+            assert s.physics.contacts[0].at.sub(v(-0.5, 0.0, 0.0)).len() < 0.001
+        } }
+        for seed in 0..200 {
+            let r = std.rand.seeded(seed)
+            let s = Scene.floating()
+            let _ = s.put(some_vec(mut r, 1.0), sanguine.Body { mass: r.below(2).to_f32(), shape: some_shape(mut r, 0.1, 1.0) })
+            let way = some_vec(mut r, 1.0).unit_or(UP)
+            let speed: f32 = [2.0f32, 300.0][r.below(2)]
+            let _ = s.put(s.pos[0].add_scaled(way, 4.0), sanguine.Body { shape: some_shape(mut r, 0.1, 1.0), vel: way.scale(-speed) })
+            for _ in 0..90 {
+                s.tick(1)
+                for c in s.physics.contacts {
+                    let p = distance(s.body[0], s.pos[0], c.at).abs()
+                    let q = distance(s.body[1], s.pos[1], c.at).abs()
+                    // Fast ones may have slid apart again before the tick is over.
+                    assert c.phase is .Ended || (p.min(q) < 0.001 && (speed > 2.0 || p.max(q) < 0.1))
+                }
+            }
+        }
+    }
+}
+
+test "a sensor notices whatever overlaps it on the way, and nothing else" {
+    provide { std.tasks.PoolTasks } {
+        let hits: u64 = 0
+        for seed in 0..1000 {
+            let r = std.rand.seeded(seed)
+            let s = Scene.floating()
+            let _ = s.put(some_vec(mut r, 1.0), sanguine.Body { mass: 0.0, sensor: true, shape: some_shape(mut r, 0.1, 1.0), vel: some_vec(mut r, 30.0) })
+            let speed: f32 = [1.0f32, 100.0, 600.0][r.below(3)]
+            let _ = s.put(some_vec(mut r, 2.0), sanguine.Body { shape: some_shape(mut r, 0.05, 1.0), vel: some_vec(mut r, speed) })
+            let deep = deepest(s, DT, 400)
+            let vel = s.body[1].vel
+            s.tick(1)
+            hits += s.physics.contacts.len()
+            if deep.abs() > 0.03 { assert s.physics.contacts.len() == (if deep > 0.0 { 1u64 } else { 0 }) }
+            assert s.body[1].vel == vel
+        }
+        assert hits > 100
+        // A corner 5 mm inside, one 12 mm short of it, and two that fly past 12 mm above.
+        for (from, x, found) in [
+            (v(0.595, 0.595, 0.0), 0.0f32, true), (v(0.61, 0.61, 0.0), 0.0, false),
+            (v(-0.615, 0.612, 0.0), 60.0, false), (v(-2.0, 0.612, 0.0), 240.0, false),
+        ] { for shape in [block(0.1), ball(0.1)] {
+            let s = Scene.floating()
+            let _ = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, sensor: true, shape: block(0.5) })
+            let _ = s.put(from, sanguine.Body { shape, vel: v(x, 0.0, 0.0) })
+            s.tick(1)
+            assert (s.physics.contacts.len() == 1) == (found && (shape == block(0.1) || depth(s.body[0], s.pos[0], s.body[1], from) > 0.0))
+        } }
+    }
+}
+
+test "a crowd on one spot costs a bounded number of contacts, respects walls and spreads" {
+    provide { std.tasks.PoolTasks } {
+        let s = Scene.floating()
+        for i in 0..25 { let _ = s.put(lattice(i, 5, 1).add(v(-2.0, 0.5, -2.0)), sanguine.Body { mass: 0.0, shape: block(0.5) }) }
+        for _ in 0..2000 { let _ = s.put(v(0.0, -0.6, 0.0), sanguine.Body { vel: v(0.0, 20.0, 0.0) }) }
+        for _ in 0..3 {
+            s.tick(1)
+            assert s.physics.contacts.len() > 2000 && s.physics.contacts.len() < 200_000
+            for at in s.pos[25..] { assert at.y < 0.0 }
+        }
+        s.ids.truncate(300)
+        s.pos.truncate(300)
+        s.body.truncate(300)
+        s.tick(300)
+        for i in 25..300 { for j in 25..i { assert s.pos[i].sub(s.pos[j]).len() > 0.9 } }
+    }
+}
+
+test "time runs as fast in long ticks as in short ones" {
+    provide { std.tasks.PoolTasks } {
+        for (rate, substeps) in [(240u64, 1u64), (120, 4), (30, 2), (10, 8)] {
+            let dt = 1.0 / rate.to_f32()
+            let s = Scene.on_floor()
+            s.physics.substeps = substeps
+            let i = s.put(v(0.0, 10.0, 0.0), sanguine.Body { mass: 3.0 })
+            for _ in 0..rate { s.step(dt) }
+            // Speed grows at the start of every substep, so the fall is half a substep ahead.
+            assert (10.0 - s.pos[i].y - 5.0 * (1.0 + dt / substeps.to_f32())).abs() < 0.001
+            for _ in 0..rate * 4 { s.step(dt) }
+            assert (s.pos[i].y - 0.5).abs() < 0.01 && (s.physics.contacts[0].impulse - 30.0 * dt).abs() < 0.01 * dt
+        }
+    }
+}
+
+/// The deepest a free flight of `time` seconds would bring the first two bodies into each other.
+priv fn deepest(s: Scene, time: f32, samples: u64) -> f64 {
+    let deep: f64 = -std.f64.INFINITY
+    for k in 0..=samples {
+        let t = k.to_f32() * time / samples.to_f32()
+        let (p, q) = (s.pos[0].add_scaled(s.body[0].vel, t), s.pos[1].add_scaled(s.body[1].vel, t))
+        deep = deep.max(depth(s.body[0], p, s.body[1], q))
+    }
+    deep
+}
+
+test "two bodies whose ways cross always meet, whatever their shapes, directions and speeds" {
+    provide { std.tasks.PoolTasks } {
+        let crossings: u64 = 0
+        for seed in 0..3000 {
+            let r = std.rand.seeded(seed)
+            let s = Scene.floating()
+            // Aimed to be near one spot at one time in the first two ticks.
+            let when = r.range_f32(0.2, 1.8) * DT
+            for _ in 0..2 {
+                let size: f32 = [0.02f32, 0.1, 0.5][r.below(3)]
+                let at = some_vec(mut r, 2.0)
+                let _ = s.put(at, sanguine.Body {
+                    shape: some_shape(mut r, size * 0.3, size), mass: r.range_f32(0.1, 10.0), bounce: r.unit_f32(),
+                    vel: some_vec(mut r, 0.3).sub(at).scale(1.0 / when),
+                })
+            }
+            let apart = -depth(s.body[0], s.pos[0], s.body[1], s.pos[1])
+            if apart < 0.03 || s.body[0].vel.len().max(s.body[1].vel.len()) > sanguine.MAX_SPEED { continue }
+            if deepest(s, 2.0 * DT, 400) < 0.01 { continue }
+            crossings += 1
+            let met = false
+            for _ in 0..2 {
+                s.tick(1)
+                for c in s.physics.contacts { met = met || s.pos[1].sub(s.pos[0]).dot(c.normal) > 0.0 }
+            }
+            assert met && depth(s.body[0], s.pos[0], s.body[1], s.pos[1]) < 0.01
+        }
+        assert crossings > 1000
+    }
+}
+
+test "a ball comes back to the height its bounce says" {
+    provide { std.tasks.PoolTasks } {
+        for bounce in [0.0f32, 0.3, 0.6, 0.9, 1.0] {
+            let s = Scene.on_floor()
+            let i = s.put(v(0.0, 5.5, 0.0), sanguine.Body { bounce })
+            while !(s.physics.contacts.len() > 0) { s.tick(1) }
+            let top: f32 = 0.0
+            for _ in 0..120 { s.tick(1); if s.pos[i].y - 0.5 > top { top = s.pos[i].y - 0.5 } }
+            assert (top - 5.0 * bounce * bounce).abs() < 0.2
+        }
+    }
+}
+
+test "without gravity even the slightest hit bounces" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let s = Scene.floating()
+        let _ = s.put(v(0.0, 0.0, 0.0), floor())
+        let _ = s.put(v(0.0, 4.0, 0.0), sanguine.Body { mass: 0.0, shape: .Plane { normal: v(0.0, -1.0, 0.0) } })
+        let vel = v(r.range_f32(-20.0, 20.0), r.range_f32(0.01, 2.0), 0.0)
+        let i = s.put(v(0.0, 2.0, 0.0), sanguine.Body { vel, bounce: 1.0, friction: 0.0 })
+        for _ in 0..2000 {
+            s.tick(1)
+            assert (s.body[i].vel.y.abs() - vel.y).abs() < 0.001 && s.body[i].vel.x == vel.x
+        }
+    }
+}
+
+/// Boxes and balls falling into a heap between four walls.
+priv fn heap(seed: u64, n: u64, wide: u64) -> Scene {
+    let r = std.rand.seeded(seed)
+    let s = Scene.on_floor()
+    let edge = wide.to_f32() * 0.55
+    for normal in [v(1.0, 0.0, 0.0), v(-1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), v(0.0, 0.0, -1.0)] {
+        let _ = s.put(normal.scale(-edge), sanguine.Body { mass: 0.0, shape: .Plane { normal } })
+    }
+    let half = (wide.to_f32() - 1.0) * 0.5
+    for i in 0..n {
+        let at = v((i % wide).to_f32() - half, 0.6 + (i / wide / wide).to_f32() * 1.05, (i / wide % wide).to_f32() - half)
+        let _ = s.put(at.add(some_vec(mut r, 0.05)), sanguine.Body {
+            shape: some_shape(mut r, 0.3, 0.5), mass: r.range_f32(0.5, 2.0), bounce: r.unit_f32() * 0.5,
+        })
+    }
+    s
+}
+
+test "one thread and many leave the same bits" {
+    let start = heap(1, 3000, 14)
+    // A boulder among them, that threads must share.
+    let _ = start.put(v(0.0, 24.0, 0.0), sanguine.Body { shape: ball(4.0), mass: 500.0, vel: v(0.0, -20.0, 0.0) })
+    let many = start.clone()
+    let one = start
+    provide { std.tasks.PoolTasks } { many.tick(60) }
+    provide { std.tasks.Tasks = std.tasks.Tasks.Deterministic } { one.tick(60) }
+    assert many == one && many.physics.contacts.len() > 3000
+}
+
+priv fn packed<T: bind.Pack>(x: T) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(x, mut bytes.items)
+    bytes
+}
+
+priv fn unpacked<T: bind.Pack>(bytes: [u8]) -> T fails { Malformed, bind.TooLarge } {
+    let at = bind.reader(bytes)?
+    let x: T = bind.Pack.unpack(bytes, mut at)?
+    bind.finished(bytes, at)?
+    x
+}
+
+test "a save taken in the middle of a heap goes on bit for bit" {
+    provide { std.tasks.PoolTasks } {
+        let s = heap(2, 400, 7)
+        for _ in 0..6 {
+            s.tick(15)
+            let back: Scene = unpacked(packed(s))?
+            assert back == s
+            let on = s.clone()
+            on.tick(10)
+            back.tick(10)
+            assert packed(back) == packed(on)
+        }
+    }
+}
+
+/// `c` with a push and a drag that only a file could hold.
+priv fn forged(c: sanguine.Contact, push: str, drag: str) -> sanguine.Contact fails { std.json.Bad } {
+    let who = "\"a\":\"${c.a}\",\"b\":\"${c.b}\",\"phase\":\"Stays\""
+    let how = "\"at\":[0,0,0],\"normal\":${std.json.encode(c.normal)},\"impulse\":1,\"push\":$push,\"drag\":$drag"
+    std.json.decode("{$who,$how}")?
+}
+
+priv fn changed(c: sanguine.Contact, f: (mut sanguine.Contact) -> ()) -> sanguine.Contact {
+    let d = c
+    f(mut d)
+    d
+}
+
+test "a damaged save is refused or harmless" {
+    provide { std.tasks.PoolTasks } {
+        let s = heap(3, 60, 4)
+        s.tick(40)
+        let good = packed(s.physics)
+        let r = std.rand.seeded(3)
+        let refused: u64 = 0
+        for _ in 0..2000 {
+            let bad = good.clone()
+            for _ in 0..1 + r.below(3) { bad[r.below(bad.len())] = [0u8, 255, 127, r.below(256).to_u8()][r.below(4)] }
+            if r.below(8) == 0 { bad.truncate(r.below(bad.len())) }
+            try {
+                let physics: sanguine.Physics = unpacked(bad)?
+                let t = Scene { physics: move physics, ..s.clone() }
+                t.tick(2)
+                for i in 0..t.pos.len() { assert t.pos[i].is_finite() && t.body[i].vel.is_finite() }
+            } catch { Malformed { .. } | bind.TooLarge { .. } => refused += 1 }
+        }
+        assert refused > 200 && refused < 1900
+        // Numbers no solve leaves behind are refused one by one.
+        let c = s.physics.contacts[0]
+        let negative = forged(c, "-1", "[0,0,0]")?
+        let fine: sanguine.Physics = unpacked(packed(sanguine.Physics { contacts: [forged(c, "1", "[0,0,0]")?] }))?
+        assert fine.contacts.len() == 1
+        for bad in [
+            sanguine.Physics { contacts: [negative] },
+            sanguine.Physics { contacts: [c, c] },
+            sanguine.Physics { contacts: [changed(c) { mut c => c.b = c.a }] },
+            sanguine.Physics { contacts: [changed(c) { mut c => c.normal = UP.scale(2.0) }] },
+            sanguine.Physics { contacts: [changed(c) { mut c => c.impulse = std.f32.INFINITY }] },
+            sanguine.Physics { contacts: [changed(c) { mut c => c.at.y = std.f32.NAN }] },
+        ] {
+            let refused = try {
+                let _ = unpacked<sanguine.Physics>(packed(bad))?
+                false
+            } catch { Malformed { .. } | bind.TooLarge { .. } => true }
+            assert refused
+        }
+        // Settings a game can run with load again, odd ones too.
+        for substeps in [0u64, 33] {
+            let t = Scene { physics: sanguine.Physics { substeps }, ..s.clone() }
+            t.tick(1)
+            let back: Scene = unpacked(packed(t))?
+            assert back == t
+        }
+        // JSON does not pass that gate, so the solver itself takes anything.
+        let odd = sanguine.Physics { gravity: v(0.0, -1e30, 0.0), substeps: 0 }
+        for c in s.physics.contacts { odd.contacts.push(forged(c, "1e38", std.json.encode(some_vec(mut r, 1e30)))?) }
+        for _ in 0..50 { odd.contacts.push(odd.contacts[r.below(odd.contacts.len())]) }
+        let t = Scene { physics: move odd, ..s.clone() }
+        t.tick(1)
+        for i in 0..t.pos.len() {
+            assert t.pos[i].is_finite() && t.body[i].vel.is_finite()
+            assert t.pos[i].sub(s.pos[i]).len() < 20.0 && t.pos[i].y > -1.0
+        }
+    }
+}
+
+test "a body that makes no sense is left out and disturbs nobody" {
+    provide { std.tasks.PoolTasks } {
+        let clean = heap(4, 200, 6)
+        let dirty = clean.clone()
+        let nan = std.f32.NAN
+        let inf = std.f32.INFINITY
+        let here = clean.pos[50]
+        for (at, body) in [
+            (v(nan, 1.0, 0.0), sanguine.Body {}), (v(0.0, inf, 0.0), sanguine.Body {}),
+            (v(0.0, 0.0, 70_000.0), sanguine.Body {}), (here, sanguine.Body { vel: v(0.0, nan, 0.0) }),
+            (here, sanguine.Body { vel: v(-inf, 0.0, 0.0) }), (here, sanguine.Body { vel: v(1e20, 0.0, 0.0) }), (here, sanguine.Body { shape: ball(nan) }),
+            (here, sanguine.Body { shape: ball(-1.0) }), (here, sanguine.Body { shape: ball(0.0) }),
+            (here, sanguine.Body { shape: ball(inf) }),
+            (here, sanguine.Body { shape: .Box { half: v(1.0, 1.0, nan) } }), (here, sanguine.Body { mass: -1.0 }),
+            (here, sanguine.Body { mass: nan }), (here, sanguine.Body { mass: 1e-30 }), (here, sanguine.Body { mass: inf }),
+            (here, sanguine.Body { bounce: nan }), (here, sanguine.Body { bounce: 2.0 }), (here, sanguine.Body { friction: -1.0 }),
+            (here, sanguine.Body { shape: .Plane { normal: UP } }),
+            (here, sanguine.Body { mass: 0.0, shape: .Plane { normal: sanguine.Vec3 {} } }),
+        ] { let _ = dirty.put(at, body) }
+        let n = clean.ids.len()
+        assert dirty.bodies().refused() == dirty.ids[n..].to_vec() && clean.bodies().refused().len() == 0
+        let before = packed(dirty.body[n..].to_vec())
+        clean.tick(60)
+        dirty.tick(60)
+        assert dirty.pos[..n].to_vec() == clean.pos && dirty.body[..n].to_vec() == clean.body
+        assert dirty.physics == clean.physics
+        assert packed(dirty.body[n..].to_vec()) == before && dirty.pos[n + 3] == here
+    }
+}
+
+test "no legal body, however extreme, stops the program or turns another into nonsense" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..12 {
+            let r = std.rand.seeded(seed)
+            let s = Scene.on_floor()
+            for _ in 0..80 {
+                let size = 0.001 * (r.unit_f32() * 17.9).exp()
+                let spot = [sanguine.Vec3 {}, some_vec(mut r, 1.0), some_vec(mut r, sanguine.WORLD_EDGE)][r.below(3)]
+                let mass = if r.below(6) == 0 { 0.0 } else { (r.range_f32(-13.8, 20.7)).exp() }
+                let vel = some_vec(mut r, 1.0).scale([0.0f32, 1.0, 1e3, 1e18][r.below(4)])
+                let _ = s.put(spot, sanguine.Body {
+                    shape: some_shape(mut r, size, size * 1.01), mass, vel, bounce: r.unit_f32(), friction: r.unit_f32() * 1000.0,
+                    sensor: r.below(10) == 0,
+                })
+            }
+            assert s.bodies().refused().len() < 10
+            s.tick(30)
+            for i in 0..s.pos.len() { assert s.pos[i].is_finite() && s.body[i].vel.len() < sanguine.MAX_SPEED + 0.01 }
+            // Even a world added twice leaves contacts that a save accepts.
+            let twice = s.bodies()
+            twice.add(s.ids, s.pos, s.body)
+            s.physics.solve(mut twice, DT)
+            let again: sanguine.Physics = unpacked(packed(s.physics))?
+            assert again == s.physics
+        }
+    }
+}
+
+/// How far along a ray a body begins, found by stepping as far as is safe each time. Infinite if
+/// the ray starts inside or does no more than graze it.
+priv fn march(b: sanguine.Body, at: sanguine.Vec3, from: sanguine.Vec3, dir: sanguine.Vec3) -> f64 {
+    let t: f64 = 0.0
+    let inside = distance(b, at, from) < 0.001
+    for _ in 0..200 {
+        let gap = distance(b, at, from.add_scaled(dir, t.to_f32()))
+        if gap < -0.001 && !inside { return t }
+        if t > 1000.0 { break }
+        t += gap.max(0.002)
+    }
+    std.f64.INFINITY
+}
+
+test "a ray meets the first surface on its way, and nothing it could miss" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..40 {
+            let r = std.rand.seeded(seed)
+            let s = some_crowd(mut r, 1 + r.below(400))
+            if r.below(2) == 0 { let _ = s.put(v(0.0, -1.0, 0.0), floor()) }
+            for b in mut s.body { b.layer = 1u32 << r.below(3).to_u32() }
+            let b = s.bodies()
+            for _ in 0..40 {
+                let from = if r.below(3) == 0 { s.pos[r.below(s.pos.len())] } else { some_vec(mut r, 60.0) }
+                let goal = s.pos[r.below(s.pos.len())].add(some_vec(mut r, 0.5))
+                let toward = if r.below(4) == 0 { UP.scale([1.0f32, -1.0][r.below(2)]) } else { goal.sub(from) }
+                let reach: f32 = if r.below(2) == 0 { std.f32.INFINITY } else { r.range_f32(0.0, 200.0) }
+                let layers = 1 + r.below(7).to_u32()
+                let hit = b.ray(from, toward, reach, layers)
+                let dir = toward.unit_or(UP)
+                let best = reach.to_f64()
+                for i in 0..s.ids.len() {
+                    if s.body[i].layer & layers != 0 { best = best.min(march(s.body[i], s.pos[i], from, dir)) }
+                }
+                assert best == reach.to_f64() || hit.is_some()
+                if hit is .Some(h) {
+                    let i = h.entity.index.to_u64()
+                    assert h.distance <= reach && s.body[i].layer & layers != 0
+                    assert (h.normal.len() - 1.0).abs() < 1e-3 && h.normal.dot(dir) <= 0.0
+                    assert distance(s.body[i], s.pos[i], h.at).abs() < 0.05 && h.distance.to_f64() < best + 0.05
+                }
+            }
+        }
+    }
+}
+
+test "overlap names every body in reach, in order, and no other" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..60 {
+            let r = std.rand.seeded(seed)
+            let s = some_crowd(mut r, 1 + r.below(400))
+            let _ = s.put(v(0.0, -1.0, 0.0), floor())
+            for b in mut s.body { b.layer = 1u32 << r.below(3).to_u32() }
+            let b = s.bodies()
+            for _ in 0..20 {
+                let probe = sanguine.Body { shape: some_shape(mut r, 0.01, [0.1f32, 3.0, 300.0][r.below(3)]) }
+                let at = if r.below(2) == 0 { s.pos[r.below(s.pos.len())] } else { some_vec(mut r, 50.0) }
+                let layers = 1 + r.below(7).to_u32()
+                let found = b.overlap(probe.shape, at, layers)
+                let k: u64 = 0
+                for i in 0..s.ids.len() {
+                    let is = k < found.len() && found[k] == s.ids[i]
+                    if is { k += 1 }
+                    let deep = depth(probe, at, s.body[i], s.pos[i])
+                    let asked = s.body[i].layer & layers != 0
+                    if !asked || deep.abs() > 0.002 { assert is == (deep > 0.0 && asked) }
+                }
+                assert k == found.len()
+            }
+        }
+        let b = Scene.on_floor().bodies()
+        assert b.overlap(floor().shape, UP, ALL).len() == 0 && b.overlap(ball(std.f32.NAN), UP, ALL).len() == 0
+        assert b.ray(UP, UP.neg(), std.f32.NAN, ALL) == .None && b.ray(UP, sanguine.Vec3 {}, 1.0, ALL) == .None
+    }
+}
+
+test "of several bodies at one distance a ray names the first" {
+    let s = Scene {}
+    for _ in 0..200 { let _ = s.put(v(5.0, 0.0, 0.0), sanguine.Body {}) }
+    let r = std.rand.seeded(1)
+    r.shuffle(mut s.ids)
+    let b = s.bodies()
+    let first = sanguine.Entity { index: 0, gen: 1 }
+    let hit = sanguine.RayHit { entity: first, distance: 4.5, at: v(4.5, 0.0, 0.0), normal: v(-1.0, 0.0, 0.0) }
+    assert b.ray(sanguine.Vec3 {}, v(3.0, 0.0, 0.0), 100.0, ALL) == .Some(hit)
+}
+
+test "contacts begin, stay and end once, sensors only watch, and layers must agree" {
+    provide { std.tasks.PoolTasks } {
+        let s = Scene.floating()
+        let gate = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, sensor: true, shape: block(0.5) })
+        let ghost = s.put(v(0.0, 0.1, 0.0), sanguine.Body { layer: 2, hits: 4 })
+        let fly = s.put(v(-2.0, 0.0, 0.0), sanguine.Body { vel: v(6.0, 0.0, 0.0), hits: 1 })
+        let seen: Vec<sanguine.Phase> = []
+        for _ in 0..60 {
+            s.tick(1)
+            for c in s.physics.contacts {
+                assert c.a == s.ids[gate] && c.b == s.ids[fly] && c.impulse == 0.0
+                if seen.len() == 0 || !(c.phase is .Stays) || !(seen[seen.len() - 1] is .Stays) { seen.push(c.phase) }
+            }
+        }
+        assert seen == [.Began, .Stays, .Ended] && s.body[fly].vel.x == 6.0 && s.pos[ghost].y == 0.1
+        // Gone from the world while touching: that ends the contact too.
+        s.pos[fly] = sanguine.Vec3 {}
+        s.tick(2)
+        assert s.physics.contacts[0].phase is .Stays
+        s.body[fly].hits = 0
+        s.tick(1)
+        assert s.physics.contacts.len() == 1 && s.physics.contacts[0].phase is .Ended
+        s.tick(1)
+        assert s.physics.contacts.len() == 0
+    }
+}
+
+test "a box and a ball slide over a tiled floor as if it were one piece" {
+    provide { std.tasks.PoolTasks } {
+        for (shape, speed) in [
+            (block(0.4), 7.3f32), (block(0.4), 8.0), (block(0.4), 1.0),
+            (ball(0.4), 7.3), (ball(0.4), 8.0), (ball(0.4), 2.5), (ball(0.4), 1.0),
+        ] {
+            let s = Scene {}
+            for i in 0..40 { let _ = s.put(v(i.to_f32(), -0.5, 0.0), sanguine.Body { mass: 0.0, shape: block(0.5) }) }
+            let i = s.put(v(0.0, 0.4, 0.0), sanguine.Body { shape, vel: v(speed, 0.0, 0.0), friction: 0.0 })
+            for _ in 0..240 {
+                s.tick(1)
+                assert (s.body[i].vel.x - speed).abs() < 0.01 && (s.pos[i].y - 0.4).abs() < 0.001
+            }
+        }
+    }
+}
+
+test "friction holds on a slope up to its angle, and a lift carries what stands on it" {
+    provide { std.tasks.PoolTasks } {
+        for (friction, holds) in [(0.45f32, false), (0.55, true)] {
+            // A slope of one in two.
+            let normal = v(-1.0, 2.0, 0.0).unit_or(UP)
+            let s = Scene {}
+            let _ = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, shape: .Plane { normal }, friction })
+            let i = s.put(normal.scale(0.5), sanguine.Body { friction })
+            s.tick(120)
+            assert holds == (s.pos[i].sub(normal.scale(0.5)).len() < 0.02)
+        }
+        let s = Scene {}
+        let lift = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, shape: block(1.0), vel: v(1.0, 2.0, 0.0) })
+        let box = s.put(v(0.0, 1.5, 0.0), sanguine.Body { shape: block(0.5) })
+        s.tick(120)
+        assert (s.pos[lift].y - 4.0).abs() < 0.001 && (s.pos[box].y - s.pos[lift].y - 1.5).abs() < 0.02
+        assert (s.body[box].vel.sub(s.body[lift].vel)).len() < 0.01
+    }
+}
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Things { pub pos: Vec<sanguine.Vec3> = [], pub body: Vec<sanguine.Body> = [], pub tag: Vec<u64> = [] }
+
+test "a world's bodies find their rows again after others came and went" {
+    let c = Things.bits()
+    let w = sanguine.World.new<Things>()
+    let physics = sanguine.Physics {}
+    let ids = [w.spawn(Things {
+        pos: [v(i.to_f32() * 3.0, 10.0, 0.0)], body: [sanguine.Body {}], tag: if i % 3 == 0 { [i] } else { [] },
+    }) for i in 0..100]
+    let bodies = sanguine.Bodies.new()
+    w.scan(c.pos | c.body) { t, e => bodies.add(e, t.pos, t.body) }
+    provide { std.tasks.PoolTasks } { physics.solve(mut bodies, DT) }
+    for i in 0..100 { if i % 7 == 0 { let _ = w.despawn(ids[i]) } }
+    let late = w.spawn(Things { pos: [sanguine.Vec3 {}], body: [sanguine.Body {}] })
+    let _ = w.insert(ids[50], Things { tag: [1] })
+    w.each(c.pos | c.body) { mut t, e => bodies.write(e, mut t.pos, mut t.body) }
+    for i in 0..100 {
+        let y = w.get(ids[i], c.pos | c.body) { t, k => (t.pos[k].x, t.pos[k].y < 10.0 && t.body[k].vel.y < 0.0) }
+        assert y == if i % 7 == 0 { .None } else { .Some((i.to_f32() * 3.0, true)) }
+    }
+    assert w.get(late, c.pos) { t, k => t.pos[k] } == .Some(sanguine.Vec3 {})
+}
+
+@derive(Default, sanguine.Component)
+pub struct Rules { pub physics: sanguine.Physics = sanguine.Physics {} }
+
+@derive(Copy, Default, sanguine.Component)
+pub struct Keys { pub jump: bool = false }
+
+priv fn tick(mut s: sanguine.Sim<Things, Rules, Keys>) needs { std.tasks.Tasks } {
+    let c = Things.bits()
+    let bodies = sanguine.Bodies.new()
+    s.world.scan(c.pos | c.body) { t, ids => bodies.add(ids, t.pos, t.body) }
+    s.res.physics.solve(mut bodies, s.dt)
+    s.world.each(c.pos | c.body) { mut t, ids => bodies.write(ids, mut t.pos, mut t.body) }
+    for hit in s.res.physics.contacts { if hit.phase is .Began { s.note("landed", hit.b, hit.impulse) } }
+}
+
+test "a sim with physics runs as the header shows and survives a save" {
+    provide { std.tasks.PoolTasks } {
+        let s = sanguine.Sim.new<Things, Rules, Keys>(1)
+        let _ = s.world.spawn(Things { pos: [sanguine.Vec3 {}], body: [floor()] })
+        let ball = s.world.spawn(Things { pos: [v(0.0, 1.0, 0.0)], body: [sanguine.Body {}] })
+        for _ in 0..30 { s.step(tick) }
+        let notes = s.take_notes()
+        assert notes.list.len() == 1 && notes.list[0].entity == ball && notes.list[0].value > 2.0
+        let back: sanguine.Sim<Things, Rules, Keys> = unpacked(packed(s))?
+        for _ in 0..30 {
+            s.step(tick)
+            back.step(tick)
+        }
+        assert back == s
+    }
+}

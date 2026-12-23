@@ -1,0 +1,74 @@
+/// Bodies that have come to rest between four walls, every one in contact: the dearest state
+/// there is. These run on one thread.
+namespace bench
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Solid { pub pos: Vec<sanguine.Vec3> = [], pub body: Vec<sanguine.Body> = [] }
+
+pub struct Pile { pub world: sanguine.World<Solid>, pub physics: sanguine.Physics }
+
+pub fn Pile.tick(mut p: Pile) needs { std.tasks.Tasks } {
+    let c = Solid.bits()
+    let bodies = sanguine.Bodies.new()
+    p.world.scan(c.pos | c.body) { t, ids => bodies.add(ids, t.pos, t.body) }
+    p.physics.solve(mut bodies, 0.016666668)
+    p.world.each(c.pos | c.body) { mut t, ids => bodies.write(ids, mut t.pos, mut t.body) }
+}
+
+/// `n` balls and boxes in layers of `wide` by `wide`, after `ticks` of settling. With `aside` 0
+/// they stand in columns; with 0.5 every other layer starts half a step aside and they tumble
+/// into a heap.
+pub fn Pile.settled(n: u64, wide: u64, aside: f32, ticks: u64) -> Pile needs { std.tasks.Tasks } {
+    let p = Pile { world: sanguine.World.new<Solid>(), physics: sanguine.Physics {} }
+    let edge = wide.to_f32() * 0.55
+    let up = sanguine.vec3(0.0, 1.0, 0.0)
+    let east = sanguine.vec3(1.0, 0.0, 0.0)
+    let south = sanguine.vec3(0.0, 0.0, 1.0)
+    for (normal, from) in [(up, 0.0f32), (east, edge), (east.neg(), edge), (south, edge), (south.neg(), edge)] {
+        let _ = p.world.spawn(Solid { pos: [normal.scale(-from)], body: [sanguine.Body { mass: 0.0, shape: .Plane { normal } }] })
+    }
+    let r = std.rand.seeded(1)
+    for i in 0..n {
+        let layer = i / wide / wide
+        let first = 0.5 - wide.to_f32() * 0.5 + ((layer % 2).to_f32() - 0.5) * aside
+        let x = first + (i % wide).to_f32() + r.range_f32(-0.05, 0.05)
+        let z = first + (i / wide % wide).to_f32() + r.range_f32(-0.05, 0.05)
+        let half = r.range_f32(0.3, 0.5)
+        let shape: sanguine.Shape = if i % 2 == 0 { .Ball { radius: half } } else { .Box { half: sanguine.Vec3.splat(half) } }
+        let _ = p.world.spawn(Solid { pos: [sanguine.vec3(x, 0.6 + layer.to_f32() * 1.05, z)], body: [sanguine.Body { shape }] })
+    }
+    for _ in 0..ticks { p.tick() }
+    p
+}
+
+priv fn tick_pile(mut b: std.perf.Bencher, aside: f32) -> u64 {
+    provide { std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let p = Pile.settled(N, 20, aside, 400)
+        while b.step() { p.tick() }
+        sanguine.fingerprint(p.world)
+    }
+}
+
+pub fn bench_columns_10k(mut b: std.perf.Bencher) -> u64 { tick_pile(mut b, 0.0) }
+
+pub fn bench_heap_10k(mut b: std.perf.Bencher) -> u64 { tick_pile(mut b, 0.5) }
+
+/// A thousand rays from the middle of a heap of 10,000 bodies in every direction, sorting the
+/// bodies into the grid included.
+pub fn bench_rays_1k(mut b: std.perf.Bencher) -> u64 {
+    let c = Solid.bits()
+    provide { std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let p = Pile.settled(N, 20, 0.5, 200)
+        let hits: u64 = 0
+        while b.step() {
+            let r = std.rand.seeded(1)
+            let bodies = sanguine.Bodies.new()
+            p.world.scan(c.pos | c.body) { t, ids => bodies.add(ids, t.pos, t.body) }
+            for _ in 0..1000 {
+                let toward = sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0))
+                if bodies.ray(sanguine.vec3(0.0, 30.0, 0.0), toward, 100.0, 0xFFFF_FFFF).is_some() { hits += 1 }
+            }
+        }
+        hits
+    }
+}
