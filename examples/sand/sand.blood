@@ -26,7 +26,9 @@ priv const PLANES: u64 = 3
 /// has not changed for longer has been tried in every direction and cannot move.
 priv const PERIOD: u32 = 8
 /// Sheets of constant y handled together, a multiple of twice the longest step in y.
-priv const GROUP: u64 = 8
+priv const GROUP: u64 = 16
+/// How far down a slump goes, for 8 cells over.
+priv const DROP: u64 = 5
 /// Words of a row, with a spare block on either side.
 priv const PAD: u64 = 64
 
@@ -41,7 +43,7 @@ priv fn Shape.row(sh: Shape, y: u64, z: u64) -> u64 { y * sh.sheet + sh.high * H
 @inline
 priv fn Shape.head(sh: Shape, y: u64, z: u64) -> u64 { y * sh.sheet + z * HEAD }
 
-/// An empty box. The x side comes in blocks of 256 cells, at most 1536, the y side in eights; y and
+/// An empty box. The x side comes in blocks of 256 cells, at most 1536, the y side in sixteens; y and
 /// z go up to 4096.
 pub fn Sand.new(wide: u64, deep: u64, high: u64) -> Sand
     requires wide % 256 == 0 && wide > 0 && wide <= 1536 && deep % GROUP == 0 && deep > 0 && deep <= 4096 && high >= 4 && high <= 4096 {
@@ -167,8 +169,10 @@ priv fn mix(v: u64) -> u64 {
 /// 1. Grains with nothing under them fall one cell, and up to three more the further below the top
 ///    they are, each at a pace of its own.
 /// 2. A grain on top of one at rest slides one cell sideways and down, straight or diagonally, if
-///    it has room, or rolls three across and two down. That lets slopes stand at about 34 degrees,
-///    as dry sand does, whichever way they face.
+///    it has room.
+/// 3. Where the ground drops by more than 5 cells over 8, all the sand above that line goes at once,
+///    8 cells over and 5 down, so an avalanche is as deep as the slope is too steep. That leaves
+///    slopes of about 32 degrees, as dry sand does, whichever way they face.
 ///
 /// Which of the directions is tried, and where the groups meet, changes from tick to tick.
 pub fn Sand.step(mut s: Sand) needs { std.tasks.Tasks } {
@@ -197,7 +201,7 @@ priv fn not(v: simd<u32, 8>) -> simd<u32, 8> { v ^ all(~0u32) }
 @inline
 priv fn any(v: simd<u32, 8>) -> bool { std.simd.boolx8.bitmask(all(0) < v) != 0 }
 
-/// The row at `row` shifted so that bit x tells about cell x + `by`; `by` is -3 to 3, not 0.
+/// The row at `row` shifted so that bit x tells about cell x + `by`; `by` is -31 to 31, not 0.
 @inline
 priv fn look(g: [u32], row: u64, i: u64, by: i32) -> simd<u32, 8> {
     if by > 0 {
@@ -247,19 +251,19 @@ priv fn sweep(mut g: [u32], sh: Shape, t: u32, lazy: bool, first: u64) {
     }
     // The bits that fell in the main pass, for the last two rows: a grain on one of these is in free
     // fall beside others, not lying on anything.
-    let fell: [u32; 1024] = [0u32; 1024]
+    let fell: [u32; 2048] = [0u32; 2048]
     let dx: i32 = if t & 1 == 0 { 1 } else { -1 }
     let back = t & 2 == 0
     for z in 0..sh.high {
-        let now = z % 2 * 512
-        let act = awake(g, sh, sheets, if z < 2 { 0 } else { z - 2 }, std.num.min(z + 2, sh.high), t, lazy)
-        if act == 0 || z + 1 == sh.high { for i in now..now + 512 { fell[i] = 0 } }
+        let now = z % 2 * (GROUP * PAD)
+        let act = awake(g, sh, sheets, if z < DROP { 0 } else { z - DROP }, std.num.min(z + 2, sh.high), t, lazy)
+        if act == 0 || z + 1 == sh.high { for i in now..now + GROUP * PAD { fell[i] = 0 } }
         if act == 0 { continue }
         if z + 1 < sh.high { for s in 0..sheets { fall(mut g, sh, s, z, act, t, mut fell[now + s * PAD..now + s * PAD + PAD]) } }
         if z < 1 { continue }
         // Which blocks have a grain on top of one at rest. The moves below only ever take from these.
-        let free = 512 - now
-        let on: [u32; 8] = [0u32; 8]
+        let free = GROUP * PAD - now
+        let on: [u32; 16] = [0u32; 16]
         let some: u32 = 0
         for s in 0..sheets { on[s] = lying(g, sh, s, z, act, fell[free + s * PAD..free + s * PAD + PAD]); some |= on[s] }
         if some == 0 { continue }
@@ -269,11 +273,13 @@ priv fn sweep(mut g: [u32], sh: Shape, t: u32, lazy: bool, first: u64) {
             slide(mut g, sh, a, b, z, 0, on[a], t, fell[free + a * PAD..free + a * PAD + PAD])
             slide(mut g, sh, a, b, z, dx, on[a], t, fell[free + a * PAD..free + a * PAD + PAD])
         }
-        if z < 2 { continue }
-        for s in 0..sheets { roll_x(mut g, sh, s, z, 3 * dx, on[s], t, fell[free + s * PAD..free + s * PAD + PAD]) }
-        for s in 3..sheets {
-            let (a, b) = if back { (s, s - 3) } else { (s - 3, s) }
-            roll_y(mut g, sh, a, b, z, on[a], t, fell[free + a * PAD..free + a * PAD + PAD])
+        if z < DROP { continue }
+        for s in 0..sheets { slump(mut g, sh, s, s, z, 8 * dx, on[s], t, fell[free + s * PAD..free + s * PAD + PAD]) }
+        for (gap, by) in [(8u64, 0i32), (6, 6 * dx)] {
+            for s in gap..sheets {
+                let (a, b) = if back { (s, s - gap) } else { (s - gap, s) }
+                slump(mut g, sh, a, b, z, by, on[a], t, fell[free + a * PAD..free + a * PAD + PAD])
+            }
         }
     }
 }
@@ -393,51 +399,29 @@ priv fn slide(mut g: [u32], sh: Shape, a: u64, b: u64, z: u64, dx: i32, on: u32,
     if some { carry(mut g, sh, a, z, b, z - 1, m, dx, t) }
 }
 
-/// Grains of row z, on top of one at rest, roll `by` (3 or -3) along x and two down.
+/// Grains of row z of sheet `a`, on top of one at rest, go `by` cells along x into row z - DROP of
+/// sheet `b`, where that cell is free and so, at the height they leave, are the cells above it and
+/// half way there.
 @inline
-priv fn roll_x(mut g: [u32], sh: Shape, s: u64, z: u64, by: i32, on: u32, t: u32, fell: [u32]) {
+priv fn slump(mut g: [u32], sh: Shape, a: u64, b: u64, z: u64, by: i32, on: u32, t: u32, fell: [u32]) {
     if on == 0 { return }
     let m: [u32; 64] = [0u32; 64]
     let some = false
-    let r2 = sh.row(s, z)
-    let r1 = r2 - sh.stride
-    let r0 = r1 - sh.stride
-    let one: i32 = if by > 0 { 1 } else { -1 }
+    let up = sh.row(a, z)
+    let half = sh.row((a + b) / 2, z)
+    let over = sh.row(b, z)
+    let to = sh.row(b, z - DROP)
     let left = on
     while left != 0 {
         let i = left.trailing_zeros().to_u64() * 8
         left &= left - 1
-        let on_top = load(g, r2 + i) & load(g, r1 + i) & not(load(fell, 8 + i))
-        let taken = look(g, r2, i, one) | look(g, r2, i, 2 * one) | look(g, r1, i, 2 * one)
-            | look(g, r2, i, by) | look(g, r1, i, by) | look(g, r0, i, by) | wall(sh.words, i, by)
+        let on_top = load(g, up + i) & load(g, up - sh.stride + i) & not(load(fell, 8 + i))
+        let taken = if by == 0 { load(g, half + i) | load(g, over + i) | load(g, to + i) }
+            else { look(g, half, i, by / 2) | look(g, over, i, by) | look(g, to, i, by) | wall(sh.words, i, by) }
         let go = on_top & not(taken)
         if any(go) { go.store_slice(mut m, 8 + i); some = true }
     }
-    if some { carry(mut g, sh, s, z, s, z - 2, m, by, t) }
-}
-
-/// The same along y, from sheet `a` to sheet `b`, three apart.
-@inline
-priv fn roll_y(mut g: [u32], sh: Shape, a: u64, b: u64, z: u64, on: u32, t: u32, fell: [u32]) {
-    if on == 0 { return }
-    let m: [u32; 64] = [0u32; 64]
-    let some = false
-    let from = sh.row(a, z)
-    let near = sh.row(if b > a { a + 1 } else { a - 1 }, z)
-    let mid = sh.row(if b > a { a + 2 } else { a - 2 }, z)
-    let far = sh.row(b, z)
-    let down = sh.stride
-    let left = on
-    while left != 0 {
-        let i = left.trailing_zeros().to_u64() * 8
-        left &= left - 1
-        let on_top = load(g, from + i) & load(g, from - down + i) & not(load(fell, 8 + i))
-        let taken = load(g, near + i) | load(g, mid + i) | load(g, mid - down + i)
-            | load(g, far + i) | load(g, far - down + i) | load(g, far - 2 * down + i)
-        let go = on_top & not(taken)
-        if any(go) { go.store_slice(mut m, 8 + i); some = true }
-    }
-    if some { carry(mut g, sh, a, z, b, z - 2, m, 0, t) }
+    if some { carry(mut g, sh, a, z, b, z - DROP, m, by, t) }
 }
 
 /// Moves the grains whose bits are set in `m` (one spare block in) from row `z` of sheet `a` to row

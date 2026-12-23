@@ -1,9 +1,9 @@
 /// Pours sand into a cube and films it:
 ///
-///     sand SIDE GRAINS WIDTH HEIGHT EVERY SETTLE > film
+///     sand SIDE GRAINS WIDTH HEIGHT RAYS EVERY SETTLE > film
 ///
-/// SIDE is a multiple of 256. The film is raw RGB frames, one every EVERY ticks, for a pipe into
-/// ffmpeg; what happens is told on standard error. After the last grain is in, the sand gets SETTLE
+/// SIDE is a multiple of 256. The film is raw RGB frames, one every EVERY ticks and with RAYS rays to
+/// a pixel, for a pipe into ffmpeg; what happens is told on standard error. After the last grain is in, the sand gets SETTLE
 /// more ticks. Every grain is counted, cell by cell, every 250 ticks; the run stops if one is missing.
 namespace sand
 
@@ -13,8 +13,8 @@ pub struct Lost { grains: u64, found: u64 }
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost } {
     let n: Vec<u64> = []
     for a in std.os.args() { n.push(a.parse_u64() ?? 0) }
-    if n.len() != 6 || n[0] % 256 != 0 || n[0] < 256 || n[0] > 1536 || n[2] == 0 || n[3] == 0 || n[4] == 0 {
-        std.sys.Stdio.write_err_bytes("use: sand SIDE GRAINS WIDTH HEIGHT EVERY SETTLE > film, SIDE one of 256, 512 .. 1536\n")?
+    if n.len() != 7 || n[0] % 256 != 0 || n[0] < 256 || n[0] > 1536 || n[2] == 0 || n[3] == 0 || n[4] == 0 || n[5] == 0 {
+        std.sys.Stdio.write_err_bytes("use: sand SIDE GRAINS WIDTH HEIGHT RAYS EVERY SETTLE > film, SIDE one of 256, 512 .. 1536\n")?
         return
     }
     let side = n[0]
@@ -25,15 +25,15 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
         let shots: u64 = 0
         let filming: u64 = 0
         let began = std.perf.now_ns()
-        let left = n[5]
+        let left = n[6]
         while left > 0 {
-            if steps % n[4] == 0 {
+            if steps % n[5] == 0 {
                 let t = std.perf.now_ns()
                 let turn = shots.to_f32() * 0.0028 - 0.95
                 let cam = sand.view.Camera {
                     eye: sanguine.vec3(turn.sin() * 2.55, -turn.cos() * 2.55, 1.55), target: sanguine.vec3(0.0, 0.0, 0.40), fov_deg: 34.0,
                 }
-                std.sys.Stdio.write_out(sand.view.picture(s, cam, n[2], n[3]))?
+                std.sys.Stdio.write_out(sand.view.picture(s, cam, n[2], n[3], n[4]))?
                 shots += 1
                 filming += std.perf.now_ns() - t
             }
@@ -47,6 +47,29 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
                 std.sys.Stdio.write_err_bytes("tick $steps  grains $found  $us us/tick  ${filming / 1000000 / shots} ms/frame  at rest ${s.at_rest()}\n")?
             }
         }
-        std.sys.Stdio.write_err_bytes("digest ${s.digest()}\n")?
+        let (steep, all) = slopes(s)
+        std.sys.Stdio.write_err_bytes("steeper than 36 degrees: $steep of $all places\ndigest ${s.digest()}\n")?
     }
+}
+
+/// How many places on the ground slope at more than 36 degrees over 16 cells, and how many there are.
+fn slopes(s: Sand) -> (u64, u64) {
+    let steep: u64 = 0
+    let all: u64 = 0
+    for j in 0..s.deep / 16 - 1 {
+        for i in 0..s.wide / 16 - 1 {
+            let here = height(s, i * 16, j * 16)
+            let a = (height(s, i * 16 + 16, j * 16) - here) / 16.0
+            let b = (height(s, i * 16, j * 16 + 16) - here) / 16.0
+            all += 1
+            if a * a + b * b > 0.7265 * 0.7265 { steep += 1 }
+        }
+    }
+    (steep, all)
+}
+
+fn height(s: Sand, x: u64, y: u64) -> f64 {
+    let z = s.high
+    while z > 0 && !s.has(x, y, z - 1) { z -= 1 }
+    z.to_f64()
 }

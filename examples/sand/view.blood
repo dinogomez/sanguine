@@ -19,9 +19,9 @@ priv struct Hit { x: i64, y: i64, z: i64, t: f64, axis: u8 }
 @derive(Copy)
 priv struct Ray { ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64 }
 
-/// A `w` by `h` picture, three bytes a pixel, top row first.
-pub fn picture(s: sand.Sand, cam: Camera, w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks }
-    requires w > 0 && h > 0 && s.deep % 16 == 0 && s.high % 16 == 0 {
+/// A `w` by `h` picture, three bytes a pixel, top row first, with `rays` rays to a pixel.
+pub fn picture(s: sand.Sand, cam: Camera, w: u64, h: u64, rays: u64) -> Vec<u8> needs { std.tasks.Tasks }
+    requires w > 0 && h > 0 && rays > 0 && s.deep % 16 == 0 && s.high % 16 == 0 {
     let b = Box { wide: s.wide.to_i64(), deep: s.deep.to_i64(), high: s.high.to_i64(), bw: s.wide / BLOCK, bh: s.high / BLOCK }
     let gap = gaps(s, b)
     let side = s.wide.to_f64()
@@ -32,14 +32,20 @@ pub fn picture(s: sand.Sand, cam: Camera, w: u64, h: u64) -> Vec<u8> needs { std
     let pixels: Vec<u8> = [0u8 for _ in 0..w * h * 3]
     std.tasks.par_for_chunks_mut(mut pixels, w * 3) { row, mut out =>
         for col in 0..w {
-            let sx = (2.0f32 * (col.to_f32() + 0.5) - w.to_f32()) / h.to_f32() * half
-            let sy = (h.to_f32() - 2.0f32 * (row.to_f32() + 0.5)) / h.to_f32() * half
-            let d = fwd.add_scaled(right, sx).add_scaled(up, sy).unit_or(fwd)
-            let r = Ray {
-                ox: (cam.eye.x.to_f64() + 0.5) * side, oy: (cam.eye.y.to_f64() + 0.5) * side, oz: cam.eye.z.to_f64() * side,
-                dx: off_zero(d.x.to_f64()), dy: off_zero(d.y.to_f64()), dz: off_zero(d.z.to_f64()),
+            let c = sanguine.Vec3.splat(0.0)
+            for k in 0..rays {
+                // Spread over the pixel evenly in both directions.
+                let across = (k.to_f32() + 0.5) / rays.to_f32()
+                let along = k.to_f32() * 0.618034 + 0.5
+                let sx = (2.0f32 * (col.to_f32() + across) - w.to_f32()) / h.to_f32() * half
+                let sy = (h.to_f32() - 2.0f32 * (row.to_f32() + along - along.floor())) / h.to_f32() * half
+                let d = fwd.add_scaled(right, sx).add_scaled(up, sy).unit_or(fwd)
+                c = c.add(colour(s, b, gap, Ray {
+                    ox: (cam.eye.x.to_f64() + 0.5) * side, oy: (cam.eye.y.to_f64() + 0.5) * side, oz: cam.eye.z.to_f64() * side,
+                    dx: off_zero(d.x.to_f64()), dy: off_zero(d.y.to_f64()), dz: off_zero(d.z.to_f64()),
+                }))
             }
-            let c = colour(s, b, gap, r)
+            c = c.scale(1.0f32 / rays.to_f32())
             out[col * 3] = screen(c.x)
             out[col * 3 + 1] = screen(c.y)
             out[col * 3 + 2] = screen(c.z)
