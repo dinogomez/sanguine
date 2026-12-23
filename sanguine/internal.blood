@@ -1,0 +1,51 @@
+/// What `@derive(sanguine.Table)` calls, once per column. Not for use by hand.
+namespace sanguine.internal
+
+pub fn column<C>(name: str, type_name: str, bit: u64) -> sanguine.Column {
+    sanguine.Column { name: name.clone(), type_name: type_name.clone(), bit, bytes: std.mem.size_of<C>() }
+}
+
+@inline
+pub fn append<C: std.Storable>(mut to: Vec<C>, mut from: Vec<C>) {
+    if to.len() == 0 { to = std.mem.take(mut from) } else { to.append_move(std.mem.take(mut from)) }
+}
+
+@inline
+pub fn append_rows<C: Clone>(mut to: Vec<C>, from: Vec<C>, at: u64, n: u64) {
+    if from.len() == 0 { return }
+    to.reserve(n)
+    for i in at..at + n { to.push(from[i].clone()) }
+}
+
+@inline
+pub fn drop_cell<C>(mut col: Vec<C>, row: u64) {
+    if row < col.len() { let _ = col.swap_remove(row) catch { std.NotFound { .. } => return } }
+}
+
+@inline
+pub fn move_cell<C>(mut from: Vec<C>, row: u64, mut to: Vec<C>, keep: bool) {
+    if row >= from.len() { return }
+    let cell = from.swap_remove(row) catch { std.NotFound { .. } => return }
+    if keep { to.push(move cell) }
+}
+
+@inline
+pub fn put_cell<C>(mut col: Vec<C>, row: u64, mut from: Vec<C>) {
+    if from.try_pop() is .Some(cell) {
+        if row < col.len() { col[row] = move cell } else { col.push(move cell) }
+    }
+}
+
+@inline
+pub fn copy_cell<C: Clone>(col: Vec<C>, row: u64) -> Vec<C> {
+    if row < col.len() { [col[row].clone()] } else { [] }
+}
+
+pub fn write_cell<C: std.Json>(col: Vec<C>, row: u64, mut out: [u8], mut at: u64) {
+    std.Json.to_json(col[row], mut out, mut at)
+}
+
+pub fn read_cell<C: std.Json>(mut col: Vec<C>, bytes: [u8], mut at: u64) fails { std.json.Bad } {
+    let cell: C = std.Json.from_json(bytes, mut at)?
+    col.push(move cell)
+}

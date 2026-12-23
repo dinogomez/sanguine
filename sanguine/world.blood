@@ -1,0 +1,320 @@
+namespace sanguine
+
+/// Rows in a full chunk. Small enough that a few columns fit in L1, large enough that handing a
+/// chunk to another thread is worth it. It shapes row order, so it is part of the save format.
+pub const CHUNK_ROWS: u64 = 1024
+
+/// Up to `CHUNK_ROWS` entities with the same components: `ids()[i]` owns row `i` of `parts`.
+@derive(Eq, bind.Pack)
+pub struct Chunk<T> { priv ids: Vec<Entity>, pub parts: T }
+
+pub fn Chunk.ids<T>(c: Chunk<T>) -> [Entity] from { c } { c.ids }
+
+/// Every entity with exactly the components in `mask`. Rows are dense: all chunks are full but
+/// the last, which is never empty.
+@derive(Eq, bind.Pack)
+priv struct Archetype<T> { mask: u64, rows: u64, chunks: Vec<Chunk<T>> }
+
+/// Every entity and its components. `T` is your `@derive(sanguine.Table)` struct: the world keeps
+/// tables of it, one set per combination of components, and a `T` also describes the parts you
+/// spawn or insert.
+///
+/// Row order depends only on the calls made, so two worlds that went through the same calls are
+/// equal, save to the same bytes and hash the same on any machine and any number of threads.
+pub struct World<T> {
+    priv archetypes: Vec<Archetype<T>> = [],
+    priv entities: Entities = Entities {},
+    /// Which archetype has a mask. Always derivable from `archetypes`, so never saved.
+    priv by_mask: Map<u64, u32> = Map.new(),
+}
+
+pub fn World.new<T: Columns>() -> World<T> { World<T> {} }
+
+/// Living entities.
+pub fn World.len<T>(w: World<T>) -> u64 { w.entities.len() }
+
+pub fn World.alive<T>(w: World<T>, e: Entity) -> bool { w.entities.place(e).is_some() }
+
+priv fn World.archetype_for<T>(mut w: World<T>, mask: u64) -> u64 {
+    if w.by_mask.get_cloned(mask) is .Some(a) { return a.to_u64() }
+    let a = w.archetypes.len()
+    w.archetypes.push(Archetype<T> { mask, rows: 0, chunks: [] })
+    let _ = w.by_mask.insert(mask, a.to_u32())
+    a
+}
+
+/// Opens a new last chunk if the last one is full, and returns the last chunk's index.
+priv fn Archetype.room<T: Columns>(mut a: Archetype<T>) -> u64 {
+    let c = a.rows / CHUNK_ROWS
+    if c == a.chunks.len() { a.chunks.push(Chunk<T> { ids: [], parts: Columns.empty<T>() }) }
+    c
+}
+
+/// Adds one entity with these parts, each column one row long:
+/// `w.spawn(Parts { pos: [p], vel: [v] })`.
+pub fn World.spawn<T: Columns>(mut w: World<T>, move parts: T) -> Entity {
+    let mask = Columns.mask(parts)
+    assert Columns.even(parts, mask, 1)
+    let a = w.archetype_for(mask)
+    let row = w.archetypes[a].rows
+    let e = w.entities.alloc(Place { table: a.to_u32(), row: row.to_u32() })
+    let c = w.archetypes[a].room()
+    w.archetypes[a].rows = row + 1
+    w.archetypes[a].chunks[c].ids.push(e)
+    let from = move parts
+    Columns.append(mut w.archetypes[a].chunks[c].parts, mut from)
+    e
+}
+
+/// Adds `n` entities at once, where every column in use has `n` rows. Entity `i` of the result
+/// owns row `i` of the columns. Much faster than `n` spawns.
+pub fn World.spawn_many<T: Columns>(mut w: World<T>, n: u64, move parts: T) -> Vec<Entity> {
+    let mask = Columns.mask(parts)
+    assert Columns.even(parts, mask, n)
+    let a = w.archetype_for(mask)
+    let first = w.archetypes[a].rows
+    let made: Vec<Entity> = Vec.with_capacity(n)
+    let from = move parts
+    while made.len() < n {
+        let at = made.len()
+        let c = w.archetypes[a].room()
+        let room = CHUNK_ROWS - w.archetypes[a].chunks[c].ids.len()
+        let take = if n - at < room { n - at } else { room }
+        for i in at..at + take {
+            let e = w.entities.alloc(Place { table: a.to_u32(), row: (first + i).to_u32() })
+            w.archetypes[a].chunks[c].ids.push(e)
+            made.push(e)
+        }
+        if take == n { Columns.append(mut w.archetypes[a].chunks[c].parts, mut from) }
+        else { Columns.append_rows(mut w.archetypes[a].chunks[c].parts, from, at, take) }
+        w.archetypes[a].rows += take
+    }
+    made
+}
+
+/// Points the entity that now sits at `row` back at its place, if there is one.
+priv fn World.reseat<T>(mut w: World<T>, a: u64, row: u64) {
+    if row >= w.archetypes[a].rows { return }
+    let e = w.archetypes[a].chunks[row / CHUNK_ROWS].ids[row % CHUNK_ROWS]
+    w.entities.set_place(e, Place { table: a.to_u32(), row: row.to_u32() })
+}
+
+/// Restores density after `row`'s chunk lost it: the archetype's last row moves to the end of
+/// that chunk, and entities whose row changed are told.
+priv fn World.close_gap<T: Columns>(mut w: World<T>, a: u64, row: u64) {
+    let c = row / CHUNK_ROWS
+    let last = w.archetypes[a].rows - 1
+    w.archetypes[a].rows = last
+    if w.archetypes[a].chunks.try_pop() is .Some(popped) {
+        let tail = move popped
+        if last / CHUNK_ROWS != c {
+            let end = CHUNK_ROWS - 1
+            sanguine.internal.put_cell(mut w.archetypes[a].chunks[c].ids, end, mut tail.ids)
+            Columns.put(mut w.archetypes[a].chunks[c].parts, end, mut tail.parts)
+        }
+        if tail.ids.len() > 0 { w.archetypes[a].chunks.push(move tail) }
+    }
+    w.reseat(a, row)
+    w.reseat(a, c * CHUNK_ROWS + CHUNK_ROWS - 1)
+}
+
+/// Removes an entity and its parts. `false` if it was already gone.
+pub fn World.despawn<T: Columns>(mut w: World<T>, e: Entity) -> bool {
+    let .Some(p) = w.entities.release(e) else { return false }
+    let a = p.table.to_u64()
+    let row = p.row.to_u64()
+    let c = row / CHUNK_ROWS
+    sanguine.internal.drop_cell(mut w.archetypes[a].chunks[c].ids, row % CHUNK_ROWS)
+    Columns.swap_remove(mut w.archetypes[a].chunks[c].parts, row % CHUNK_ROWS)
+    w.close_gap(a, row)
+    true
+}
+
+/// Moves an entity's row to the archetype for `mask`, dropping the cells `mask` leaves out.
+/// Columns new to it are one row short until the caller fills them.
+priv fn World.migrate<T: Columns + std.Storable>(mut w: World<T>, e: Entity, p: Place, mask: u64) -> Place {
+    let from = p.table.to_u64()
+    if w.archetypes[from].mask == mask { return p }
+    let to = w.archetype_for(mask)
+    let row = p.row.to_u64()
+    let c = row / CHUNK_ROWS
+    let d = w.archetypes[to].room()
+    let src = std.mem.replace(mut w.archetypes[from].chunks[c].parts, Columns.empty<T>())
+    Columns.move_row(mut src, row % CHUNK_ROWS, mut w.archetypes[to].chunks[d].parts, mask)
+    w.archetypes[from].chunks[c].parts = move src
+    sanguine.internal.drop_cell(mut w.archetypes[from].chunks[c].ids, row % CHUNK_ROWS)
+    w.close_gap(from, row)
+    let now = Place { table: to.to_u32(), row: w.archetypes[to].rows.to_u32() }
+    w.archetypes[to].chunks[d].ids.push(e)
+    w.archetypes[to].rows += 1
+    w.entities.set_place(e, now)
+    now
+}
+
+/// Gives an entity these parts, each column one row long, replacing any it already has. `false`
+/// if the entity is gone.
+pub fn World.insert<T: Columns + std.Storable>(mut w: World<T>, e: Entity, move parts: T) -> bool {
+    let add = Columns.mask(parts)
+    assert Columns.even(parts, add, 1)
+    let .Some(p) = w.entities.place(e) else { return false }
+    let now = w.migrate(e, p, w.archetypes[p.table.to_u64()].mask | add)
+    let row = now.row.to_u64()
+    let from = move parts
+    Columns.put(mut w.archetypes[now.table.to_u64()].chunks[row / CHUNK_ROWS].parts, row % CHUNK_ROWS, mut from)
+    true
+}
+
+/// Takes the components in `mask` off an entity; ones it lacks are ignored. `false` if the entity
+/// is gone.
+pub fn World.remove<T: Columns + std.Storable>(mut w: World<T>, e: Entity, mask: u64) -> bool {
+    let .Some(p) = w.entities.place(e) else { return false }
+    let _ = w.migrate(e, p, w.archetypes[p.table.to_u64()].mask & ~mask)
+    true
+}
+
+/// The components an entity has, or none if it is gone.
+pub fn World.mask<T>(w: World<T>, e: Entity) -> u64 {
+    match w.entities.place(e) {
+        .Some(p) => w.archetypes[p.table.to_u64()].mask,
+        .None => 0,
+    }
+}
+
+/// The place of `e` if it is alive and has every component in `want`.
+priv fn World.find<T>(w: World<T>, e: Entity, want: u64) -> Option<Place> {
+    let .Some(p) = w.entities.place(e) else { return .None }
+    if w.archetypes[p.table.to_u64()].mask & want == want { .Some(p) } else { .None }
+}
+
+/// Whether an entity is alive and has every component in `want`.
+pub fn World.has<T>(w: World<T>, e: Entity, want: u64) -> bool { w.find(e, want).is_some() }
+
+/// A copy of one entity's parts.
+pub fn World.parts<T: Columns>(w: World<T>, e: Entity) -> Option<T> {
+    let .Some(p) = w.entities.place(e) else { return .None }
+    let row = p.row.to_u64()
+    .Some(Columns.copy_row(w.archetypes[p.table.to_u64()].chunks[row / CHUNK_ROWS].parts, row % CHUNK_ROWS))
+}
+
+/// Reads one entity: `w.get(e, c.pos) { t, i => t.pos[i] }`. `.None` unless it is alive and has
+/// every component in `want`.
+pub fn World.get<T, U>(w: World<T>, e: Entity, want: u64, f: (T, u64) -> U) -> Option<U> {
+    let .Some(p) = w.find(e, want) else { return .None }
+    let row = p.row.to_u64()
+    .Some(f(w.archetypes[p.table.to_u64()].chunks[row / CHUNK_ROWS].parts, row % CHUNK_ROWS))
+}
+
+/// Changes one entity in place: `w.edit(e, c.hp) { mut t, i => t.hp[i] -= 1 }`. `false`, and no
+/// call, unless it is alive and has every component in `want`.
+pub fn World.edit<T: Columns>(mut w: World<T>, e: Entity, want: u64, f: (mut T, u64) -> ()) -> bool {
+    let .Some(p) = w.find(e, want) else { return false }
+    let a = p.table.to_u64()
+    let c = p.row.to_u64() / CHUNK_ROWS
+    f(mut w.archetypes[a].chunks[c].parts, p.row.to_u64() % CHUNK_ROWS)
+    assert Columns.even(w.archetypes[a].chunks[c].parts, w.archetypes[a].mask, w.archetypes[a].chunks[c].ids.len())
+    true
+}
+
+/// Runs a system: calls `f` on every chunk of entities that have all the components in `want`,
+/// with the chunk's columns and the entity of each row. Every column in `want` has `ids.len()`
+/// rows; a column the chunk lacks is empty, so touching one you did not ask for stops the program
+/// at the first entity without it. `f` may change cells but not add or remove rows; note those
+/// down in a `Commands` and apply them afterwards.
+pub fn World.each<T: Columns>(mut w: World<T>, want: u64, f: (mut T, Vec<Entity>) -> ()) {
+    for a in 0..w.archetypes.len() {
+        let mask = w.archetypes[a].mask
+        if mask & want != want { continue }
+        for c in 0..w.archetypes[a].chunks.len() {
+            f(mut w.archetypes[a].chunks[c].parts, w.archetypes[a].chunks[c].ids)
+            assert Columns.even(w.archetypes[a].chunks[c].parts, mask, w.archetypes[a].chunks[c].ids.len())
+        }
+    }
+}
+
+/// `each`, skipping entities that have any component in `not`.
+pub fn World.each_without<T: Columns>(mut w: World<T>, want: u64, not: u64, f: (mut T, Vec<Entity>) -> ()) {
+    for a in 0..w.archetypes.len() {
+        let mask = w.archetypes[a].mask
+        if mask & want != want || mask & not != 0 { continue }
+        for c in 0..w.archetypes[a].chunks.len() {
+            f(mut w.archetypes[a].chunks[c].parts, w.archetypes[a].chunks[c].ids)
+            assert Columns.even(w.archetypes[a].chunks[c].parts, mask, w.archetypes[a].chunks[c].ids.len())
+        }
+    }
+}
+
+/// `each` across the pool's threads. `f` gets a slice of exactly one chunk: work on
+/// `group[0].parts` and `group[0].ids()`. It can read what it captures but change only its own
+/// chunk, so the result is the same on any number of threads.
+/// `w.par_each(c.pos | c.vel) { _, mut group => drift(mut group[0].parts, dt) }`
+pub fn World.par_each<T: Columns + std.Portable>(
+    mut w: World<T>, want: u64, f: |u64, mut [Chunk<T>]| -> () from {},
+) needs { std.tasks.Tasks } {
+    for a in 0..w.archetypes.len() {
+        let mask = w.archetypes[a].mask
+        if mask & want != want { continue }
+        std.tasks.par_for_chunks_mut(mut w.archetypes[a].chunks, 1, f)
+        for c in w.archetypes[a].chunks { assert Columns.even(c.parts, mask, c.ids.len()) }
+    }
+}
+
+/// `each` for systems that only look.
+pub fn World.scan<T>(w: World<T>, want: u64, f: (T, Vec<Entity>) -> ()) {
+    for a in w.archetypes {
+        if a.mask & want != want { continue }
+        for c in a.chunks { f(c.parts, c.ids) }
+    }
+}
+
+/// How many entities have every component in `want`.
+pub fn World.count<T>(w: World<T>, want: u64) -> u64 {
+    let n: u64 = 0
+    for a in w.archetypes { if a.mask & want == want { n += a.rows } }
+    n
+}
+
+/// Whether every invariant above holds. Always true of a world built through this file; the gate
+/// a world read from bytes has to pass.
+pub fn World.sound<T: Columns>(w: World<T>) -> bool {
+    if !w.entities.sound() || w.by_mask.len() != w.archetypes.len() { return false }
+    let live: u64 = 0
+    for a in 0..w.archetypes.len() {
+        let t = w.archetypes[a]
+        if w.by_mask.get_cloned(t.mask) != .Some(a.to_u32()) { return false }
+        if t.chunks.len() != (t.rows + CHUNK_ROWS - 1) / CHUNK_ROWS { return false }
+        for c in 0..t.chunks.len() {
+            let left = t.rows - c * CHUNK_ROWS
+            let n = if left < CHUNK_ROWS { left } else { CHUNK_ROWS }
+            if t.chunks[c].ids.len() != n || !Columns.even(t.chunks[c].parts, t.mask, n) { return false }
+            for i in 0..n {
+                let here = Place { table: a.to_u32(), row: (c * CHUNK_ROWS + i).to_u32() }
+                if w.entities.place(t.chunks[c].ids[i]) != .Some(here) { return false }
+            }
+        }
+        live += t.rows
+    }
+    live == w.entities.len()
+}
+
+impl<T: Eq> Eq for World<T> {
+    fn eq(a: World<T>, b: World<T>) -> bool { a.archetypes == b.archetypes && a.entities == b.entities }
+}
+
+/// The save format: archetypes, then entity slots. Reading refuses bytes that do not describe a
+/// sound world, so a damaged or hostile save fails here and not in the middle of a tick.
+impl<T: bind.Pack + Columns> bind.Pack for World<T> {
+    fn pack(w: World<T>, mut out: buf<u8>) {
+        bind.Pack.pack(w.archetypes, mut out)
+        bind.Pack.pack(w.entities, mut out)
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> World<T> fails { Malformed } {
+        let start = r.at
+        let archetypes: Vec<Archetype<T>> = bind.Pack.unpack(bytes, mut r)?
+        let entities: Entities = bind.Pack.unpack(bytes, mut r)?
+        let by_mask: Map<u64, u32> = Map.new()
+        for a in 0..archetypes.len() { let _ = by_mask.insert(archetypes[a].mask, a.to_u32()) }
+        let w = World<T> { archetypes: move archetypes, entities: move entities, by_mask: move by_mask }
+        if !w.sound() { fail Malformed { at: start } }
+        w
+    }
+}

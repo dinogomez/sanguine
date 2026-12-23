@@ -1,0 +1,178 @@
+namespace sanguine.world_tests
+
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub x: f32 = 0.0 }
+@derive(Copy, sanguine.Component)
+pub struct Vel { pub x: f32 = 0.0 }
+@derive(sanguine.Component)
+pub struct Label { pub text: str = "" }
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [], pub vel: Vec<Vel> = [], pub label: Vec<Label> = [] }
+
+test "a system touches exactly the entities that have its components" {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let still = w.spawn(Parts { pos: [Pos { x: 1.0 }] })
+    let moving = w.spawn(Parts { pos: [Pos { x: 1.0 }], vel: [Vel { x: 2.0 }] })
+    let many = w.spawn_many(3, Parts { pos: [Pos {} for _ in 0..3], vel: [Vel { x: 1.0 } for _ in 0..3], label: [Label {} for _ in 0..3] })
+    w.each(c.pos | c.vel) { mut t, ids =>
+        for i in 0..ids.len() { t.pos[i].x += t.vel[i].x }
+    }
+    assert w.get(still, c.pos) { t, i => t.pos[i].x } == .Some(1.0)
+    assert w.get(moving, c.pos) { t, i => t.pos[i].x } == .Some(3.0)
+    assert w.get(many[2], c.pos) { t, i => t.pos[i].x } == .Some(1.0)
+    assert w.count(c.vel) == 4 && w.len() == 5
+    let seen: u64 = 0
+    w.each_without(c.pos, c.label) { mut t, ids => seen += ids.len() }
+    assert seen == 2
+}
+
+test "insert and remove move an entity and leave its neighbours alone" {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let ids = [w.spawn(Parts { pos: [Pos { x: i.to_f32() }], label: [Label { text: "${i}" }] }) for i in 0..4]
+    assert w.insert(ids[1], Parts { vel: [Vel { x: 9.0 }], pos: [Pos { x: -1.0 }] })
+    assert w.mask(ids[1]) == c.pos | c.vel | c.label
+    assert w.parts(ids[1]) == .Some(Parts { pos: [Pos { x: -1.0 }], vel: [Vel { x: 9.0 }], label: [Label { text: "1" }] })
+    assert w.remove(ids[1], c.vel | c.label) && w.parts(ids[1]) == .Some(Parts { pos: [Pos { x: -1.0 }] })
+    assert w.despawn(ids[0]) && !w.despawn(ids[0]) && !w.insert(ids[0], Parts {}) && w.parts(ids[0]) == .None
+    assert w.parts(ids[3]) == .Some(Parts { pos: [Pos { x: 3.0 }], label: [Label { text: "3" }] })
+    assert w.edit(ids[3], c.pos) { mut t, i => t.pos[i].x = 7.0 } && !w.edit(ids[3], c.vel) { mut t, i => t.vel[i].x = 0.0 }
+    assert w.get(ids[3], c.pos) { t, i => t.pos[i].x } == .Some(7.0)
+}
+
+/// The slowest possible world: a list of entities and their parts.
+struct Naive { rows: Vec<(sanguine.Entity, Parts)> = [] }
+
+fn Naive.at(n: Naive, e: sanguine.Entity) -> Option<u64> { n.rows.find_index { r => r.0 == e } }
+
+priv fn some_parts(mut r: std.rand.Rng) -> Parts {
+    let p = Parts {}
+    if r.below(2) == 0 { p.pos.push(Pos { x: r.range_f32(-1.0, 1.0) }) }
+    if r.below(2) == 0 { p.vel.push(Vel { x: r.range_f32(-1.0, 1.0) }) }
+    if r.below(2) == 0 { p.label.push(Label { text: "l${r.below(1000)}" }) }
+    p
+}
+
+/// `old` with `new`'s columns laid over it and `drop`'s taken away.
+priv fn merged(old: Parts, new: Parts, drop: u64) -> Parts {
+    let c = Parts.bits()
+    Parts {
+        pos: if drop & c.pos != 0 { [] } else if new.pos.len() > 0 { new.pos.clone() } else { old.pos.clone() },
+        vel: if drop & c.vel != 0 { [] } else if new.vel.len() > 0 { new.vel.clone() } else { old.vel.clone() },
+        label: if drop & c.label != 0 { [] } else if new.label.len() > 0 { new.label.clone() } else { old.label.clone() },
+    }
+}
+
+test "any sequence of changes leaves the same entities as a naive list" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let w = sanguine.World.new<Parts>()
+    let n = Naive {}
+    // Start past two chunk boundaries, so rows move between chunks throughout.
+    let bulk = 2 * sanguine.CHUNK_ROWS + r.below(200)
+    let ids = w.spawn_many(bulk, Parts { pos: [Pos { x: i.to_f32() } for i in 0..bulk] })
+    for i in 0..bulk { n.rows.push((ids[i], Parts { pos: [Pos { x: i.to_f32() }] })) }
+    for _ in 0..1500 {
+        // One id in eight is stale or never existed.
+        let e = if r.below(8) == 0 || n.rows.len() == 0 { ids[r.below(ids.len())] } else { n.rows[r.below(n.rows.len())].0 }
+        let at = n.at(e)
+        match r.below(6) {
+            0 | 1 => {
+                let p = some_parts(mut r)
+                n.rows.push((w.spawn(p.clone()), p))
+            }
+            2 | 3 => {
+                assert w.despawn(e) == at.is_some()
+                if at is .Some(i) { let _ = n.rows.swap_remove(i)? }
+            }
+            4 => {
+                let p = some_parts(mut r)
+                assert w.insert(e, p.clone()) == at.is_some()
+                if at is .Some(i) { n.rows[i].1 = merged(n.rows[i].1, p, 0) }
+            }
+            _ => {
+                let drop = r.below(8)
+                assert w.remove(e, drop) == at.is_some()
+                if at is .Some(i) { n.rows[i].1 = merged(n.rows[i].1, Parts {}, drop) }
+            }
+        }
+    }
+    assert w.sound() && w.len() == n.rows.len()
+    for row in n.rows { assert w.parts(row.0) == .Some(row.1.clone()) }
+}
+
+priv fn busy_world(seed: u64) -> sanguine.World<Parts> {
+    let r = std.rand.seeded(seed)
+    let w = sanguine.World.new<Parts>()
+    let ids = [w.spawn(some_parts(mut r)) for _ in 0..60]
+    for e in ids { if r.below(3) == 0 { let _ = w.despawn(e) } }
+    w
+}
+
+priv fn saved(w: sanguine.World<Parts>) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(w, mut bytes.items)
+    bytes
+}
+
+test "a save loads back equal and goes on identically" (seed: u64) {
+    let w = busy_world(seed)
+    let bytes = saved(w)
+    let at = bind.reader(bytes)?
+    let back: sanguine.World<Parts> = bind.Pack.unpack(bytes, mut at)?
+    bind.finished(bytes, at)?
+    assert back == w && sanguine.fingerprint(back) == sanguine.fingerprint(w)
+    assert back.spawn(Parts {}) == w.spawn(Parts {}) && back == w
+}
+
+test "a damaged save is refused or still sound, and never stops the program" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let bytes = saved(busy_world(seed))
+    for _ in 0..300 {
+        let bad = bytes.clone()
+        for _ in 0..1 + r.below(3) { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        if r.below(4) == 0 { bad.truncate(r.below(bad.len())) }
+        let at = bind.reader(bad)?
+        let ok = try {
+            let w: sanguine.World<Parts> = bind.Pack.unpack(bad, mut at)?
+            w.sound()
+        } catch { Malformed { .. } => true }
+        assert ok
+    }
+}
+
+priv fn drift(mut t: Parts, dt: f32) {
+    for i in 0..t.pos.len() { t.pos[i].x += t.vel[i].x * dt }
+}
+
+test "a parallel system gives what the serial one gives" {
+    let c = Parts.bits()
+    let n: u64 = 5000
+    let a = sanguine.World.new<Parts>()
+    let _ = a.spawn_many(n, Parts { pos: [Pos { x: i.to_f32() * 0.1 } for i in 0..n], vel: [Vel { x: 1.0 / (i + 1).to_f32() } for i in 0..n] })
+    let b = a.clone()
+    let dt: f32 = 0.3
+    a.each(c.pos | c.vel) { mut t, _ => drift(mut t, dt) }
+    provide { std.tasks.PoolTasks } {
+        b.par_each(c.pos | c.vel) { _, mut group => drift(mut group[0].parts, dt) }
+    }
+    assert a == b
+}
+
+test "commands apply in order and count what came too late" {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let a = w.spawn(Parts { pos: [Pos {}] })
+    let b = w.spawn(Parts { pos: [Pos {}] })
+    let q = sanguine.Commands.new<Parts>()
+    q.insert(a, Parts { vel: [Vel { x: 1.0 }] })
+    q.spawn(Parts { label: [Label { text: "new" }] })
+    q.insert(a, Parts { vel: [Vel { x: 2.0 }] })
+    q.despawn(b)
+    q.insert(b, Parts { vel: [Vel {}] })
+    q.remove(b, c.pos)
+    assert w.apply(mut q) == 2 && q.len() == 0
+    assert w.get(a, c.vel) { t, i => t.vel[i].x } == .Some(2.0)
+    assert w.count(c.label) == 1 && w.len() == 2 && w.apply(mut q) == 0
+}

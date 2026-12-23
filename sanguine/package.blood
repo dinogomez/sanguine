@@ -5,5 +5,6 @@ Package {
     name: "sanguine"
     src: "."
     caps: []
+    test_caps: [.Scheduler]
     test_deps: [Dep { name: "verify", source: .Blood }, Dep { name: "math", source: .Blood }]
 }

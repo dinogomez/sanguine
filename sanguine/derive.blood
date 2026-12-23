@@ -1,0 +1,149 @@
+/// The compile-time half of `@derive(sanguine.Table)`. Every generated function is one call per
+/// column into `sanguine.internal`, so all the logic lives in ordinary, testable code.
+namespace sanguine
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+priv struct Col { name: str, elem: std.meta.Ty, vec: std.meta.Ty, type_name: str }
+
+priv fn type_name(s: std.meta.Schema, t: std.meta.Ty) -> str {
+    match std.meta.ty_node(s, t) {
+        std.meta.TyNode.Named { def, .. } => std.meta.def_info(s, def).path,
+        std.meta.TyNode.Bool => "bool",
+        std.meta.TyNode.Str => "str",
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.U8 => "u8",
+            std.meta.Scalar.U16 => "u16",
+            std.meta.Scalar.U32 => "u32",
+            std.meta.Scalar.U64 => "u64",
+            std.meta.Scalar.I8 => "i8",
+            std.meta.Scalar.I16 => "i16",
+            std.meta.Scalar.I32 => "i32",
+            std.meta.Scalar.I64 => "i64",
+            std.meta.Scalar.F16 => "f16",
+            std.meta.Scalar.F32 => "f32",
+            std.meta.Scalar.F64 => "f64",
+            std.meta.Scalar.Bool => "bool",
+        },
+        _ => "?",
+    }
+}
+
+/// The struct's columns, or why it cannot be a table.
+priv fn columns_of(s: std.meta.Schema) -> Vec<Col> fails { std.meta.Refused } {
+    let fields = match std.meta.def_info(s, s.target).shape {
+        std.meta.DefShape.Struct { linear: false, fields } => fields,
+        _ => fail refuse("", "sanguine.Table needs a plain struct with one `Vec` per component"),
+    }
+    if fields.len() == 0 { fail refuse("", "sanguine.Table needs at least one column") }
+    if fields.len() > 64 { fail refuse(fields[64].name, "sanguine.Table holds at most 64 columns") }
+    let cols: Vec<Col> = []
+    for f in fields {
+        let elem: Option<std.meta.Ty> = match std.meta.ty_node(s, f.ty) {
+            std.meta.TyNode.Named { def, args } => {
+                let info = std.meta.def_info(s, def)
+                if info.path != "std.Vec" && info.generic_path != "std.Vec" { .None }
+                else if args.len() == 1 { .Some(args[0]) }
+                else if info.type_args.len() == 1 { .Some(info.type_args[0]) }
+                else { .None }
+            },
+            _ => .None,
+        }
+        let .Some(e) = elem else {
+            fail refuse(f.name, "a table column is `Vec<Component>`; write `${f.name}: Vec<..> = []`")
+        }
+        cols.push(Col { name: f.name.clone(), elem: e, vec: f.ty, type_name: type_name(s, e) })
+    }
+    cols
+}
+
+priv fn sig(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+    std.meta.ParamSig { name: name.clone(), ty, convention: std.meta.Convention.Read, attrs: [], refined: .None }
+}
+
+priv fn op(name: str, body: std.meta.Expr) -> std.meta.ImplFn {
+    std.meta.ImplFn { name: name.clone(), overflow: std.meta.OverflowMode.Default, body }
+}
+
+priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let cols = columns_of(s)?
+    let me = std.meta.def_info(s, s.target).name
+    let table = s.target
+    let columns_tr = std.meta.declared_use(s, "sanguine.Columns")?
+    let b = std.meta.builder(s)
+    let u64_ty = std.meta.u64_ty(mut b)
+    let bits_ty = std.meta.push_ty(mut b, std.meta.TyNode.Emitted { item: 0 })
+    let bits_def = std.meta.emitted_def(0)
+    let self_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: table, args: [] })
+    let p0 = std.meta.param(mut b, 0)
+    let p1 = std.meta.param(mut b, 1)
+    let p2 = std.meta.param(mut b, 2)
+    let p3 = std.meta.param(mut b, 3)
+    let p4 = std.meta.param(mut b, 4)
+
+    let bit_fields: Vec<std.meta.StructField> = []
+    let bit_inits: Vec<std.meta.FieldInit> = []
+    let empties: Vec<std.meta.FieldInit> = []
+    let copies: Vec<std.meta.FieldInit> = []
+    let infos: Vec<std.meta.Expr> = []
+    let appends: Vec<std.meta.Expr> = []
+    let copies_of: Vec<std.meta.Expr> = []
+    let drops: Vec<std.meta.Expr> = []
+    let moves: Vec<std.meta.Expr> = []
+    let puts: Vec<std.meta.Expr> = []
+    let mask = quote { 0u64 }
+    let even = quote { true }
+    let write = quote { () }
+    let read = quote { () }
+    for i in 0..cols.len() {
+        let name = cols[i].name.clone()
+        let elem = cols[i].elem
+        let tname = cols[i].type_name.clone()
+        let bit: u64 = 1u64 << i
+        bit_fields.push(std.meta.StructField { name: name.clone(), ty: u64_ty })
+        bit_inits.push(std.meta.FieldInit { name: name.clone(), value: quote { $bit } })
+        let none = quote { [] }
+        empties.push(std.meta.FieldInit { name: name.clone(), value: none })
+        copies.push(std.meta.FieldInit { name: name.clone(), value: quote { sanguine.internal.copy_cell($p0.$name, $p1) } })
+        infos.push(quote { sanguine.internal.column::<$elem>($name, $tname, $bit) })
+        appends.push(quote { sanguine.internal.append(mut $p0.$name, mut $p1.$name) })
+        copies_of.push(quote { sanguine.internal.append_rows(mut $p0.$name, $p1.$name, $p2, $p3) })
+        drops.push(quote { sanguine.internal.drop_cell(mut $p0.$name, $p1) })
+        moves.push(quote { sanguine.internal.move_cell(mut $p0.$name, $p1, mut $p2.$name, $p3 & $bit != 0u64) })
+        puts.push(quote { sanguine.internal.put_cell(mut $p0.$name, $p1, mut $p2.$name) })
+        mask = quote { $mask | (if std.Vec.len($p0.$name) == 0u64 { 0u64 } else { $bit }) }
+        even = quote { $even && std.Vec.len($p0.$name) == (if $p1 & $bit == 0u64 { 0u64 } else { $p2 }) }
+        write = quote { if $p1 == $i { sanguine.internal.write_cell($p0.$name, $p2, mut $p3, mut $p4) } else { $write } }
+        read = quote { if $p1 == $i { sanguine.internal.read_cell(mut $p0.$name, $p2, mut $p3)? } else { $read } }
+    }
+
+    let items: Vec<std.meta.Item> = [
+        std.meta.Item.Struct { name: "${me}.Bits", inherit_copy: true, fields: bit_fields },
+        std.meta.Item.Fn {
+            name: "${me}.bits", params: [], return_type: bits_ty, needs: [],
+            overflow: std.meta.OverflowMode.Default, body: quote { $bits_def { ..$bit_inits } },
+        },
+        std.meta.Item.Impl { trait_def: columns_tr, self_type: self_ty, fns: [
+            op("empty", quote { $table { ..$empties } }),
+            op("mask", mask),
+            op("even", even),
+            op("append", quote { ..$appends; }),
+            op("append_rows", quote { ..$copies_of; }),
+            op("swap_remove", quote { ..$drops; }),
+            op("move_row", quote { ..$moves; }),
+            op("put", quote { ..$puts; }),
+            op("copy_row", quote { $table { ..$copies } }),
+            op("columns", quote { [..$infos] }),
+            op("write_cell", write),
+            op("read_cell", read),
+        ] },
+    ]
+    std.meta.items(b, items)
+}
+
+@budget(max_steps: 2000000)
+pub fn derive_table(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

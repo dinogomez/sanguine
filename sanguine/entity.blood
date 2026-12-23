@@ -3,7 +3,7 @@ namespace sanguine
 /// A handle to one entity. `index` names a slot and `gen` says which life of that slot, so a
 /// handle kept past its entity's death never reaches the slot's next tenant.
 /// In JSON it is a string, `"12v3"`: slot 12, third life.
-@derive(Copy, Eq, Ord, Hash)
+@derive(Copy, Eq, Ord, Hash, bind.Pack)
 pub struct Entity { pub index: u32, pub gen: u32 }
 
 /// The handle of no entity. Slot generations start at 1, so it is never alive.
@@ -69,12 +69,31 @@ impl std.Json for Entity {
 @derive(Copy, Eq, Show)
 pub struct Place { pub table: u32, pub row: u32 }
 
-@derive(Copy)
+@derive(Copy, Eq, bind.Pack)
 priv struct Slot { gen: u32, live: bool, table: u32, row: u32 }
 
 /// Every entity slot and the free list. Allocation reuses the most recently freed slot, so ids
 /// depend only on the order of spawns and despawns.
+@derive(Eq, bind.Pack)
 pub struct Entities { priv slots: Vec<Slot> = [], priv free: Vec<u32> = [], priv live: u64 = 0 }
+
+/// Whether the free list holds exactly the reusable dead slots, once each, and the count is right.
+/// Everything built through this file passes; a save read from disk has to.
+pub fn Entities.sound(es: Entities) -> bool {
+    let free = [false for _ in 0..es.slots.len()]
+    for index in es.free {
+        let i = index.to_u64()
+        if i >= es.slots.len() || free[i] || es.slots[i].live { return false }
+        free[i] = true
+    }
+    let live: u64 = 0
+    for i in 0..es.slots.len() {
+        let s = es.slots[i]
+        if s.gen == 0 || (!s.live && !free[i] && s.gen != 0xFFFF_FFFF) { return false }
+        if s.live { live += 1 }
+    }
+    live == es.live
+}
 
 pub fn Entities.new() -> Entities { Entities {} }
 

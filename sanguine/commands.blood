@@ -1,0 +1,48 @@
+namespace sanguine
+
+@derive(Copy)
+priv enum Op { Spawn, Insert { e: Entity }, Remove { e: Entity, mask: u64 }, Despawn { e: Entity } }
+
+/// Changes to the set of entities, noted down while a system runs and applied after it. They
+/// happen in the order they were made.
+pub struct Commands<T> { priv ops: Vec<Op> = [], priv parts: Vec<T> = [] }
+
+pub fn Commands.new<T>() -> Commands<T> { Commands<T> {} }
+
+pub fn Commands.len<T>(q: Commands<T>) -> u64 { q.ops.len() }
+
+pub fn Commands.spawn<T>(mut q: Commands<T>, move parts: T) {
+    q.ops.push(.Spawn)
+    q.parts.push(move parts)
+}
+
+pub fn Commands.insert<T>(mut q: Commands<T>, e: Entity, move parts: T) {
+    q.ops.push(.Insert { e })
+    q.parts.push(move parts)
+}
+
+pub fn Commands.remove<T>(mut q: Commands<T>, e: Entity, mask: u64) { q.ops.push(.Remove { e, mask }) }
+
+pub fn Commands.despawn<T>(mut q: Commands<T>, e: Entity) { q.ops.push(.Despawn { e }) }
+
+/// Applies and empties `q`. Commands for entities that are already gone do nothing; the result
+/// says how many there were.
+pub fn World.apply<T: Columns + std.Storable>(mut w: World<T>, mut q: Commands<T>) -> u64 {
+    let stale: u64 = 0
+    let ops = std.mem.take(mut q.ops)
+    let parts = std.mem.take(mut q.parts)
+    parts.reverse()
+    for op in ops {
+        let found = match op {
+            .Spawn => {
+                if parts.try_pop() is .Some(p) { let _ = w.spawn(move p) }
+                true
+            }
+            .Insert { e } => if parts.try_pop() is .Some(p) { w.insert(e, move p) } else { true },
+            .Remove { e, mask } => w.remove(e, mask),
+            .Despawn { e } => w.despawn(e),
+        }
+        if !found { stale += 1 }
+    }
+    stale
+}

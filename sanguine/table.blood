@@ -1,0 +1,52 @@
+namespace sanguine
+
+/// One component column, as an agent or a tool sees it.
+@derive(Component)
+pub struct Column {
+    pub name: str,
+    pub type_name: str,
+    pub bit: u64,
+    pub bytes: u64,
+}
+
+/// Makes a struct a component table: one `pub name: Vec<Component> = []` per component, where a
+/// row is the same index in every column in use. It writes `{T}.bits()`, one bit per column for
+/// naming sets of components, and the `sanguine.Columns` the world works through.
+@deriver(
+    sanguine.derive_table,
+    outputs: ["struct {T}.Bits", "fn {T}.bits", "impl sanguine.Columns for {T}"],
+    uses: [
+        std.Vec, std.Vec.len, sanguine.Columns, sanguine.Column,
+        sanguine.internal.column, sanguine.internal.append, sanguine.internal.append_rows,
+        sanguine.internal.drop_cell, sanguine.internal.move_cell, sanguine.internal.put_cell, sanguine.internal.copy_cell,
+        sanguine.internal.write_cell, sanguine.internal.read_cell,
+    ],
+)
+pub trait Table {}
+
+/// Whole-row operations on a component table, written by `@derive(sanguine.Table)`.
+pub trait Columns {
+    fn empty() -> Self
+    /// The bits of the columns that hold at least one row.
+    fn mask(t: Self) -> u64
+    /// Whether exactly the columns in `mask` are in use, each with `rows` rows.
+    fn even(t: Self, mask: u64, rows: u64) -> bool
+    /// Moves every row of `from` to the end of `t`.
+    fn append(mut t: Self, mut from: Self)
+    /// Copies rows `at..at + n` of `from` to the end of `t`.
+    fn append_rows(mut t: Self, from: Self, at: u64, n: u64)
+    /// Drops `row`; the last row takes its place.
+    fn swap_remove(mut t: Self, row: u64)
+    /// Moves `row` to the end of `to`, dropping the cells of columns outside `keep`. The last row
+    /// takes its place.
+    fn move_row(mut t: Self, row: u64, mut to: Self, keep: u64)
+    /// Moves the last row of `from` over `row`. A column that ends just short of `row` grows.
+    fn put(mut t: Self, row: u64, mut from: Self)
+    /// A one-row table holding a copy of `row`.
+    fn copy_row(t: Self, row: u64) -> Self
+    fn columns() -> Vec<Column>
+    /// Writes one cell as JSON.
+    fn write_cell(t: Self, column: u64, row: u64, mut out: [u8], mut at: u64)
+    /// Appends one cell read from JSON.
+    fn read_cell(mut t: Self, column: u64, bytes: [u8], mut at: u64) fails { std.json.Bad }
+}

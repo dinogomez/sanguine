@@ -1,0 +1,32 @@
+namespace sanguine.table_tests
+
+@derive(Copy, sanguine.Component)
+pub struct Pos { pub x: f32 = 0.0 }
+
+@derive(sanguine.Component)
+pub struct Label { pub text: str = "" }
+
+@derive(Copy, sanguine.Component)
+pub struct Enemy {}
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [], pub label: Vec<Label> = [], pub enemy: Vec<Enemy> = [], pub hp: Vec<i32> = [] }
+
+test "bits follow declaration order" {
+    let c = Parts.bits()
+    assert c.pos == 1 && c.label == 2 && c.enemy == 4 && c.hp == 8
+}
+
+test "generated table ops keep rows together" {
+    let c = Parts.bits()
+    let t = Parts { pos: [Pos { x: 1.0 }, Pos { x: 2.0 }], label: [Label { text: "a" }, Label { text: "b" }] }
+    assert t.mask() == c.pos | c.label && t.even(3, 2) && !t.even(3, 1) && !t.even(1, 2)
+    let more = Parts { pos: [Pos { x: 3.0 }], label: [Label { text: "c" }] }
+    t.append(mut more)
+    assert t.even(3, 3) && more == Parts {}
+    t.swap_remove(0)
+    assert t.pos == [Pos { x: 3.0 }, Pos { x: 2.0 }] && t.label[0].text == "c"
+    let to = Parts {}
+    t.move_row(0, mut to, c.pos)
+    assert to == Parts { pos: [Pos { x: 3.0 }] } && t.copy_row(0) == t && t.even(3, 1)
+}
