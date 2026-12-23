@@ -7,6 +7,8 @@ namespace sanguine
 
 /// Bodies in a slab before the next one starts.
 priv const SLAB: u64 = 512
+/// Contacts the slabs share out among them if they have many more than a heap needs.
+priv const SPARE: u64 = 1 << 22
 /// What a contact costs in time and memory, next to a pair of bodies that only comes close.
 priv const CONTACT: u64 = 16
 /// Below this many bodies one thread is faster than waking the others.
@@ -80,7 +82,8 @@ priv fn cut_slabs(b: Bodies) -> Vec<Slab> {
         first_cell = k * layer
     }
     // A heap has 2 to 5 contacts a body, one of grains smaller than `MARGIN` many more.
-    for s in mut slabs { s.room = CONTACT * std.num.max(16 * s.movers.len(), std.num.min(64 * (s.movers.len() + 1024), 1 << 20)) }
+    let spare = SPARE / slabs.len()
+    for s in mut slabs { s.room = CONTACT * std.num.max(8 * s.movers.len(), std.num.min(64 * (s.movers.len() + 1024), spare)) }
     slabs
 }
 
@@ -107,8 +110,9 @@ priv fn Slab.is_full(s: Slab) -> bool { s.spent > s.room + 8 * CONTACT * s.mover
 
 /// Finds the contacts whose first body is in this slab.
 priv fn Slab.find(mut s: Slab, b: Bodies, dt: f32) {
+    let large = b.large.who.len()
     if s.cells == 0 {
-        for i in 0..b.loose { if !s.is_full() { s.scan_large(b, i, i + 1, b.large.who.len(), dt) } }
+        for i in 0..b.loose { s.scan_large(b, i, if s.spent > s.room { b.loose } else { i + 1 }, large, dt) }
         return
     }
     for c in s.first_cell..s.first_cell + s.cells {
@@ -120,8 +124,8 @@ priv fn Slab.find(mut s: Slab, b: Bodies, dt: f32) {
             if s.is_full() { return }
             // Two that cannot be pushed never touch, and a level may be made of thousands.
             let movable = s.movers[i - s.first].im > 0.0
-            s.scan_large(b, i - s.first, 0, if movable { b.large.who.len() } else { b.loose }, dt)
             let kind = if !movable { MOVABLE } else if s.spent > s.room { WALL } else { ANY }
+            s.scan_large(b, i - s.first, if kind == WALL { b.loose } else { 0 }, if movable { large } else { b.loose }, dt)
             s.scan(b, i, i + 1, to, kind, dt)
             for k in 0..runs.n { s.scan(b, i, runs.at[k].0.to_u64(), runs.at[k].1.to_u64(), kind, dt) }
         }
@@ -166,6 +170,7 @@ priv fn Slab.scan_large(mut s: Slab, b: Bodies, la: u64, from: u64, to: u64, dt:
     let who = s.who(b, la)
     for j in from..to {
         if !boxes_meet(box, b.large.boxes[j]) { continue }
+        if s.is_full() { return }
         let other = b.large.who[j]
         let kind = if s.cells == 0 { HERE } else if j < b.loose { LOOSE } else { FIXED }
         s.spent += s.lists[kind].meet(b.items[who], b.items[other], who, other, la, j, dt)
@@ -618,4 +623,17 @@ test "a crowd that touches nothing is not looked at pair by pair" {
         // All pairs would be 12 million.
         assert if mass > 0.0 { slabs[1].spent > slabs[1].room && slabs[1].spent < 8_000_000 } else { slabs[1].spent == 0 }
     }
+}
+
+// Here because the contacts themselves would take a gigabyte.
+test "crowds on many spots share one limit" {
+    let b = Bodies.new()
+    for i in 0..100_000 {
+        b.add([Entity { index: i.to_u32(), gen: 1 }], [vec3(0.0, 0.0, (i / 1000).to_f32() * 20.0)], [Body {}])
+    }
+    index_bodies(mut b, 0.01)
+    let slabs = cut_slabs(b)
+    let room: u64 = 0
+    for s in slabs { room += s.room }
+    assert slabs.len() > 50 && room <= CONTACT * SPARE
 }
