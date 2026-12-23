@@ -559,7 +559,8 @@ priv fn settle(mut b: Bodies, slabs: [Slab]) {
     }
 }
 
-/// Fills in what the solve found out and drops the contacts that never touched.
+/// Fills in what the solve found out and drops the contacts that never touched. Two that overlap
+/// touch even if they do not push: at rest without gravity, or already on their way out.
 priv fn conclude(mut next: Vec<Contact>, slabs: [Slab], b: Bodies, refs: [Ref]) {
     let kept: u64 = 0
     let r: u64 = 0
@@ -571,7 +572,7 @@ priv fn conclude(mut next: Vec<Contact>, slabs: [Slab], b: Bodies, refs: [Ref]) 
             let about = list.about[refs[r].at]
             let p = about.a
             r += 1
-            if c.phase is .Began && hot.total == 0.0 && !about.sensor { continue }
+            if c.phase is .Began && hot.total == 0.0 && !about.sensor && hot.gap >= -sliver(b.items[p], b.items[about.b]) { continue }
             c.at = b.items[p].at.add(touch_point(b.items[p], b.items[about.b], hot.normal))
             c.impulse = hot.total
             c.push = hot.push

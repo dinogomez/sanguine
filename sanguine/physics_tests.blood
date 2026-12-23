@@ -211,6 +211,16 @@ test "bodies left to themselves keep their momentum and gain no energy" {
     }
 }
 
+test "a body put inside another touches it, even if it rests or is on its way out" {
+    for vel in [sanguine.Vec3 {}, v(3.0, 4.0, 0.0)] {
+        let s = Scene.floating()
+        let _ = s.put(v(0.0, 0.0, 0.0), sanguine.Body { shape: .Box { half: v(5.0, 5.0, 1.0) }, mass: 0.0 })
+        let _ = s.put(v(0.0, 0.0, 0.0), sanguine.Body { vel })
+        provide { std.tasks.PoolTasks } { s.tick(1) }
+        assert s.physics.contacts.len() == 1 && s.physics.contacts[0].phase == .Began
+    }
+}
+
 test "a contact's impulse is the momentum it handed over" {
     provide { std.tasks.PoolTasks } {
         for seed in 0..40 {
@@ -373,7 +383,7 @@ test "a crowd on one spot costs a bounded number of contacts, respects walls and
         for _ in 0..2000 { let _ = s.put(v(0.0, -0.6, 0.0), sanguine.Body { vel: v(0.0, 20.0, 0.0) }) }
         for _ in 0..3 {
             s.tick(1)
-            assert s.physics.contacts.len() > 2000 && s.physics.contacts.len() < 200_000
+            assert s.physics.contacts.len() > 2000 && s.physics.contacts.len() < 300_000
             for at in s.pos[25..] { assert at.y < 0.0 }
         }
         s.ids.truncate(300)
