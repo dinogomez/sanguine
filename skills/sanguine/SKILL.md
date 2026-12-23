@@ -59,6 +59,8 @@ s.world.each(c.pos | c.vel) { mut t, ids =>          // chunks of entities that 
   `r.range_f32(-1.0, 1.0)`. Nothing else.
 - Counters that agents can reach: `wrapping_add`. A trap ends the program.
 - `s.note("bounce", e, speed)` tells whoever watches. Notes are not state.
+- Look things up in a `Map`, but never loop over one: a save sorts its keys, so a loaded game would go
+  another way. Loop over `let names = m.keys(); names.sort()`.
 - `Events<T>` in the resources carry messages between systems, `Tree` and `Parent` hang entities from
   others, `Physics` moves bodies, `Particles` make sparks. The few lines to paste are in the doc
   comments of `Events`, `Tree.update` and `Particles`, and at the top of `sanguine/physics.blood`.
@@ -102,4 +104,5 @@ test saves half way, plays both on and compares fingerprints. Also run with `BLO
 - **A load is refused**: a type changed since the save. Saves do not migrate.
 - **Different hashes on two runs**: state outside the `Sim`, or a clock: the compiler lets
   `std.perf.now_ns` pass.
+- **Different hashes some time after a load**: a rule loops over a `Map`.
 - **Slow**: `blood build` already optimizes. `AGENTS.md` says what costs time in a hot loop.

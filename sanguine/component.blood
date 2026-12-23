@@ -3,6 +3,8 @@ namespace sanguine
 /// Everything the engine asks of a component, resource, event or input type: equality, a printed
 /// form, JSON for scenes and agents, a canonical byte form for saves and state hashes, and an `Inspect`.
 /// Write `@derive(Copy, sanguine.Component)`, leaving out `Copy` for a type that owns memory.
+/// A `Map` in one is saved in the order of its keys, not in the order it is looped over: a rule
+/// that loops over a `Map` goes another way after a load.
 @deriver(expand_derives: [std.Eq, std.Show, std.Json, bind.Pack, sanguine.Inspect])
 pub trait Component {}
 
@@ -26,6 +28,8 @@ pub fn save<T: bind.Pack>(version: u64, x: T) -> Vec<u8> {
 
 /// Reads what `save` wrote. Bytes that are damaged, cut short or of another version are refused;
 /// the hash they end with finds accidents, not a forger, whose worst is a game in a strange state.
+/// Or a slow load, if the game keeps a `Map`: a megabyte of keys chosen to collide takes seconds,
+/// two take half a minute.
 pub fn load<T: bind.Pack>(version: u64, bytes: [u8]) -> T fails { Malformed } {
     if bytes.len < 8 { fail Malformed { at: 0 } }
     let body = bytes[..bytes.len - 8]
