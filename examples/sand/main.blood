@@ -3,8 +3,9 @@
 ///     sand SIDE GRAINS WIDTH HEIGHT RAYS EVERY SETTLE > film
 ///
 /// SIDE is a multiple of 256. The film is raw RGB frames, one every EVERY ticks and with RAYS rays to
-/// a pixel, for a pipe into ffmpeg; what happens is told on standard error. After the last grain is in, the sand gets SETTLE
-/// more ticks. Every grain is counted, cell by cell, every 250 ticks; the run stops if one is missing.
+/// a pixel, for a pipe into ffmpeg; what happens is told on standard error. After the last grain is in,
+/// the sand gets at most SETTLE more ticks to come to rest. Every grain is counted, cell by cell, every
+/// 250 ticks; the run stops if one is missing.
 namespace sand
 
 /// The cells hold `found` grains when `grains` were let in.
@@ -44,11 +45,12 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
                 let found = s.count()
                 if found != s.grains { fail Lost { grains: s.grains, found } }
                 let us = (std.perf.now_ns() - began - filming) / 1000 / steps
-                std.sys.Stdio.write_err_bytes("tick $steps  grains $found  $us us/tick  ${filming / 1000000 / shots} ms/frame  at rest ${s.at_rest()}\n")?
+                let (steep, all) = slopes(s)
+                std.sys.Stdio.write_err_bytes("tick $steps  grains $found  $us us/tick  ${filming / 1000000 / shots} ms/frame  over 36 degrees: $steep of $all places\n")?
+                if s.at_rest() { break }
             }
         }
-        let (steep, all) = slopes(s)
-        std.sys.Stdio.write_err_bytes("steeper than 36 degrees: $steep of $all places\ndigest ${s.digest()}\n")?
+        std.sys.Stdio.write_err_bytes("at rest ${s.at_rest()}  digest ${s.digest()}\n")?
     }
 }
 
