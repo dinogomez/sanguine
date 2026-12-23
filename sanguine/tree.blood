@@ -103,11 +103,17 @@ priv fn Tree.seat(t: Tree, e: Entity) -> Option<u64> {
     if t.nodes[t.order[seat]].entity == e { .Some(seat) } else { .None }
 }
 
+/// How many `seats` it takes: one past the highest entity index.
+priv fn Tree.top(t: Tree) -> u64 {
+    let top: u64 = 0
+    for x in t.nodes { top = std.num.max(top, x.entity.index.to_u64() + 1) }
+    top
+}
+
 /// Seats the nodes: the roots, then their children, then theirs.
 priv fn Tree.link(mut t: Tree) {
     let n = t.nodes.len()
-    let top: u64 = 0
-    for x in t.nodes { top = std.num.max(top, x.entity.index.to_u64() + 1) }
+    let top = t.top()
     let node_of = [NONE for _ in 0..top]
     for i in 0..n { node_of[t.nodes[i].entity.index] = i.to_u32() }
     // A list of children for each node, and one of the roots at `n`. Filling them from the back
@@ -156,17 +162,9 @@ priv fn Tree.place(mut t: Tree) {
     for k in t.world.len()..n { t.world.push(t.nodes[t.order[k]].local) }
 }
 
-/// One past the highest entity index a saved tree may name: a few bytes could otherwise claim
-/// gigabytes of `seats`.
-priv const MAX_SAVED_INDEX: u32 = 1 << 24
-
-priv fn Tree.of(move nodes: Vec<Node>) -> Option<Tree> {
-    if nodes.any({ x => x.entity.index >= MAX_SAVED_INDEX }) { return .None }
-    let t = Tree { nodes: move nodes }
-    t.link()
-    t.place()
-    .Some(t)
-}
+/// The most seats a tree may claim for nothing, and the most one in JSON may have: a few bytes could
+/// otherwise claim gigabytes.
+priv const FREE_SEATS: u64 = 1 << 24
 
 impl Eq for Tree { fn eq(a: Tree, b: Tree) -> bool { a.nodes == b.nodes } }
 impl Show for Tree { fn show(t: Tree, mut out: str) { t.nodes.show(mut out) } }
@@ -174,8 +172,12 @@ impl Show for Tree { fn show(t: Tree, mut out: str) { t.nodes.show(mut out) } }
 impl bind.Pack for Tree {
     fn pack(t: Tree, mut out: buf<u8>) { bind.Pack.pack(t.nodes, mut out) }
     fn unpack(bytes: [u8], mut r: bind.Reader) -> Tree fails { Malformed } {
-        let start = r.at
-        let .Some(t) = Tree.of(bind.Pack.unpack(bytes, mut r)?) else { fail Malformed { at: start } }
+        let t = Tree { nodes: bind.Pack.unpack(bytes, mut r)? }
+        // The rest is paid for from the budget that `load` gives a save for its size. That of a world
+        // this big has 1024 for each seat; a forged one gets 16 bytes of seats for each of its own.
+        bind.charge(mut r, t.top().saturating_sub(FREE_SEATS) * 64)?
+        t.link()
+        t.place()
         t
     }
 }
@@ -185,9 +187,10 @@ impl std.Json for Tree {
     fn from_json(bytes: [u8], mut at: u64) -> Tree fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Tree fails { std.json.Bad } {
         let start = at
-        let .Some(t) = Tree.of(std.Json.from_json_at(bytes, mut at, depth)?) else {
-            fail std.json.Bad { at: start, field: .None, expected: "entity indices below 16777216", found: .Other }
-        }
+        let t = Tree { nodes: std.Json.from_json_at(bytes, mut at, depth)? }
+        if t.top() > FREE_SEATS { fail std.json.Bad { at: start, field: .None, expected: "entity indices below 16777216", found: .Other } }
+        t.link()
+        t.place()
         t
     }
     fn absent() -> Tree fails { std.json.Bad } { Tree {} }

@@ -202,6 +202,20 @@ test "a hostile tree is refused or harmless" (seed: u64) {
     assert (try { let _: sanguine.Tree = bind.Pack.unpack(far, mut at)?; false } catch { Malformed { .. } => true })
 }
 
+/// Reads a tree of one entity, as `load` would from a save of `size` bytes.
+priv fn lone(index: u32, size: u64) -> sanguine.Tree fails { Malformed } {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack((1u64, (sanguine.Entity { index, gen: 1 }, (sanguine.Entity.none(), sanguine.Pose {}))), mut bytes.items)
+    let at = bind.reader_with_budget(0, 1 << 20 | size * 256, 0)
+    bind.Pack.unpack(bytes, mut at)?
+}
+
+test "a tree loads from any save as big as its world, and a small save claims little memory" {
+    assert lone(17_000_000, 4 * 17_000_000)?.global(sanguine.Entity { index: 17_000_000, gen: 1 }).is_some()
+    assert lone(16_000_000, 100)? != sanguine.Tree.new()
+    assert (try { let _ = lone(200_000_000, 1_000_000)?; false } catch { Malformed { .. } => true })
+}
+
 test "a tree reads back from its own json" {
     let w = sanguine.World.new<Parts>()
     let a = w.spawn(Parts { pose: [sanguine.Pose { at: sanguine.vec3(1.0, 2.0, 3.0) }] })
