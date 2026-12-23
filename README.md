@@ -1,3 +1,68 @@
 # Sanguine
 
-A headless game engine in [Blood](https://blood-lang.org). Work in progress.
+A headless game engine in [Blood](https://blood-lang.org), made to be driven by programs and agents:
+an ECS, fixed-step time, physics, particles, a software renderer and a JSON-lines protocol to play,
+inspect, save and look at a running game. No window, no GPU, no audio.
+
+The engine package declares `caps: []`: the compiler proves that it cannot touch files, sockets,
+processes, the clock or entropy. The same seed and inputs give the same game, bit for bit, on any
+number of threads.
+
+**Not for production.** Blood itself is an early pre-alpha and says so. Sanguine has been tested on
+x86-64 Linux only.
+
+## Try it
+
+```bash
+blood build hello.main -o out/hello
+echo '{"id":1,"method":"hello"}' | out/hello
+```
+
+The reply lists every method with an example that works. Two more to try:
+
+```bash
+printf '%s\n' '{"id":1,"method":"step","params":{"ticks":60,"input":{"wind":2}}}' '{"id":2,"method":"render","params":{"name":"look"}}' | out/hello
+```
+
+The picture is `out/look.png`.
+
+## Write a game
+
+A game is a table of components, some resources, an input, and three functions.
+[`examples/hello/hello.blood`](examples/hello/hello.blood) is a whole one in 75 lines:
+
+```
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pos: Vec<Pos> = [], pub vel: Vec<Vel> = [], pub ball: Vec<Ball> = [] }
+
+pub fn setup(mut s: sanguine.Sim<Parts, Yard, Input>) { .. }                       // the state at tick 0
+pub fn tick(mut s: sanguine.Sim<Parts, Yard, Input>) { .. }                        // the rules
+pub fn view(s: sanguine.Sim<Parts, Yard, Input>, mut scene: sanguine.Scene) { .. } // what a camera sees
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { std.tasks.PoolTasks } { serve.run("hello", setup, view, tick) }
+}
+```
+
+[`skills/sanguine/SKILL.md`](skills/sanguine/SKILL.md) is the guide to all of it, for agents and people.
+
+## What is here
+
+| Where | What |
+|---|---|
+| `sanguine/` | the engine: worlds, commands, events, time, transforms, physics, particles, renderer |
+| `sanguine/agent/` | the protocol, without any input or output of its own |
+| `serve/` | runs a game over stdin and stdout |
+| `examples/hello` | the smallest game, with a recorded session |
+| `examples/sand` | a billion grains of sand poured into a cube |
+| `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
+
+## Check it
+
+```bash
+blood check
+blood test
+```
+
+Tests compare each fast part with a slow, obvious version of itself, explore small worlds to the last
+state, feed every reader damaged input, and compare runs on different numbers of threads.
