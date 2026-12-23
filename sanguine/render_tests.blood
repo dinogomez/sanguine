@@ -457,6 +457,26 @@ test "a cleared scene keeps its camera, lights and meshes, and nothing else" {
     }
 }
 
+/// Two walls and then up to four discs before them, each of another color and as large as the picture.
+priv fn screens(discs: u64) -> sanguine.Scene {
+    let s = sanguine.Scene.new()
+    for i in 0..2 { s.mesh(.Box, sanguine.Pose { scale: sanguine.vec3(50.0, 50.0, 1.0) }, sanguine.rgb(i.to_f32(), 0.5, 0.5), sanguine.Entity.none()) }
+    for i in 0..discs { s.splat(sanguine.vec3(0.0, 0.0, 5.0), 50.0, sanguine.Color { r: i.to_f32(), a: 0.5 }) }
+    s
+}
+
+test "a scene too much for one picture is drawn without what came last, and says so" {
+    provide { std.tasks.PoolTasks } {
+        // A disc paints 64 x 64 pixels, and a wall twice as many: two triangles in the same bounds.
+        for n in 0..5 {
+            let s = screens(4)
+            s.most_painted = (4 + n) * 4096 + 9
+            let some = s.render(64, 64)
+            assert some.partial == (n < 4) && some.hash() == screens(n).render(64, 64).hash()
+        }
+    }
+}
+
 test "sizes are brought into range" {
     provide { std.tasks.PoolTasks } {
         let s = small_scene()

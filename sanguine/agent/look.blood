@@ -322,6 +322,7 @@ priv fn render<T, R, I>(s: Server<T, R, I>, p: Render, mut out: std.json.Writer)
         let e = frame.entity_at(at.x, at.y)
         if e.is_none() { out.field_null("entity") } else { out.field("entity", e) }
     }
+    if frame.partial { out.field_bool("partial", true) }
     out.field_str("hash", hex(frame.hash()))
     out.end_object()
 }

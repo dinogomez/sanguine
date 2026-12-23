@@ -54,7 +54,7 @@ priv fn methods() -> Vec<Method> {
         Method { method: "snapshot", does: "keep a copy of the state in a slot, in memory", params: r#"{"slot":"a"}"#, not_in_batch: true },
         Method { method: "restore", does: "go back to the copy in a slot", params: r#"{"slot":"a"}"# },
         Method { method: "diff", does: "what differs now from a slot, entity by entity; `before` or `after` is null for one that was not there. `resources` is true if they differ but are too long to show. Pages like `query`", params: r#"{"from":"a","limit":50}"# },
-        Method { method: "render", does: "draw the scene. With `name`, write `name`.png to the --out directory; `pick` tells which entity is at a pixel; `camera` changes fields of the game's camera", params: r#"{"name":"view","width":320,"height":240,"pick":{"x":160,"y":120}}"#, not_in_batch: true },
+        Method { method: "render", does: "draw the scene. With `name`, write `name`.png to the --out directory; `pick` tells which entity is at a pixel; `camera` changes fields of the game's camera. `partial` in the reply: the scene is too much for one picture, and part of it is missing", params: r#"{"name":"view","width":320,"height":240,"pick":{"x":160,"y":120}}"#, not_in_batch: true },
         Method { method: "save", does: "write the whole game to `name`.save in the --out directory", params: r#"{"name":"a"}"#, not_in_batch: true },
         Method { method: "load", does: "continue from `name`.save", params: r#"{"name":"a"}"#, not_in_batch: true },
         Method { method: "batch", does: "run several requests as one: if any is refused, none of them happened", params: r#"{"ops":[{"method":"spawn","params":{"components":{"<C>":<V>}}},{"method":"step"}]}"#, not_in_batch: true },

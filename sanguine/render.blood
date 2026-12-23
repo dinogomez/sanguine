@@ -31,6 +31,9 @@ pub struct Scene {
     pub camera: Camera = Camera {},
     pub sun: Sun = Sun {},
     pub sky: Sky = Sky {},
+    /// How many pixels one picture may paint, hidden ones included: 17 billion, a thousand times the
+    /// largest picture, take seconds.
+    pub most_painted: u64 = 17_179_869_184,
     /// The cube, the square, balls from coarse to fine, then your own.
     priv models: Vec<Model>,
     priv draws: Vec<Draw> = [],
@@ -75,6 +78,8 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Whether the scene was too much for one picture and part of it is missing: see `Scene.render`.
+    pub partial: bool,
     /// Each pixel's place in `owners`, plus 1.
     priv tiles: Vec<Tile>,
     priv owners: Vec<Entity>,
@@ -205,7 +210,6 @@ priv fn set_up_triangles(mut out: sanguine.raster.Batch<sanguine.raster.Triangle
         at = end
         p += 1
     }
-    out.bin(size)
 }
 
 priv fn set_up_splats(mut out: sanguine.raster.Batch<sanguine.raster.Disc>, splats: [Splat], view: View) {
@@ -227,7 +231,6 @@ priv fn set_up_splats(mut out: sanguine.raster.Batch<sanguine.raster.Disc>, spla
         }
         if w.to_f64() >= sanguine.raster.NEAR && p.radius > 0.0 { sanguine.raster.add_disc(mut out, view.size, disc) }
     }
-    out.bin(view.size)
 }
 
 priv fn draw_tile(
@@ -265,21 +268,23 @@ priv fn draw_tile(
 }
 
 /// Takes the picture, `width` by `height` pixels. Sizes outside 1 to `MAX_SIDE` are brought into
-/// range; the frame says what it is. A mesh that would bring the triangles in view past 16 million
-/// is left out.
+/// range; the frame says what it is.
 ///
-/// Time grows with the pixels every mesh and disc covers, hidden or not: a thousand discs as large as
-/// the picture take seconds at `MAX_SIDE`. Limit what outsiders may draw.
+/// Time grows with the pixels every mesh and disc covers, hidden or not. So that nobody can make it
+/// endless, a mesh that would bring the triangles in view past 16 million is left out, and once
+/// `most_painted` pixels are painted so is all the rest: meshes come before discs, each in the order
+/// they were added. The frame is then `partial`.
 pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.tasks.Tasks } {
     let size = sanguine.raster.Size { width: std.num.clamp(width, 1, MAX_SIDE).to_u64(), height: std.num.clamp(height, 1, MAX_SIDE).to_u64() }
     let view = View.of(s.camera, size)
 
     let placed: Vec<Placed> = []
     let count: u64 = 0
+    let partial = false
     for d in 0..s.draws.len() {
         let .Some(p) = view.place(s, d, count) else { continue }
         let more = s.models[p.model.to_u64()].triangles.len()
-        if more > MAX_TRIANGLES - count { continue }
+        if more > MAX_TRIANGLES - count { partial = true; continue }
         placed.push(p)
         count += more
     }
@@ -294,6 +299,11 @@ pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.task
         let from = job * SPLATS_PER_JOB
         set_up_splats(mut part[0], s.splats[from..std.num.min(from + SPLATS_PER_JOB, splats)], view)
     })
+    let room = s.most_painted
+    for b in mut solid { if !b.keep(mut room) { partial = true } }
+    for b in mut soft { if !b.keep(mut room) { partial = true } }
+    std.tasks.par_for_chunks_mut(mut solid.view_of_mut(), 1, { _: u64, mut part: [sanguine.raster.Batch<sanguine.raster.Triangle>] => part[0].bin(size) })
+    std.tasks.par_for_chunks_mut(mut soft.view_of_mut(), 1, { _: u64, mut part: [sanguine.raster.Batch<sanguine.raster.Disc>] => part[0].bin(size) })
 
     let light = sanguine.raster.Light {
         sun: Sun { from: direction(s.sun.from, vec3(0.0, 1.0, 0.0)), color: s.sun.color.tame() },
@@ -305,7 +315,7 @@ pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.task
 
     let rgba = Vec.filled(size.width * size.height * 4, 0u8)
     std.tasks.par_for_chunks_mut(mut rgba.view_of_mut(), size.width * 4 * 64, { row: u64, mut part: [u8] => join_tiles(mut part, tiles[row * size.across()..(row + 1) * size.across()], size.width) })
-    Frame { width: size.width.to_u32(), height: size.height.to_u32(), rgba, tiles, owners: [d.who for d in s.draws] }
+    Frame { width: size.width.to_u32(), height: size.height.to_u32(), rgba, partial, tiles, owners: [d.who for d in s.draws] }
 }
 
 /// Writes one row of tiles as rows of pixels.

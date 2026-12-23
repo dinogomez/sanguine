@@ -64,6 +64,23 @@ pub struct Batch<T> {
     pub starts: Vec<u32> = [],
 }
 
+/// Drops the items from the first on whose pixels, hidden ones included, are more than `left`, and
+/// takes those of the others off it. Whether all were kept.
+pub fn Batch.keep<T>(mut b: Batch<T>, mut left: u64) -> bool {
+    for i in 0..b.bounds.len() {
+        let r = b.bounds[i]
+        let pixels = (r.right - r.left + 1).to_u64() * (r.bottom - r.top + 1).to_u64()
+        if pixels > left {
+            left = 0
+            b.items.truncate(i)
+            b.bounds.truncate(i)
+            return false
+        }
+        left -= pixels
+    }
+    true
+}
+
 /// Sorts the items into tiles.
 pub fn Batch.bin<T>(mut b: Batch<T>, size: Size) {
     let across = size.across().to_i32()
