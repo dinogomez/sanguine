@@ -9,7 +9,7 @@ pub struct Pos { pub at: sanguine.Vec3 = sanguine.Vec3 {} }
 @derive(Copy, sanguine.Component)
 pub struct Vel { pub by: sanguine.Vec3 = sanguine.Vec3 {} }
 @derive(Copy, sanguine.Component)
-pub struct Ball { pub radius: f32 = 0.5, pub color: sanguine.Color = sanguine.Color {} }
+pub struct Ball { pub radius: f32 = 0.5, pub color: sanguine.Color = sanguine.Color { r: 0.6, g: 0.05, b: 0.04 } }
 
 /// Every component this game has.
 @derive(sanguine.Table, sanguine.Component)
@@ -58,9 +58,15 @@ pub fn tick(mut s: sanguine.Sim<Parts, Yard, Input>) {
 
 /// What a camera sees.
 pub fn view(s: sanguine.Sim<Parts, Yard, Input>, mut scene: sanguine.Scene) {
+    scene.camera = sanguine.Camera { eye: sanguine.vec3(1.0, 3.5, 11.0), target: sanguine.vec3(0.0, 1.8, 0.0), fov_deg: 45.0 }
+    let floor = sanguine.Pose { scale: sanguine.vec3(40.0, 1.0, 40.0) }
+    scene.mesh(.Plane, floor, sanguine.rgb(0.45, 0.42, 0.38), sanguine.Entity.none())
     let c = Parts.bits()
     s.world.scan(c.pos | c.ball) { t, ids =>
-        for i in 0..ids.len() { scene.splat(t.pos[i].at, t.ball[i].radius, t.ball[i].color) }
+        for i in 0..ids.len() {
+            let ball = sanguine.Pose { at: t.pos[i].at, scale: sanguine.Vec3.splat(t.ball[i].radius) }
+            scene.mesh(.Sphere, ball, t.ball[i].color, ids[i])
+        }
     }
 }
 

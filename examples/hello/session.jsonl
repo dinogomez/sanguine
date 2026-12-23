@@ -11,3 +11,4 @@
 {"id":11,"method":"restore","params":{"slot":"start"}}
 {"id":12,"method":"step","params":{"ticks":600,"input":{"wind":1},"until":{"path":"bounces","op":">=","value":3},"hash":true}}
 {"id":13,"method":"save","params":{"name":"three-bounces"}}
+{"id":14,"method":"render","params":{"width":320,"height":180,"pick":{"x":170,"y":110}}}

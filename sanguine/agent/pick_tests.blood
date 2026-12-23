@@ -1,0 +1,17 @@
+namespace sanguine.agent_tests
+
+priv fn cube_view(s: sanguine.Sim<Parts, Res, Input>, mut scene: sanguine.Scene) {
+    s.world.scan(Parts.bits().pos) { t, ids =>
+        for i in 0..ids.len() { scene.mesh(.Box, sanguine.Pose { at: sanguine.vec3(t.pos[i].x, t.pos[i].y, 0.0) }, sanguine.Color {}, ids[i]) }
+    }
+}
+
+test "pick names the entity that is drawn at a pixel" {
+    provide { Memory(no_files()), std.tasks.PoolTasks } {
+        let g = sanguine.agent.Server.new<Parts, Res, Input>("test", { _ => {} }, cube_view)
+        let e = text(does(mut g, "spawn", r#"{"components":{"pos":{"x":3,"y":0}}}"#)?, "entities.0")
+        // Right of the middle of a wide picture there is a cube; as far below the middle there is none.
+        assert text(does(mut g, "render", r#"{"width":200,"height":160,"pick":{"x":141,"y":80}}"#)?, "entity") == e
+        assert text(does(mut g, "render", r#"{"width":200,"height":160,"pick":{"x":100,"y":121}}"#)?, "entity") == "null"
+    }
+}
