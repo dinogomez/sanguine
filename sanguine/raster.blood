@@ -10,7 +10,7 @@ pub const TILE: u64 = 64
 /// Nothing closer to the eye than this is drawn. There is no far limit.
 pub const NEAR: f64 = 0.05
 /// Triangles are clipped to this many pixels from the top left corner, which keeps edges in `i32`.
-const REACH: f64 = 8192.0
+priv const REACH: f64 = 8192.0
 
 /// A picture's size in pixels.
 @derive(Copy)

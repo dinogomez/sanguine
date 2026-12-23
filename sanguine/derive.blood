@@ -36,10 +36,6 @@ priv fn columns_of(s: std.meta.Schema) -> Vec<Col> fails { std.meta.Refused } {
     cols
 }
 
-priv fn sig(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
-    std.meta.ParamSig { name: name.clone(), ty, convention: std.meta.Convention.Read, attrs: [], refined: .None }
-}
-
 priv fn op(name: str, body: std.meta.Expr) -> std.meta.ImplFn {
     std.meta.ImplFn { name: name.clone(), overflow: std.meta.OverflowMode.Default, body }
 }

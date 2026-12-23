@@ -1,7 +1,5 @@
 namespace sanguine
 
-priv const SIXTIETH: f32 = 0.016666668
-
 /// All there is to a running game: the entities `T`, your own resources `R`, the player's input
 /// `I`, and which tick it is. A rule is a function of nothing but this:
 ///
@@ -16,7 +14,7 @@ pub struct Sim<T, R, I> {
     pub tick: u64 = 0,
     pub seed: u64,
     /// Seconds per tick. Change it in `setup` if 1/60 does not suit the game.
-    pub dt: f32 = SIXTIETH,
+    pub dt: f32 = 0.016666668,
     pub world: World<T>,
     pub res: R,
     /// What the player is doing. It holds until someone changes it, like a key held down.

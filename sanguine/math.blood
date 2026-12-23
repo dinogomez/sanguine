@@ -142,19 +142,12 @@ pub fn Quat.spin(q: Quat, w: Vec3, dt: f32) -> Quat {
     Quat { x: q.x + d.x, y: q.y + d.y, z: q.z + d.z, w: q.w + d.w }.normalize()
 }
 
-/// `std.json.encode` first runs an encoder against a short buffer to learn the length, so `at`
-/// moves on even where there is no room to write.
-priv fn put_byte(mut out: [u8], mut at: u64, b: u8) {
-    if at < out.len { out[at] = b }
-    at += 1
-}
-
 priv fn put_floats(xs: [f32], mut out: [u8], mut at: u64) {
     for i in 0..xs.len {
-        put_byte(mut out, mut at, if i == 0 { '[' } else { ',' })
+        std.bytes.put_byte(mut out, mut at, if i == 0 { '[' } else { ',' })
         std.Json.to_json(xs[i], mut out, mut at)
     }
-    put_byte(mut out, mut at, ']')
+    std.bytes.put_byte(mut out, mut at, ']')
 }
 
 /// Fills `xs` from a JSON array of exactly that many finite numbers.

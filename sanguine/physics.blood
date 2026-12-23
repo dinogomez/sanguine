@@ -106,7 +106,7 @@ pub struct Contact {
 priv fn comes_before(c: Contact, p: Entity, q: Entity) -> bool { c.a < p || (c.a == p && c.b < q) }
 
 /// The settings, and who touches whom.
-@derive(Eq, Show, std.Json, Inspect)
+@derive(Default, Eq, Show, std.Json, Inspect)
 pub struct Physics {
     /// Metres per second squared, up to 10,000.
     pub gravity: Vec3 = vec3(0.0, -10.0, 0.0),
@@ -116,8 +116,6 @@ pub struct Physics {
     /// The contacts of the last `solve`, sorted by `a`, then `b`.
     pub contacts: Vec<Contact> = [],
 }
-
-impl Default for Physics { fn default() -> Physics { Physics {} } }
 
 /// Whether the contacts are ones a `solve` could have left. The settings may be anything: `solve`
 /// brings them into range, so a game that runs with them can also be loaded with them.
