@@ -10,22 +10,22 @@ namespace primordia
 @derive(Copy)
 pub struct Torn { bytes: u64 }
 
-pub fn film(args: [str]) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Torn } {
-    let n = [a.parse_u64() ?? 0 for a in args]
-    if n.len() < 4 || n.len() == 5 || n[0] == 0 || n[1] == 0 || n[2] == 0 || n[0] > 8192 || n[1] > 8192 || (n.len() > 5 && (n[4] > 127 || n[5] > 127)) {
+pub fn film(args: [str]) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Torn } {
+    let n = numbers(args) ?? []
+    if (n.len() != 4 && n.len() != 6) || n[0] == 0 || n[1] == 0 || n[2] == 0 || n[0] > 8192 || n[1] > 8192 || (n.len() == 6 && (n[4] > 127 || n[5] > 127)) {
         std.sys.Stdio.eprintln("use: primordia film WIDTH HEIGHT HOLD FROM [X Z] < looks > frames")
-        return
+        return 2
     }
     let size = primordia.view.CELLS * 4
     let frame = n[3]
-    while true {
+    loop {
         let bytes = std.bytes.Bytes.with_capacity(size)
         while bytes.len() < size && std.sys.Stdio.read_in_max(mut bytes, size - bytes.len())? > 0 {}
-        if bytes.is_empty() { return }
+        if bytes.is_empty() { return 0 }
         if bytes.len() < size { fail Torn { bytes: bytes.len() } }
         let look = [std.bytes.load_u32_le(bytes, i * 4) for i in 0..primordia.view.CELLS]
         for _ in 0..n[2] {
-            let cam = if n.len() > 5 { primordia.view.flight(look, n[4], n[5], frame) } else { primordia.view.orbit(frame) }
+            let cam = if n.len() == 6 { primordia.view.flight(look, n[4], n[5], frame) } else { primordia.view.orbit(frame) }
             std.sys.Stdio.write_out(primordia.view.picture(look, 1.0 - look[0].to_f32() / 256.0, cam, n[0], n[1]))?
             frame += 1
         }

@@ -5,7 +5,8 @@
 ///
 /// `primordia SEED STEP...` runs a world. A step is a number of ticks; ten times in each, a line says what
 /// lives there. A step `TICKS/EVERY` also writes a look of the world to standard output every EVERY
-/// ticks, and says at each who belongs to which kind. So this records a slow moment between two fast ones:
+/// ticks and at the end, and says at each who belongs to which kind. So this records a slow moment
+/// between two fast ones:
 ///
 ///     primordia 4 40000/50 300/1 20000/50 | gzip > looks.gz
 ///
@@ -17,25 +18,52 @@ namespace primordia
 @derive(Copy)
 pub struct Broken { tick: u64 }
 
+/// The numbers in `words`, or nothing if one of them is none.
+pub fn numbers(words: [str]) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for w in words {
+        let parsed: Option<u64> = try w.parse_u64()
+        let .Some(n) = parsed else { return .None }
+        out.push(n)
+    }
+    .Some(out)
+}
+
+/// A step as how many ticks, after how many of them comes a look (0: never), and whether it is one from
+/// beneath. Nothing if it makes no sense.
+pub fn step_of(word: str) -> Option<(u64, u64, bool)> {
+    let words = word.split("/")
+    let beneath = words.len() == 3 && words[2] == "beneath"
+    let .Some(n) = numbers(words[0..if beneath { 2 } else { words.len() }]) else { return .None }
+    if n.len() > 2 || (n.len() == 2 && n[1] == 0) { return .None }
+    .Some((n[0], if n.len() == 2 { n[1] } else { 0 }, beneath))
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Torn, Broken } {
     let args = std.os.args()
     if args.is_empty() || args[0].starts_with("-") { return provide { std.tasks.PoolTasks } { serve.run("primordia", setup, view, tick) } }
-    if args[0] == "film" { provide { std.tasks.PoolTasks } { film(args[1..])? }; return 0 }
-    let s = world(args[0].parse_u64() ?? 1)
+    if args[0] == "film" { return provide { std.tasks.PoolTasks } { film(args[1..])? } }
+    let seed = numbers(args[0..1]) ?? []
+    // All of them before the first: nobody wants to hear of a slip in the third after an hour.
+    let steps = [step_of(a) for a in args[1..]]
+    if seed.is_empty() || steps.is_empty() || steps.contains(.None) {
+        std.sys.Stdio.eprintln("use: primordia SEED TICKS[/EVERY[/beneath]].. > looks, EVERY from 1")
+        return 2
+    }
+    let s = world(seed[0])
     let before = matter(s)
-    for i in 1..args.len() {
-        let words = args[i].split("/")
-        let step = [n.parse_u64() ?? 0 for n in words]
-        let shoot = step.len() > 1 && step[1] > 0
-        let every = if shoot { step[1] } else { std.num.max(step[0] / 10, 1) }
-        for _ in 0..step[0] / every {
-            for _ in 0..every { s.step { mut s => tick(mut s) } }
+    for step in steps {
+        let (ticks, gap, beneath) = step ?? (0, 0, false)
+        let every = if gap > 0 { gap } else { ticks / 10 + std.num.min(ticks % 10, 1) }
+        for n in 0..ticks {
+            s.step { mut s => tick(mut s) }
+            if (n + 1) % every != 0 && n + 1 != ticks { continue }
             if matter(s) != before || energy(s) + s.res.earth.left != s.res.earth.came || !sound(s) { fail Broken { tick: s.tick } }
             std.sys.Stdio.eprintln(census(s))
-            if !shoot { continue }
+            if gap == 0 { continue }
             std.sys.Stdio.eprintln(kinds(s))
             let bytes: Vec<u8> = []
-            for w in if words.len() > 2 { look_beneath(s) } else { look(s.res.earth) } { bytes.push_u32_le(w) }
+            for w in if beneath { look_beneath(s) } else { look(s.res.earth) } { bytes.push_u32_le(w) }
             std.sys.Stdio.write_out(bytes)?
         }
         std.sys.Stdio.eprintln(leaders(s))
