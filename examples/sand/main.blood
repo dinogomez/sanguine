@@ -1,0 +1,52 @@
+/// Pours sand into a cube and films it:
+///
+///     sand SIDE GRAINS WIDTH HEIGHT EVERY SETTLE > film
+///
+/// SIDE is a multiple of 256. The film is raw RGB frames, one every EVERY ticks, for a pipe into
+/// ffmpeg; what happens is told on standard error. After the last grain is in, the sand gets SETTLE
+/// more ticks. Every grain is counted, cell by cell, every 250 ticks; the run stops if one is missing.
+namespace sand
+
+/// The cells hold `found` grains when `grains` were let in.
+pub struct Lost { grains: u64, found: u64 }
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost } {
+    let n: Vec<u64> = []
+    for a in std.os.args() { n.push(a.parse_u64() ?? 0) }
+    if n.len() != 6 || n[0] % 256 != 0 || n[0] < 256 || n[0] > 1536 || n[2] == 0 || n[3] == 0 || n[4] == 0 {
+        std.sys.Stdio.write_err_bytes("use: sand SIDE GRAINS WIDTH HEIGHT EVERY SETTLE > film, SIDE one of 256, 512 .. 1536\n")?
+        return
+    }
+    let side = n[0]
+    provide { std.tasks.PoolTasks } {
+        let s = Sand.new(side, side, side)
+        let plan = sand.pour.Plan.for_box(s, n[1])
+        let steps: u64 = 0
+        let shots: u64 = 0
+        let filming: u64 = 0
+        let began = std.perf.now_ns()
+        let left = n[5]
+        while left > 0 {
+            if steps % n[4] == 0 {
+                let t = std.perf.now_ns()
+                let turn = shots.to_f32() * 0.0028 - 0.95
+                let cam = sand.view.Camera {
+                    eye: sanguine.vec3(turn.sin() * 2.55, -turn.cos() * 2.55, 1.55), target: sanguine.vec3(0.0, 0.0, 0.40), fov_deg: 34.0,
+                }
+                std.sys.Stdio.write_out(sand.view.picture(s, cam, n[2], n[3]))?
+                shots += 1
+                filming += std.perf.now_ns() - t
+            }
+            if plan.pour(mut s) == 0 { left -= 1 }
+            s.step()
+            steps += 1
+            if steps % 250 == 0 || left == 0 {
+                let found = s.count()
+                if found != s.grains { fail Lost { grains: s.grains, found } }
+                let us = (std.perf.now_ns() - began - filming) / 1000 / steps
+                std.sys.Stdio.write_err_bytes("tick $steps  grains $found  $us us/tick  ${filming / 1000000 / shots} ms/frame  at rest ${s.at_rest()}\n")?
+            }
+        }
+        std.sys.Stdio.write_err_bytes("digest ${s.digest()}\n")?
+    }
+}

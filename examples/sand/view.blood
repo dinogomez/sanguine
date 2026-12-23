@@ -1,0 +1,289 @@
+/// Pictures of the sand, with every grain in view drawn from its own bits: one ray per pixel walks
+/// through the cells until it meets a grain, and a second one looks for the lamp.
+namespace sand.view
+
+/// Where to look from. Lengths are in box widths, with the middle of the box's floor at 0, 0, 0.
+@derive(Copy)
+pub struct Camera { pub eye: sanguine.Vec3, pub target: sanguine.Vec3, pub fov_deg: f32 }
+
+/// Cells along the side of a block. Rays cross empty blocks without looking inside.
+priv const BLOCK: u64 = 16
+
+/// What a ray needs to know about the box.
+@derive(Copy)
+priv struct Box { wide: i64, deep: i64, high: i64, bw: u64, bh: u64 }
+
+@derive(Copy)
+priv struct Hit { x: i64, y: i64, z: i64, t: f64, axis: u8 }
+
+@derive(Copy)
+priv struct Ray { ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64 }
+
+/// A `w` by `h` picture, three bytes a pixel, top row first.
+pub fn picture(s: sand.Sand, cam: Camera, w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks }
+    requires w > 0 && h > 0 && s.deep % 16 == 0 && s.high % 16 == 0 {
+    let b = Box { wide: s.wide.to_i64(), deep: s.deep.to_i64(), high: s.high.to_i64(), bw: s.wide / BLOCK, bh: s.high / BLOCK }
+    let gap = gaps(s, b)
+    let side = s.wide.to_f64()
+    let fwd = cam.target.sub(cam.eye).unit_or(sanguine.vec3(0.0, 1.0, 0.0))
+    let right = fwd.cross(sanguine.vec3(0.0, 0.0, 1.0)).unit_or(sanguine.vec3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let half = (cam.fov_deg * 0.008726646).tan()
+    let pixels: Vec<u8> = [0u8 for _ in 0..w * h * 3]
+    std.tasks.par_for_chunks_mut(mut pixels, w * 3) { row, mut out =>
+        for col in 0..w {
+            let sx = (2.0f32 * (col.to_f32() + 0.5) - w.to_f32()) / h.to_f32() * half
+            let sy = (h.to_f32() - 2.0f32 * (row.to_f32() + 0.5)) / h.to_f32() * half
+            let d = fwd.add_scaled(right, sx).add_scaled(up, sy).unit_or(fwd)
+            let r = Ray {
+                ox: (cam.eye.x.to_f64() + 0.5) * side, oy: (cam.eye.y.to_f64() + 0.5) * side, oz: cam.eye.z.to_f64() * side,
+                dx: off_zero(d.x.to_f64()), dy: off_zero(d.y.to_f64()), dz: off_zero(d.z.to_f64()),
+            }
+            let c = colour(s, b, gap, r)
+            out[col * 3] = screen(c.x)
+            out[col * 3 + 1] = screen(c.y)
+            out[col * 3 + 2] = screen(c.z)
+        }
+    }
+    pixels
+}
+
+/// For each block of cells, how many blocks away the nearest one with sand in it is, counting
+/// diagonal steps as one; 0 for a block with sand.
+priv fn gaps(s: sand.Sand, b: Box) -> Vec<u8> needs { std.tasks.Tasks } {
+    let bd = s.deep / BLOCK
+    let sheet = b.bw * b.bh
+    let gap: Vec<u8> = [255u8 for _ in 0..sheet * bd]
+    std.tasks.par_for_chunks_mut(mut gap, sheet) { by, mut out =>
+        for y in by * BLOCK..(by + 1) * BLOCK {
+            for z in 0..s.high {
+                for k in 0..s.wide / 32 {
+                    let v = s.word(k * 32, y, z)
+                    let at = z / BLOCK * b.bw + 2 * k
+                    if v & 0xFFFF != 0 { out[at] = 0 }
+                    if v >> 16 != 0 { out[at + 1] = 0 }
+                }
+            }
+        }
+    }
+    // Once forward and once back over the blocks, each taking one more than its nearest neighbour
+    // among those already done, is enough for distances of this kind.
+    for back in [false, true] {
+        for n in 0..gap.len() {
+            let at = if back { gap.len() - 1 - n } else { n }
+            let x = (at % b.bw).to_i64()
+            let z = (at / b.bw % b.bh).to_i64()
+            let y = (at / sheet).to_i64()
+            let best = gap[at]
+            if best == 0 { continue }
+            for k in 0i64..13 {
+                // The 13 of the 26 neighbours that come first in the order of the blocks.
+                let (dx, dz, dy) = (k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)
+                let (nx, nz, ny) = if back { (x - dx, z - dz, y - dy) } else { (x + dx, z + dz, y + dy) }
+                if nx < 0 || nz < 0 || ny < 0 || nx >= b.bw.to_i64() || nz >= b.bh.to_i64() || ny >= bd.to_i64() { continue }
+                let there = gap[((ny * b.bh.to_i64() + nz) * b.bw.to_i64() + nx).to_u64()]
+                if there < best - 1 { best = there + 1 }
+            }
+            gap[at] = best
+        }
+    }
+    gap
+}
+
+/// Rays never run exactly along a wall, so no division below is by zero.
+priv fn off_zero(v: f64) -> f64 { if v.abs() < 1e-9 { 1e-9 } else { v } }
+
+priv fn screen(v: f32) -> u8 { (v.max(0.0).min(1.0).sqrt() * 255.0f32).round().to_i32().to_u8() }
+
+priv const LAMP: (f64, f64, f64) = (-0.46, -0.38, 0.80)
+
+/// The light coming back along a ray.
+priv fn colour(s: sand.Sand, b: Box, gap: [u8], r: Ray) -> sanguine.Vec3 {
+    let (near, far, side) = span(b, r)
+    let glass = sanguine.Vec3.splat(0.0)
+    let clear: f32 = 1.0
+    if far > near && far > 0.0 {
+        // The front edges and a breath of reflection, then the sand, then the back edges.
+        if near > 0.0 {
+            if on_edge(b, r, near) { glass = sanguine.vec3(0.50, 0.53, 0.56); clear = 0.35 }
+            else { glass = sanguine.vec3(0.010, 0.012, 0.014) }
+        }
+        if walk(s, b, gap, r, near.max(0.0), far) is .Some(hit) {
+            return glass.add(grain(s, b, gap, r, hit, if hit.axis == 3 { side } else { hit.axis }).scale(clear))
+        }
+        if on_edge(b, r, far) { return glass.add(sanguine.vec3(0.20, 0.215, 0.23).scale(clear)) }
+    }
+    glass.add(room(s, b, gap, r).scale(clear))
+}
+
+/// The table under the box, fading into the dark, with the shadow the sand throws on it.
+priv fn room(s: sand.Sand, b: Box, gap: [u8], r: Ray) -> sanguine.Vec3 {
+    let dark = sanguine.vec3(0.016, 0.018, 0.022)
+    if r.dz > -0.001 { return dark }
+    let t = (-2.0f64 - r.oz) / r.dz
+    let x = r.ox + r.dx * t
+    let y = r.oy + r.dy * t
+    let side = b.wide.to_f64()
+    let u = (x / side - 0.5).to_f32()
+    let v = (y / side - 0.5).to_f32()
+    let fade = (1.0f32 - (u * u + v * v).sqrt() / 2.6).max(0.0)
+    let lit: f32 = if lamp_seen(s, b, gap, x, y, -1.9) { 1.0 } else { 0.35 }
+    dark.add(sanguine.vec3(0.105, 0.098, 0.092).scale(fade * fade * lit))
+}
+
+priv fn lamp_seen(s: sand.Sand, b: Box, gap: [u8], x: f64, y: f64, z: f64) -> bool {
+    let r = Ray { ox: x, oy: y, oz: z, dx: LAMP.0, dy: LAMP.1, dz: LAMP.2 }
+    let (near, far, _) = span(b, r)
+    if far <= near || far <= 0.0 { return true }
+    walk(s, b, gap, r, near.max(0.0), far).is_none()
+}
+
+/// Sand colours: oxide red, bone, ochre, umber.
+priv const PALETTE: [sanguine.Vec3; 4] = [
+    sanguine.Vec3 { x: 0.50, y: 0.115, z: 0.060 }, sanguine.Vec3 { x: 0.80, y: 0.66, z: 0.47 },
+    sanguine.Vec3 { x: 0.72, y: 0.38, z: 0.13 }, sanguine.Vec3 { x: 0.20, y: 0.105, z: 0.075 },
+]
+
+/// The look of the grain a ray met.
+priv fn grain(s: sand.Sand, b: Box, gap: [u8], r: Ray, hit: Hit, axis: u8) -> sanguine.Vec3 {
+    let x = hit.x
+    let y = hit.y
+    let z = hit.z
+    // The slope of the sand around it, from which cells near it are full.
+    let gx: i32 = 0
+    let gy: i32 = 0
+    let gz: i32 = 0
+    let near: i32 = 0
+    for j in -2i64..3 {
+        for k in -2i64..3 {
+            let bits = around(s, b, x, y + j * 3, z + k * 3)
+            let n = bits.popcount().to_i32()
+            gx += (bits >> 7).popcount().to_i32() - (bits & 0x3F).popcount().to_i32()
+            gy += n * j.to_i32()
+            gz += n * k.to_i32()
+            near += n
+        }
+    }
+    let flat = sanguine.vec3(if axis == 0 { sign(-r.dx) } else { 0.0 }, if axis == 1 { sign(-r.dy) } else { 0.0 }, if axis == 2 { sign(-r.dz) } else { 0.0 })
+    // The three sums have about the same weight for the same slope once x is scaled.
+    let slope = sanguine.vec3(-gx.to_f32() * 2.2, -gy.to_f32() * 2.0, -gz.to_f32() * 2.0)
+    let n = slope.unit_or(flat).scale(0.8).add(flat.scale(0.2)).unit_or(flat)
+    let lamp = sanguine.vec3(LAMP.0.to_f32(), LAMP.1.to_f32(), LAMP.2.to_f32())
+    let face = n.dot(lamp).max(0.0)
+    let off = 2.5f64
+    let px = r.ox + r.dx * hit.t + n.x.to_f64() * off
+    let py = r.oy + r.dy * hit.t + n.y.to_f64() * off
+    let pz = r.oz + r.dz * hit.t + n.z.to_f64() * off
+    // Sand against the glass is lit through it.
+    let lit: f32 = if face > 0.0 && lamp_seen(s, b, gap, px, py, pz) { face } else { 0.0 }
+    let open = (1.25f32 - near.to_f32() / 325.0 * 0.95).min(1.0)
+    let sky = 0.26f32 + 0.16 * n.z
+    let h = x.to_u64() * 73856093 ^ y.to_u64() * 19349663 ^ z.to_u64() * 83492791
+    let own = 0.80f32 + ((h ^ h >> 13) % 101).to_f32() * 0.004
+    let hue = if s.at(x.to_u64(), y.to_u64(), z.to_u64()) is .Some(c) { c.to_u64() } else { 0 }
+    let light = sanguine.vec3(1.0, 0.94, 0.84).scale(1.15f32 * lit).add(sanguine.vec3(0.80, 0.90, 1.0).scale(sky * open))
+    PALETTE[hue].mul(light).scale(own)
+}
+
+priv fn sign(v: f64) -> f32 { if v < 0.0 { -1.0 } else { 1.0 } }
+
+/// The 13 cells centred on x in a row, one bit each; outside the box counts as empty.
+@inline
+priv fn around(s: sand.Sand, b: Box, x: i64, y: i64, z: i64) -> u32 {
+    if y < 0 || y >= b.deep || z < 0 || z >= b.high { return 0 }
+    let from = x - 6
+    let k = from >> 5
+    let bit = (from & 31).to_u32()
+    let lo = if k >= 0 { s.word((k * 32).to_u64(), y.to_u64(), z.to_u64()) } else { 0u32 }
+    let v = lo >> bit
+    if bit > 19 && (k + 1) * 32 < b.wide { v |= s.word(((k + 1) * 32).to_u64(), y.to_u64(), z.to_u64()) << (32 - bit) }
+    v & 0x1FFF
+}
+
+/// Where a ray enters and leaves the box, and through which pair of walls it enters.
+priv fn span(b: Box, r: Ray) -> (f64, f64, u8) {
+    let x0 = -r.ox / r.dx
+    let x1 = (b.wide.to_f64() - r.ox) / r.dx
+    let y0 = -r.oy / r.dy
+    let y1 = (b.deep.to_f64() - r.oy) / r.dy
+    let z0 = -r.oz / r.dz
+    let z1 = (b.high.to_f64() - r.oz) / r.dz
+    let nx = x0.min(x1)
+    let ny = y0.min(y1)
+    let nz = z0.min(z1)
+    let near = nx.max(ny).max(nz)
+    let far = x0.max(x1).min(y0.max(y1)).min(z0.max(z1))
+    (near, far, if near == nx { 0 } else if near == ny { 1 } else { 2 })
+}
+
+/// Whether a point on the box's surface is by one of its twelve edges.
+priv fn on_edge(b: Box, r: Ray, t: f64) -> bool {
+    let e = b.wide.to_f64() * 0.0035
+    let x = r.ox + r.dx * t
+    let y = r.oy + r.dy * t
+    let z = r.oz + r.dz * t
+    let n: u32 = 0
+    if x < e || x > b.wide.to_f64() - e { n += 1 }
+    if y < e || y > b.deep.to_f64() - e { n += 1 }
+    if z < e || z > b.high.to_f64() - e { n += 1 }
+    n >= 2
+}
+
+/// The first grain along a ray between `t` and `end`. Axis 3 means it was met right at `t`.
+@inline(never)
+priv fn walk(s: sand.Sand, b: Box, gap: [u8], r: Ray, start: f64, end: f64) -> Option<Hit> {
+    let ix = 1.0f64 / r.dx
+    let iy = 1.0f64 / r.dy
+    let iz = 1.0f64 / r.dz
+    let sx: i64 = if r.dx > 0.0 { 1 } else { -1 }
+    let sy: i64 = if r.dy > 0.0 { 1 } else { -1 }
+    let sz: i64 = if r.dz > 0.0 { 1 } else { -1 }
+    let (ax, ay, az) = (ix.abs(), iy.abs(), iz.abs())
+    let size = BLOCK.to_i64()
+    let t = start
+    let axis: u8 = 3
+    // A thousandth of a cell past each border, so a point is always inside the block it entered.
+    let nudge = 1e-3f64
+    while t < end {
+        let x = floor_in(r.ox + r.dx * (t + nudge), b.wide)
+        let y = floor_in(r.oy + r.dy * (t + nudge), b.deep)
+        let z = floor_in(r.oz + r.dz * (t + nudge), b.high)
+        let cx = x / size
+        let cy = y / size
+        let cz = z / size
+        // Everything nearer than the nearest sand is empty, so the ray can leave all of it at once.
+        let here = gap[(cy.to_u64() * b.bh + cz.to_u64()) * b.bw + cx.to_u64()]
+        let n = if here == 0 { 1 } else { here.to_i64() }
+        let ex = (((if sx > 0 { cx + n } else { cx + 1 - n }) * size).to_f64() - r.ox) * ix
+        let ey = (((if sy > 0 { cy + n } else { cy + 1 - n }) * size).to_f64() - r.oy) * iy
+        let ez = (((if sz > 0 { cz + n } else { cz + 1 - n }) * size).to_f64() - r.oz) * iz
+        let out = ex.min(ey).min(ez).min(end)
+        if here == 0 {
+            let tx = ((if sx > 0 { x + 1 } else { x }).to_f64() - r.ox) * ix
+            let ty = ((if sy > 0 { y + 1 } else { y }).to_f64() - r.oy) * iy
+            let tz = ((if sz > 0 { z + 1 } else { z }).to_f64() - r.oz) * iz
+            let at = t
+            while true {
+                if s.has(x.to_u64(), y.to_u64(), z.to_u64()) { return .Some(Hit { x, y, z, t: at, axis }) }
+                if tx <= ty && tx <= tz {
+                    at = tx; tx += ax; x += sx; axis = 0
+                    if x / size != cx || x < 0 { break }
+                } else if ty <= tz {
+                    at = ty; ty += ay; y += sy; axis = 1
+                    if y / size != cy || y < 0 { break }
+                } else {
+                    at = tz; tz += az; z += sz; axis = 2
+                    if z / size != cz || z < 0 { break }
+                }
+            }
+            t = at.max(t + nudge)
+        } else {
+            axis = if out == ex { 0 } else if out == ey { 1 } else { 2 }
+            t = out.max(t + nudge)
+        }
+    }
+    .None
+}
+
+@inline
+priv fn floor_in(v: f64, n: i64) -> i64 { std.num.min(std.num.max(v.floor().to_i64(), 0i64), n - 1) }

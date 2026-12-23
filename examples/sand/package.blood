@@ -1,0 +1,8 @@
+/// A billion grains of sand poured into a glass cube.
+Package {
+    name: "sand"
+    entry: "sand.main"
+    src: "."
+    caps: [.Stdio, .Env, .Clock, .Scheduler]
+    deps: [Dep { name: "sanguine" }]
+}

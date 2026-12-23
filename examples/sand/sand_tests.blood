@@ -1,0 +1,239 @@
+namespace sand.sand_tests
+
+/// The same rules one grain at a time, on plain cells, with no blocks, groups of words or sleep:
+/// slow, obvious, and the judge of the fast version.
+struct Slow { w: i64, d: i64, h: i64, t: u32, cell: Vec<u8>, fell: Vec<bool> }
+
+const NONE: u8 = 255
+
+fn Slow.i(o: Slow, x: i64, y: i64, z: i64) -> u64 { ((y * o.h + z) * o.w + x).to_u64() }
+/// Outside the box, and between groups of sheets, everything is solid.
+fn Slow.free(o: Slow, x: i64, y: i64, z: i64) -> bool { x >= 0 && x < o.w && o.cell[o.i(x, y, z)] == NONE }
+
+fn Slow.go(mut o: Slow, from: u64, to: u64) {
+    assert o.cell[to] == NONE
+    o.cell[to] = o.cell[from]
+    o.cell[from] = NONE
+}
+
+fn Slow.drop_row(mut o: Slow, y: i64, z: i64) {
+    for x in 0..o.w {
+        let down = o.i(x, y, z)
+        let up = o.i(x, y, z + 1)
+        let falls = o.cell[up] != NONE && o.cell[down] == NONE
+        if falls { o.go(up, down) }
+        o.fell[down] = falls
+    }
+}
+
+/// Every grain of row (y, z + down) that rests on something at rest and finds the cells of `path`
+/// free moves to (x + dx, y2, z). All decide first, then all move.
+fn Slow.shift_row(mut o: Slow, y: i64, z: i64, y2: i64, dx: i64, down: i64, path: [(i64, i64, i64)]) {
+    let going: Vec<i64> = []
+    for x in 0..o.w {
+        let under = o.i(x, y, z + down - 1)
+        if o.cell[o.i(x, y, z + down)] == NONE || o.cell[under] == NONE || o.fell[under] { continue }
+        let clear = true
+        for p in path { if !o.free(x + p.0, y + p.1, z + p.2) { clear = false } }
+        if clear { going.push(x) }
+    }
+    for x in going { let a = o.i(x, y, z + down); let b = o.i(x + dx, y2, z); o.go(a, b) }
+}
+
+/// Whether chance lets the grain above (x, y, z) fall in extra pass `extra`, `odds` times in eight.
+fn quick(t: u32, x: u64, y: u64, z: u64, extra: u64, odds: u64) -> bool {
+    let k = (t.to_u64() * 4 + extra) << 32 | y << 20 | z << 8 | x / 256 * 8
+    k = (k ^ k >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    k = (k ^ k >> 27).wrapping_mul(0x94D0_49BB_1331_11EB)
+    k = (k ^ k >> 31) >> 32
+    // The word's own constant: the golden ratio times its place in the block, from 1.
+    let v = (k + 0x9E37_79B9 * (x / 32 % 8 + 1)) % 0x1_0000_0000
+    let n: u64 = 0
+    for _ in 0..3 {
+        v = (v + (v << 3)) % 0x1_0000_0000
+        v ^= v >> 11
+        v = (v + (v << 15)) % 0x1_0000_0000
+        v ^= v >> 13
+        n = n * 2 + (v >> (x % 32)) % 2
+    }
+    n < odds
+}
+
+fn Slow.step(mut o: Slow) {
+    let dx: i64 = if o.t & 1 == 0 { 1 } else { -1 }
+    let dy: i64 = if o.t & 2 == 0 { -1 } else { 1 }
+    let start: i64 = if o.t & 4 == 0 { 0 } else { -4 }
+    while start < o.d {
+        let lo = std.num.max(start, 0i64)
+        let hi = std.num.min(start + 8, o.d)
+        for extra in 0u64..3 {
+            for z in 0..o.h - 1 {
+                let pace = (24.0f32 * (1.0f32 - (z + 1).to_f32() / o.h.to_f32()).sqrt()).to_u64()
+                if pace <= extra * 8 { break }
+                for y in lo..hi {
+                    for x in 0..o.w {
+                        let down = o.i(x, y, z)
+                        let up = o.i(x, y, z + 1)
+                        if o.cell[up] == NONE || o.cell[down] != NONE { continue }
+                        if quick(o.t, x.to_u64(), y.to_u64(), z.to_u64(), extra, std.num.min(pace - extra * 8, 8u64)) { o.go(up, down) }
+                    }
+                }
+            }
+        }
+        for z in 0..o.h {
+            for y in lo..hi {
+                if z + 1 < o.h { o.drop_row(y, z) } else { for x in 0..o.w { let i = o.i(x, y, z); o.fell[i] = false } }
+            }
+            if z < 1 { continue }
+            for y in lo..hi { o.shift_row(y, z - 1, y, dx, 1, [(dx, 0, 0), (dx, 0, 1)]) }
+            for k in lo + 1..hi {
+                let y = if dy < 0 { k } else { k - 1 }
+                o.shift_row(y, z - 1, y + dy, 0, 1, [(0, dy, 0), (0, dy, 1)])
+                o.shift_row(y, z - 1, y + dy, dx, 1, [(dx, dy, 0), (dx, dy, 1)])
+            }
+            if z < 2 { continue }
+            for y in lo..hi {
+                o.shift_row(y, z - 2, y, 3 * dx, 2, [(dx, 0, 2), (2 * dx, 0, 2), (2 * dx, 0, 1), (3 * dx, 0, 2), (3 * dx, 0, 1), (3 * dx, 0, 0)])
+            }
+            for k in lo + 3..hi {
+                let y = if dy < 0 { k } else { k - 3 }
+                o.shift_row(y, z - 2, y + 3 * dy, 0, 2, [(0, dy, 2), (0, 2 * dy, 2), (0, 2 * dy, 1), (0, 3 * dy, 2), (0, 3 * dy, 1), (0, 3 * dy, 0)])
+            }
+        }
+        start += 8
+    }
+    o.t += 1
+}
+
+fn copy_of(s: sand.Sand) -> Slow {
+    let cell: Vec<u8> = []
+    for y in 0..s.deep { for z in 0..s.high { for x in 0..s.wide { cell.push(if s.at(x, y, z) is .Some(c) { c.to_u8() } else { NONE }) } } }
+    let n = cell.len()
+    Slow { w: s.wide.to_i64(), d: s.deep.to_i64(), h: s.high.to_i64(), t: (s.ticks() + 16).to_u32(), cell, fell: [false for _ in 0..n] }
+}
+
+fn same(s: sand.Sand, o: Slow) -> bool { copy_of(s).cell == o.cell }
+
+/// A small box with a spout somewhere over it, at the sides too, so every wall is met.
+fn some_box(mut r: std.rand.Rng) -> sand.Sand {
+    sand.Sand.new(if r.below(2) == 0 { 256 } else { 512 }, 8 * (1 + r.below(3)), 8 + r.below(24))
+}
+
+fn pour_some(mut s: sand.Sand, mut r: std.rand.Rng) {
+    if r.below(4) == 0 { return }
+    // Half the time over the border of two blocks, which wake each other.
+    let x = if s.wide > 256 && r.below(2) == 0 { 246 + r.below(20) } else { r.below(s.wide) }
+    let _ = s.pour(x.to_i64(), r.below(s.deep).to_i64(), 2 + r.below(30).to_i64(), r.below(4).to_u32(), 1 + r.below(300))
+}
+
+test "every grain goes where the slow rules send it" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let s = some_box(mut r)
+        pour_some(mut s, mut r)
+        let o = copy_of(s)
+        for _ in 0..60 {
+            s.step()
+            o.step()
+            assert same(s, o)
+            pour_some(mut s, mut r)
+            o = copy_of(s)
+        }
+        assert s.count() == s.grains
+    }
+}
+
+test "sleeping changes nothing but the time it takes" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let s = sand.Sand.new(512, 8 * (1 + r.below(3)), 8 + r.below(24))
+        let q = std.rand.seeded(seed ^ 77)
+        let p = std.rand.seeded(seed ^ 77)
+        let wake = sand.Sand.new(s.wide, s.deep, s.high)
+        wake.sleeps = false
+        for i in 0..400 {
+            // Pour now and then, so sand settles, sleeps and is woken again.
+            if i / 40 % 3 == 0 { pour_some(mut s, mut q); pour_some(mut wake, mut p) }
+            s.step()
+            wake.step()
+            assert s.digest() == wake.digest()
+        }
+        assert s.count() == s.grains && s.grains == wake.grains
+    }
+}
+
+test "a cliff that crumbles back over a block's border wakes the sand asleep behind it" {
+    provide { std.tasks.PoolTasks } {
+        for mirror in [false, true] {
+            let s = sand.Sand.new(512, 8, 40)
+            let wake = sand.Sand.new(512, 8, 40)
+            wake.sleeps = false
+            for i in 0i64..600 {
+                // Fills one block to the brim, with its edge a little way into the next.
+                if i < 60 {
+                    for k in 0i64..33 {
+                        let x = if mirror { 511 - k * 8 } else { k * 8 }
+                        let _ = s.pour(x, 4, 9, 1, 1000)
+                        let _ = wake.pour(x, 4, 9, 1, 1000)
+                    }
+                }
+                s.step()
+                wake.step()
+                assert s.digest() == wake.digest()
+            }
+            assert s.count() == s.grains
+        }
+    }
+}
+
+test "poured sand comes to rest at the slope of dry sand, whole, whichever way it faces" {
+    provide { std.tasks.PoolTasks } {
+        let s = sand.Sand.new(256, 128, 64)
+        let want: u64 = 120_000
+        while s.grains < want {
+            let _ = s.pour(128, 64, 24, 0, std.num.min(want - s.grains, 200u64))
+            s.step()
+        }
+        let waited: u64 = 0
+        while !s.at_rest() && waited < 4000 { s.step(); waited += 1 }
+        assert s.at_rest() && s.grains == want && s.count() == want
+        // Along the face, from three quarters of the way up to one quarter: the foot has strays.
+        let top = height(s, 128, 64)
+        for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            let from: i64 = 0
+            while height(s, 128 + dx * from, 64 + dy * from) > top * 3 / 4 { from += 1 }
+            let to = from
+            while height(s, 128 + dx * to, 64 + dy * to) > top / 4 { to += 1 }
+            let slope = top.to_f64() / 2.0 / ((to - from).to_f64() * ((dx * dx + dy * dy).to_f64()).sqrt())
+            // tan 28 to tan 36 degrees.
+            assert slope > 0.53 && slope < 0.73
+        }
+    }
+}
+
+test "resting sand is left alone" {
+    provide { std.tasks.PoolTasks } {
+        let s = sand.Sand.new(256, 64, 32)
+        while s.grains < 20_000 { let _ = s.pour(128, 32, 20, 1, 20_000 - s.grains); s.step() }
+        for _ in 0..3000 { if s.at_rest() { break }; s.step() }
+        let before = s.digest()
+        assert s.at_rest()
+        for _ in 0..50 { s.step() }
+        assert s.digest() == before
+    }
+}
+
+test "the pour is exact and keeps to the box" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sand.Sand.new(256, 32, 16)
+    let limit = r.below(5000)
+    let made = s.pour(r.below(300).to_i64() - 20, r.below(60).to_i64() - 14, 1 + r.below(60).to_i64(), r.below(4).to_u32(), limit)
+    assert made <= limit && made == s.grains
+    provide { std.tasks.PoolTasks } { assert s.count() == made }
+}
+
+fn height(s: sand.Sand, x: i64, y: i64) -> u64 {
+    let z = s.high
+    while z > 0 && !s.has(x.to_u64(), y.to_u64(), z - 1) { z -= 1 }
+    z
+}

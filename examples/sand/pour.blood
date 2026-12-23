@@ -1,0 +1,25 @@
+/// The pour: one wide spout that wanders over the whole box, so no spot gets more at a time than its
+/// slope can hold, and that changes colour as it goes.
+namespace sand.pour
+
+@derive(Copy)
+pub struct Plan {
+    /// Grains to let in, exactly.
+    pub grains: u64,
+    /// Radius of the spout, in cells.
+    pub spout: i64,
+    /// Layers of colour.
+    pub layers: u64,
+}
+
+pub fn Plan.for_box(s: sand.Sand, grains: u64) -> Plan { Plan { grains, spout: s.wide.to_i64() / 5, layers: 13 } }
+
+/// Lets in this tick's share and says how much that was; 0 once every grain is in.
+pub fn Plan.pour(p: Plan, mut s: sand.Sand) -> u64 {
+    if s.grains >= p.grains { return 0 }
+    // How far through the pour, from the grains themselves, so nothing else has to be kept.
+    let done = s.grains.to_f64() / p.grains.to_f64()
+    let x = s.wide.to_f64() * (0.5 + 0.40 * (done * 11.0 * std.f64.TAU).sin())
+    let y = s.deep.to_f64() * (0.5 + 0.40 * (done * 8.0 * std.f64.TAU).cos())
+    s.pour(x.to_i64(), y.to_i64(), p.spout, ((done * p.layers.to_f64()).to_u64() % 4).to_u32(), p.grains - s.grains)
+}
