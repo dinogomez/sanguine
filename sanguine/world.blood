@@ -24,8 +24,9 @@ priv struct Archetype<T> { mask: u64, rows: u64, chunks: Vec<Chunk<T>> }
 pub struct World<T> {
     priv archetypes: Vec<Archetype<T>> = [],
     priv entities: Entities = Entities {},
-    /// Which archetype has a mask. Always derivable from `archetypes`, so never saved.
-    priv by_mask: Map<u64, u32> = Map.new(),
+    /// Which archetype has a mask. Always derivable from `archetypes`, so never saved. Not a `Map`:
+    /// a forged save could choose masks that all collide, and keep its reader busy for half an hour.
+    priv by_mask: std.BTreeMap<u64, u32> = std.BTreeMap.new(),
 }
 
 pub fn World.new<T: Columns>() -> World<T> { World<T> {} }
@@ -39,7 +40,7 @@ priv fn World.archetype_for<T>(mut w: World<T>, mask: u64) -> u64 {
     if w.by_mask.get_cloned(mask) is .Some(a) { return a.to_u64() }
     let a = w.archetypes.len()
     w.archetypes.push(Archetype<T> { mask, rows: 0, chunks: [] })
-    let _ = w.by_mask.insert(mask, a.to_u32())
+    w.by_mask.insert(mask, a.to_u32())
     a
 }
 
@@ -304,10 +305,6 @@ impl<T: Eq> Eq for World<T> {
     fn eq(a: World<T>, b: World<T>) -> bool { a.archetypes == b.archetypes && a.entities == b.entities }
 }
 
-/// The most archetypes a save may have. `Map` is open to chosen keys that all collide: without a
-/// limit, a 16 MB save could keep a reader busy for half an hour.
-priv const MAX_SAVED_ARCHETYPES: u64 = 16384
-
 /// The save format: archetypes, then entity slots. Reading refuses bytes that do not describe a
 /// sound world, so a damaged or hostile save fails here and not in the middle of a tick.
 impl<T: bind.Pack + Columns> bind.Pack for World<T> {
@@ -318,10 +315,9 @@ impl<T: bind.Pack + Columns> bind.Pack for World<T> {
     fn unpack(bytes: [u8], mut r: bind.Reader) -> World<T> fails { Malformed } {
         let start = r.at
         let archetypes: Vec<Archetype<T>> = bind.Pack.unpack(bytes, mut r)?
-        if archetypes.len() > MAX_SAVED_ARCHETYPES { fail Malformed { at: start } }
         let entities: Entities = bind.Pack.unpack(bytes, mut r)?
-        let by_mask: Map<u64, u32> = Map.new()
-        for a in 0..archetypes.len() { let _ = by_mask.insert(archetypes[a].mask, a.to_u32()) }
+        let by_mask: std.BTreeMap<u64, u32> = std.BTreeMap.new()
+        for a in 0..archetypes.len() { by_mask.insert(archetypes[a].mask, a.to_u32()) }
         let w = World<T> { archetypes: move archetypes, entities: move entities, by_mask: move by_mask }
         if !w.sound() { fail Malformed { at: start } }
         w

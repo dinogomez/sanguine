@@ -128,7 +128,7 @@ priv fn busy_world(seed: u64) -> sanguine.World<Parts> {
     w
 }
 
-priv fn saved(w: sanguine.World<Parts>) -> Vec<u8> {
+priv fn saved<T: sanguine.Columns + bind.Pack>(w: sanguine.World<T>) -> Vec<u8> {
     let bytes: Vec<u8> = []
     bind.Pack.pack(w, mut bytes.items)
     bytes
@@ -217,6 +217,22 @@ test "a save that lies about its sizes is refused, and at once" {
     // Two archetypes for one mask, and a mask that names a fourth column of three.
     assert refused(forged([(1, 0), (1, 0)])) && refused(forged([(8, 0)]))
     assert refused(forged([(colliding_mask(i), 0) for i in 0..300_000]))
+}
+
+@derive(Copy, sanguine.Component)
+pub struct Tag {}
+@derive(sanguine.Table, sanguine.Component)
+pub struct Wide {
+    pub a: Vec<Tag> = [], pub b: Vec<Tag> = [], pub c: Vec<Tag> = [], pub d: Vec<Tag> = [], pub e: Vec<Tag> = [],
+    pub f: Vec<Tag> = [], pub g: Vec<Tag> = [], pub h: Vec<Tag> = [], pub i: Vec<Tag> = [], pub j: Vec<Tag> = [],
+    pub k: Vec<Tag> = [], pub l: Vec<Tag> = [], pub m: Vec<Tag> = [], pub n: Vec<Tag> = [], pub o: Vec<Tag> = [],
+}
+
+test "a world that has seen 20,000 combinations of components loads" {
+    let bytes = forged([(i, 0) for i in 0..20_000])
+    let at = bind.reader(bytes)?
+    let w: sanguine.World<Wide> = bind.Pack.unpack(bytes, mut at)?
+    assert saved(w) == bytes
 }
 
 test "spawning many at once equals spawning them one by one" (seed: u64) {
