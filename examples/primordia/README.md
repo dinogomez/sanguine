@@ -35,10 +35,10 @@ them consistent, or the program ends: see `sound` in census.blood.
 - **A gut** is good for what is one step below it. Light is at the bottom.
 - **Wishes.** 64 genes say which tissue is drawn to which other tissue nearby, or driven from it. That is all a
   creature wants. Another gene says how long it holds on to a wish.
-- **Trying.** A swimmer feels on which side of its course its wish is, and bends. Which way to bend for that it has from its
-  genes, which know nothing of its body. So at every tick it bends a little differently too, and if it went straighter
-  to its wish right after that, it does more of it the next time it feels the same. How much it tries, and how much it keeps,
-  are genes: it can be born unable to learn. See `Mind.decide` in `nerves.blood`.
+- **Trying.** A swimmer feels on which side of its course its wish is, and bends. Which way to bend for that it has
+  from its genes, which know nothing of its body. So at every tick it bends a little differently too, and if it went
+  straighter to its wish right after that, it does more of it the next time it feels the same. How much it tries, and
+  how much it keeps, are genes: it can be born unable to learn. See `Mind.decide` in `nerves.blood`.
 - **Children are copies with mistakes**, and now and then random genes come together by chance. What a parent
   has learnt dies with it.
 
@@ -53,25 +53,27 @@ The time scale is chosen too: a tick, in which the fastest muscles beat twice, i
 
 ## What came out
 
-**They learn to steer.** 2,046 swimmers in four worlds, followed from their birth until they were 1,200 ticks old.
-Half of their ancestors had been made unable to learn. How straight they went to what they wanted in the last 100
-ticks (1 is straight there, 0 is no idea):
+**They learn to steer.** In a world with 2,127 swimmers half of all were made unable to learn, by lot, and that twice
+over. All who were born there and lived to be 1,200 ticks old were followed from their birth. How straight they went to what they
+wanted, in their first and in their last 100 ticks (1 is straight there, -1 straight away from it):
 
 | How its genes bend it | can learn | cannot |
 |---|---|---|
-| about right for its body | 0.46 | 0.38 |
-| poorly | 0.31 | 0.17 |
-| the wrong way round | 0.24 | 0.03 |
+| the wrong way round (1,549 swimmers) | -0.13, then 0.59 | -0.19, then -0.62 |
+| poorly (296) | -0.09, then 0.35 | -0.07, then -0.19 |
 
-The same body put twice into a tank with one bit of food at a time, bent the wrong way round by its genes, found
-3.1 bits in 2,400 ticks if it could learn (7 bodies, 3 tries each, 0 to 12 bits), and never one if it could not.
+Eleven of their bodies were put into a tank with one bit of food at a time, bent the wrong way round, three times each.
+None ever found any if it could not learn. If it could, it found 5.2 bits in 2,400 ticks on average, from 0 to 40, and
+none in 10 of the 33 tries: many end up circling their food without reaching it.
 
-**Evolution hardly cares.** Of the swimmers in those four worlds 61, 42, 51 and 69 % could learn after 6,000 ticks,
-from about 50 %: no clear direction. Swimmers that were steered perfectly from outside ate only 5 to 15 % more
-than blind ones. There is so much to eat in this cube that going anywhere at all finds some.
+**Evolution keeps learning only if they want the right thing.** The swimmers of this world eat leaves, but their genes
+draw them to mouths. In 6,000 ticks the share of those who can learn fell from 53 to 34 and 39 %. In copies of the same
+two worlds in which everybody was drawn to leaves instead, it rose to 95 and 98 %.
 
-**From nothing** plants spread within 5,000 ticks and grazers within 30,000. Swimming animals are rare for much longer: at 30,000 one world of three had five of them. The world in the film and on the page therefore began with
-swimmers from an earlier version of these laws, and lived on for 26,000 ticks under the present ones.
+**From nothing** plants spread within 5,000 ticks and grazers within 30,000. To swim is much rarer: three worlds
+got to 60,000 ticks without it. The world in the film and on the page is the one that made it. It began with
+nothing under laws that differ from these in two prices and a few mended faults. At 35,000 ticks it had one animal that
+swam. From there it went on under the present laws: 2,100 swam at 40,000 ticks, 1,000 at 60,000.
 
 All this was measured with throwaway programs that are not in this repository.
 
@@ -79,7 +81,8 @@ All this was measured with throwaway programs that are not in this repository.
 
 Matter and energy are counted down to the last unit. The same seed gives the same world, bit for bit, on any
 number of threads, on one without a thread pool, and from a save. A wave along a thread of muscles swims, a mere
-flapping does not, and wishing without muscles moves nobody. Limbs in pairs are each other's mirror image. A swimmer born
-wired the wrong way round swims away from what it wants all its life if it cannot learn, and towards it if it can,
-even if what it wants jumps about. Damaged arks are refused. Each of these tests was seen to fail with a bug planted
-for it.
+flapping does not, whatever its genes, and wishing without muscles moves nobody. Limbs in pairs are each other's
+mirror image. A swimmer born wired the wrong way round swims away from what it wants all its life if it cannot learn,
+and towards it if it can, even if what it wants jumps about. An ark keeps what everybody has learnt. One with any number
+past its limit is refused, and one filled to the limit does no harm. 32 bugs were planted in a copy, and the tests saw
+each of them.
