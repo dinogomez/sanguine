@@ -94,7 +94,7 @@ pub fn bench_spawn_despawn(mut b: std.perf.Bencher) -> u64 {
     let w = sanguine.World.new<Parts>()
     let n: u64 = 0
     while b.step() {
-        let ids = w.spawn_many(N, Parts { pos: [Pos { at: unit() } for _ in 0..N], vel: [Vel { by: unit() } for _ in 0..N] })
+        let ids = w.spawn_many(N, full(N))
         for e in ids { let _ = w.despawn(e) }
         n += w.len()
     }
@@ -104,12 +104,10 @@ pub fn bench_spawn_despawn(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_random_get(mut b: std.perf.Bencher) -> u64 {
     let c = Parts.bits()
     let w = sanguine.World.new<Parts>()
-    let ids = w.spawn_many(N, full(N))
-    let r = std.rand.seeded(1)
-    r.shuffle(mut ids)
+    let ids = w.spawn_many(N, Parts { a: [A { v: 0.0 } for _ in 0..N] })
     let sum: f32 = 0.0
     while b.step() {
-        for e in ids { sum += w.get(e, c.pos) { t, i => t.pos[i].at.x } ?? 0.0 }
+        for i in 0..N { sum += w.get(ids[i * 7919 % N], c.a) { t, i => t.a[i].v } ?? 0.0 }
     }
     sum.to_bits().to_u64()
 }
