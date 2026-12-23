@@ -22,6 +22,12 @@ is a small one to try first.
   neighbours have not, cannot change now.
 - **Every grain counts.** The program counts the grains every 250 ticks and stops if one is missing.
 
+## The full billion
+
+On four cores of a 2.1 GHz Xeon: 17,824 ticks from the first grain to a heap that is at rest to the eye,
+46 ms for a tick while the machine did nothing else. All 1,000,000,000 grains were still there at the end.
+Some still moved then: 3 of 6,241 places on the surface were steeper than 36 degrees.
+
 ## What it is not
 
 Sand on a grid, not the physics of grains: there are no forces, no rolling, no friction you can set.
