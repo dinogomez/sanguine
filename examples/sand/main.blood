@@ -12,12 +12,23 @@ namespace sand
 @derive(Copy)
 pub struct Lost { grains: u64, found: u64 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost } {
+/// The seven numbers of the command line, or nothing if one of them makes no sense.
+pub fn numbers(args: [str]) -> Option<Vec<u64>> {
     let n: Vec<u64> = []
-    for a in std.os.args() { n.push(a.parse_u64() ?? 0) }
-    if n.len() != 7 || n[0] % 256 != 0 || n[0] < 256 || n[0] > 1536 || n[2] == 0 || n[3] == 0 || n[4] == 0 || n[5] == 0 {
-        std.sys.Stdio.write_err_bytes("use: sand SIDE GRAINS WIDTH HEIGHT RAYS EVERY SETTLE > film, SIDE one of 256, 512 .. 1536\n")?
-        return
+    for a in args {
+        let parsed: Option<u64> = try a.parse_u64()
+        let .Some(v) = parsed else { return .None }
+        n.push(v)
+    }
+    if n.len() != 7 || n[0] % 256 != 0 || n[0] < 256 || n[0] > 1536 || n[5] == 0 { return .None }
+    for (i, most) in [(2u64, 8192u64), (3, 8192), (4, 1024)] { if n[i] == 0 || n[i] > most { return .None } }
+    .Some(n)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost } {
+    let .Some(n) = numbers(std.os.args()) else {
+        std.sys.Stdio.write_err_bytes("use: sand SIDE GRAINS WIDTH HEIGHT RAYS EVERY SETTLE > film, SIDE one of 256, 512 .. 1536, WIDTH and HEIGHT 1 to 8192, RAYS 1 to 1024, EVERY from 1\n")?
+        return 2
     }
     let side = n[0]
     provide { std.tasks.PoolTasks } {
@@ -52,6 +63,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
         }
         std.sys.Stdio.write_err_bytes("at rest ${s.at_rest()}  digest ${s.digest()}\n")?
     }
+    0
 }
 
 /// How many places on the ground slope at more than 36 degrees over 16 cells, and how many there are.

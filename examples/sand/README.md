@@ -8,7 +8,7 @@ out/sand 1280 1000000000 1920 1080 2 16 1500 |
   ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p sand.mp4
 ```
 
-The arguments: cells along a side, grains, picture width and height, rays per pixel side, ticks per
+The arguments: cells along a side, grains, picture width and height, rays per pixel, ticks per
 picture, and the most ticks to wait for the sand to come to rest. `out/sand 256 5000000 640 360 1 16 500`
 is a small one to try first.
 
