@@ -114,3 +114,15 @@ test "a command line that makes no sense is refused" {
     assert primordia.step_of("9/1/beneath") == .Some((9, 1, true))
     for bad in ["", "10x", "-1", "1e5", "300/0", "300/", "/5", "3/1/1", "3/1/below", "300/beneath", "3/1/beneath/beneath"] { assert primordia.step_of(bad).is_none() }
 }
+
+test "whoever is put in past the laws neither lives nor stops the world" {
+    let s = eden(10)
+    let matter = primordia.matter(s)
+    // The first gets a slot that never held a creature, the second one that did.
+    for _ in 0..2 {
+        let id = s.world.spawn(primordia.Parts { life: [primordia.Life { energy: 3000 }], genome: [primordia.Genome.chance(mut std.rand.seeded(10))] })
+        run(mut s, 100)
+        assert s.world.get(id, primordia.Parts.bits().life) { t, i => t.life[i].energy } == .Some(3000)
+    }
+    assert primordia.matter(s) == matter && s.res.births > 0
+}

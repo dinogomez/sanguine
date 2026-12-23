@@ -100,9 +100,12 @@ pub fn Form.of(g: Genome) -> Form {
     f
 }
 
-/// What there is to know about one creature.
+/// What there is to know about one creature. Nothing about one that never appeared here: an agent can
+/// make those with `spawn`.
 priv fn creature(s: sanguine.Sim<Parts, Cube, Input>, id: sanguine.Entity) -> Option<(Life, Form, Genome)> {
-    let i = id.index.to_u64() * 22
+    let i = id.index.to_u64()
+    if i >= s.res.earth.tags.len() || s.res.earth.tags[i].id != id { return .None }
+    i *= 22
     s.world.get(id, Parts.bits().life | Parts.bits().genome) { t, row =>
         let f = Form { off: [0; 21], able: s.res.forms[i + CELLS].to_u32() }
         for k in 0..t.genome[row].len.to_u64() { f.off[k] = s.res.forms[i + k] }
