@@ -466,10 +466,10 @@ priv fn seen(w: World, look: [u32], o: sanguine.Vec3, d: sanguine.Vec3, wide: f3
             // Where little is mirrored, the sky will do.
             let above = if share > 0.05 { seen(w, look, rgb(p.x, LEVEL + 0.002, p.z), up, wide, 1) } else { sky(w, up) }
             light = light.add(left.mul(above).scale(share))
-            // The sun itself, on the slopes that face it. From near by it would be blots, so it is faint there.
+            // The sun itself, on the slopes that face it. From near by it would be blots.
             let half = w.sun.sub(dir).unit_or(n)
-            let glint = half.dot(rgb(-slope.x * 5.0, 1.0, -slope.y * 5.0).unit_or(n)).max(0.0).pow(700.0)
-            if glint > 0.002 { light = light.add(left.mul(SUN).scale(glint * if w.within { 0.12 } else { 2.0 } * w.power * beam(w.beams, p))) }
+            let glint = if w.within { 0.0f32 } else { half.dot(rgb(-slope.x * 5.0, 1.0, -slope.y * 5.0).unit_or(n)).max(0.0).pow(700.0) }
+            if glint > 0.002 { light = light.add(left.mul(SUN).scale(glint * 2.0 * w.power * beam(w.beams, p))) }
         }
         left = left.scale(1.0 - share)
         dir = dir.scale(ratio).add_scaled(n, ratio * cos - rest.sqrt()).unit_or(dir)
