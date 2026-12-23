@@ -7,9 +7,8 @@ namespace sanguine
 
 /// Bodies in a slab before the next one starts.
 priv const SLAB: u64 = 512
-/// Contacts between movable bodies a slab makes room for, per body. Only a crowd on one spot has
-/// more; without a limit every pair of it would cost time and memory.
-priv const CROWDED: u64 = 64
+/// What a contact costs in time and memory, next to a pair of bodies that only comes close.
+priv const CONTACT: u64 = 16
 /// Below this many bodies one thread is faster than waking the others.
 priv const PARALLEL_FROM: u64 = 1024
 
@@ -53,6 +52,10 @@ priv const LOOSE: u64 = 3
 priv struct Slab {
     /// Its first body in `Bodies.sorted`, and its cells: none for the large bodies.
     first: u64 = 0, first_cell: u64 = 0, cells: u64 = 0,
+    /// What its contacts, and the pairs that only came close, have cost so far. Without a limit every
+    /// pair of a crowd on one spot would count. So past `room` bodies that can be pushed notice only
+    /// walls, and once those cost as much as 8 contacts a body nobody notices anything new.
+    spent: u64 = 0, room: u64 = 0,
     movers: Vec<Mover> = [],
     lists: [Touches; 4] = [Touches {}, Touches {}, Touches {}, Touches {}],
 }
@@ -76,6 +79,8 @@ priv fn cut_slabs(b: Bodies) -> Vec<Slab> {
         first = end
         first_cell = k * layer
     }
+    // A heap has 2 to 5 contacts a body, one of grains smaller than `MARGIN` many more.
+    for s in mut slabs { s.room = CONTACT * std.num.max(16 * s.movers.len(), std.num.min(64 * (s.movers.len() + 1024), 1 << 20)) }
     slabs
 }
 
@@ -83,10 +88,10 @@ priv fn cut_slabs(b: Bodies) -> Vec<Slab> {
 @inline
 priv fn can_touch(p: Item, q: Item) -> bool { p.layer & q.hits != 0 && q.layer & p.hits != 0 }
 
-/// Adds the contact between two bodies to a list, if they have one.
-priv fn Touches.meet(mut to: Touches, p: Item, q: Item, ia: u32, ib: u32, la: u64, lb: u64, dt: f32) {
-    if p.im + q.im == 0.0 || p.id == q.id || !can_touch(p, q) { return }
-    let .Some(g) = body_meet(p, q, dt) else { return }
+/// Adds the contact between two bodies to a list, if they have one, and says what the pair costs.
+priv fn Touches.meet(mut to: Touches, p: Item, q: Item, ia: u32, ib: u32, la: u64, lb: u64, dt: f32) -> u64 {
+    if p.im + q.im == 0.0 || p.id == q.id || !can_touch(p, q) { return 1 }
+    let .Some(g) = body_meet(p, q, dt) else { return 1 }
     let sensor = p.sensor || q.sensor
     to.hot.push(Touch {
         a: la.to_u32(), b: lb.to_u32(), normal: g.normal, gap: g.size,
@@ -95,12 +100,15 @@ priv fn Touches.meet(mut to: Touches, p: Item, q: Item, ia: u32, ib: u32, la: u6
         speed: q.vel.sub(p.vel).dot(g.normal), most: 0.25 * (if p.im == 0.0 { thickness(q) } else { thickness(p) }),
     })
     to.about.push(About { a: ia, b: ib, sensor })
+    CONTACT
 }
 
-/// Finds every contact whose first body is in this slab.
+priv fn Slab.is_full(s: Slab) -> bool { s.spent > s.room + 8 * CONTACT * s.movers.len() }
+
+/// Finds the contacts whose first body is in this slab.
 priv fn Slab.find(mut s: Slab, b: Bodies, dt: f32) {
     if s.cells == 0 {
-        for i in 0..b.loose { s.scan_large(b, i, i + 1, b.large.who.len(), dt) }
+        for i in 0..b.loose { if !s.is_full() { s.scan_large(b, i, i + 1, b.large.who.len(), dt) } }
         return
     }
     for c in s.first_cell..s.first_cell + s.cells {
@@ -109,11 +117,13 @@ priv fn Slab.find(mut s: Slab, b: Bodies, dt: f32) {
         if from == to { continue }
         let runs = Runs.around(b.grid, b.start, c.to_u32())
         for i in from..to {
+            if s.is_full() { return }
             // Two that cannot be pushed never touch, and a level may be made of thousands.
-            let others = if s.movers[i - s.first].im > 0.0 { b.large.who.len() } else { b.loose }
-            s.scan_large(b, i - s.first, 0, others, dt)
-            s.scan(b, i, i + 1, to, dt)
-            for k in 0..runs.n { s.scan(b, i, runs.at[k].0.to_u64(), runs.at[k].1.to_u64(), dt) }
+            let movable = s.movers[i - s.first].im > 0.0
+            s.scan_large(b, i - s.first, 0, if movable { b.large.who.len() } else { b.loose }, dt)
+            let kind = if !movable { MOVABLE } else if s.spent > s.room { WALL } else { ANY }
+            s.scan(b, i, i + 1, to, kind, dt)
+            for k in 0..runs.n { s.scan(b, i, runs.at[k].0.to_u64(), runs.at[k].1.to_u64(), kind, dt) }
         }
     }
 }
@@ -158,23 +168,31 @@ priv fn Slab.scan_large(mut s: Slab, b: Bodies, la: u64, from: u64, to: u64, dt:
         if !boxes_meet(box, b.large.boxes[j]) { continue }
         let other = b.large.who[j]
         let kind = if s.cells == 0 { HERE } else if j < b.loose { LOOSE } else { FIXED }
-        s.lists[kind].meet(b.items[who], b.items[other], who, other, la, j, dt)
+        s.spent += s.lists[kind].meet(b.items[who], b.items[other], who, other, la, j, dt)
     }
 }
 
-/// Meets body `i` of the grid with a run of others.
-priv fn Slab.scan(mut s: Slab, b: Bodies, i: u64, from: u64, to: u64, dt: f32) {
+/// Meets body `i` of the grid with those of a kind in a run of others.
+priv fn Slab.scan(mut s: Slab, b: Bodies, i: u64, from: u64, to: u64, kind: u64, dt: f32) {
     let box = b.sorted.boxes[i]
-    let full = s.lists[HERE].hot.len() + s.lists[NEXT].hot.len() > CROWDED * (s.movers.len() + 1024)
-    for j in from..to {
-        if !boxes_meet(box, b.sorted.boxes[j]) { continue }
-        let end = s.first + s.movers.len()
-        // Beyond this slab is the next one or, around the end of the grid, the first one.
-        let (list, lb) = if j >= end { (NEXT, j - end) } else if j < s.first { (NEXT, j) } else { (HERE, j - s.first) }
-        let (p, q) = (b.sorted.who[i], b.sorted.who[j])
-        if full && b.items[p].im > 0.0 && b.items[q].im > 0.0 { continue }
-        s.lists[list].meet(b.items[p], b.items[q], p, q, i - s.first, lb, dt)
+    if kind == ANY {
+        for j in from..to { if boxes_meet(box, b.sorted.boxes[j]) { s.come_close(b, i, j, dt) } }
+        return
     }
+    let j = place_from(b, from, kind)
+    while j < to {
+        if boxes_meet(box, b.sorted.boxes[j]) { s.come_close(b, i, j, dt) }
+        j = place_from(b, j + 1, kind)
+    }
+}
+
+/// Meets two bodies of the grid whose boxes meet.
+priv fn Slab.come_close(mut s: Slab, b: Bodies, i: u64, j: u64, dt: f32) {
+    let end = s.first + s.movers.len()
+    // Beyond this slab is the next one or, around the end of the grid, the first one.
+    let (list, lb) = if j >= end { (NEXT, j - end) } else if j < s.first { (NEXT, j) } else { (HERE, j - s.first) }
+    let (p, q) = (b.sorted.who[i], b.sorted.who[j])
+    s.spent += s.lists[list].meet(b.items[p], b.items[q], p, q, i - s.first, lb, dt)
 }
 
 /// The numbers of one substep.
@@ -504,7 +522,7 @@ priv fn halt_strays(mut s: Slab, b: Bodies, dt: f32) {
         let path = Item { vel: moved.scale(1.0 / dt), ..b.items[who].clone() }
         let free: f32 = 1.0
         let taken = Vec3 {}
-        bodies_around(b, item_box(path, dt)) { wall =>
+        bodies_around(b, item_box(path, dt), WALL) { wall =>
             let k = free_way(path, b.items[wall], dt)
             if k < free {
                 free = k
@@ -570,6 +588,7 @@ priv fn conclude(mut next: Vec<Contact>, slabs: [Slab], b: Bodies, refs: [Ref]) 
 pub fn Physics.solve(mut p: Physics, mut b: Bodies, dt: f32) needs { std.tasks.Tasks } {
     if !(dt > 0.0 && dt <= 1.0) { return }
     index_bodies(mut b, dt)
+    index_kinds(mut b)
     let slabs = cut_slabs(b)
     let wide = b.sorted.who.len() >= PARALLEL_FROM
     in_pairs(mut slabs, wide) { _, mut two => for s in mut two { s.find(b, dt) } }
@@ -584,4 +603,18 @@ pub fn Physics.solve(mut p: Physics, mut b: Bodies, dt: f32) needs { std.tasks.T
     conclude(mut next, slabs, b, refs)
     p.contacts = move next
     b.indexed = false
+}
+
+// Here and not in `physics_tests` because from outside only the time shows it.
+test "a crowd that touches nothing is not looked at pair by pair" {
+    for (mass, hits) in [(1.0f32, 0u32), (0.0, 1)] {
+        let b = Bodies.new()
+        for i in 0..5000 { b.add([Entity { index: i.to_u32(), gen: 1 }], [Vec3 {}], [Body { mass, hits }]) }
+        index_bodies(mut b, 0.01)
+        index_kinds(mut b)
+        let slabs = cut_slabs(b)
+        slabs[1].find(b, 0.01)
+        // All pairs would be 12 million.
+        assert if mass > 0.0 { slabs[1].spent > slabs[1].room && slabs[1].spent < 8_000_000 } else { slabs[1].spent == 0 }
+    }
 }

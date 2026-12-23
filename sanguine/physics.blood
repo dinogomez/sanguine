@@ -19,8 +19,8 @@
 /// another movable one in the rest of it. A body with a NaN in it, or otherwise not
 /// `Body.is_sound`, is left alone and touches nothing: `bodies.refused()` names it. Nothing ever
 /// falls asleep: a heap at rest costs as much as one that moves. Of many hundreds heaped on one
-/// spot, some do not notice each other, so that such a tick ends too. `Bodies.ray` and
-/// `Bodies.overlap` answer questions.
+/// spot, some do not notice each other, nor every wall if dozens of those are there too, so that
+/// such a tick ends too. `Bodies.ray` and `Bodies.overlap` answer questions.
 namespace sanguine
 
 /// No body can be further than this from the origin along any axis, in metres. Beyond it `f32`

@@ -384,6 +384,18 @@ test "a crowd on one spot costs a bounded number of contacts, respects walls and
     }
 }
 
+test "a crowd in a heap of walls or planes costs a bounded number of contacts too" {
+    provide { std.tasks.PoolTasks } {
+        for shape in [block(0.5), sanguine.Shape.Plane { normal: UP }] {
+            let s = Scene.floating()
+            for _ in 0..1500 { let _ = s.put(sanguine.Vec3 {}, sanguine.Body { mass: 0.0, shape }) }
+            for _ in 0..1500 { let _ = s.put(sanguine.Vec3 {}, sanguine.Body { sensor: true }) }
+            s.tick(1)
+            assert s.physics.contacts.len() > 100_000 && s.physics.contacts.len() < 600_000
+        }
+    }
+}
+
 test "time runs as fast in long ticks as in short ones" {
     provide { std.tasks.PoolTasks } {
         for (rate, substeps) in [(240u64, 1u64), (120, 4), (30, 2), (10, 8)] {

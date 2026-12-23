@@ -69,6 +69,8 @@ pub struct Bodies {
     /// Everything in the grid, cell by cell; cell `c` is `sorted[start[c]..start[c + 1]]`.
     priv sorted: Crowd = Crowd {},
     priv start: Vec<u32> = [],
+    /// For each place in `sorted`, the first one from there on with a `MOVABLE` body, and with a `WALL`.
+    priv ahead: Vec<[u32; 2]> = [],
     /// What is too large or too fast for the grid. Checked against everything. The first `loose` of
     /// them can be pushed.
     priv large: Crowd = Crowd {},
@@ -253,6 +255,26 @@ priv fn Bodies.sort(mut b: Bodies, near: Crowd) {
     for s in mut b.start { let k = s; s = before; before = k }
 }
 
+/// Works out `ahead`, which only the solver needs.
+priv fn index_kinds(mut b: Bodies) {
+    let n = b.sorted.who.len()
+    let first = [n.to_u32(); 2]
+    b.ahead = Vec.filled(n + 1, first)
+    for k in 1..n + 1 {
+        first[if b.items[b.sorted.who[n - k]].im > 0.0 { MOVABLE } else { WALL }] = (n - k).to_u32()
+        b.ahead[n - k] = first
+    }
+}
+
+/// Kinds of bodies: those that can be pushed, those that nothing can push, and both.
+priv const MOVABLE: u64 = 0
+priv const WALL: u64 = 1
+priv const ANY: u64 = 2
+
+/// The first place in `sorted` from `i` on with a body of this kind.
+@inline
+priv fn place_from(b: Bodies, i: u64, kind: u64) -> u64 { if kind == ANY { i } else { b.ahead[i][kind].to_u64() } }
+
 @inline
 priv fn BodyGrid.cells(g: BodyGrid) -> u64 { 1u64 << (g.shift[g.order[2]] + bits_in(g.mask[g.order[2]])).to_u64() }
 
@@ -373,12 +395,12 @@ priv fn Bodies.walk(b: Bodies, from: Vec3, dir: Vec3, mut best: Best, layers: u3
         let to_cell = b.grid.at(hi[0], hi[1], hi[2])
         from_cell[k] = c
         to_cell[k] = c
-        b.each_in(from_cell, to_cell) { who => best.see(b.items[who], from, dir, layers) }
+        b.each_in(from_cell, to_cell, ANY) { who => best.see(b.items[who], from, dir, layers) }
     }
 }
 
-/// Calls `f` with every item in a block of cells. A block wider than the grid repeats some.
-priv fn Bodies.each_in(b: Bodies, lo: [i32; 3], hi: [i32; 3], f: (u32) -> ()) {
+/// Calls `f` with every item of a kind in a block of cells. A block wider than the grid repeats some.
+priv fn Bodies.each_in(b: Bodies, lo: [i32; 3], hi: [i32; 3], kind: u64, f: (u32) -> ()) {
     let from = lo
     let to = hi
     for k in 0..3u64 {
@@ -388,7 +410,11 @@ priv fn Bodies.each_in(b: Bodies, lo: [i32; 3], hi: [i32; 3], f: (u32) -> ()) {
     }
     for x in from[0]..to[0] + 1 { for y in from[1]..to[1] + 1 { for z in from[2]..to[2] + 1 {
         let c = b.grid.cell([x, y, z])
-        for i in b.start[c].to_u64()..b.start[c + 1].to_u64() { f(b.sorted.who[i]) }
+        let i = place_from(b, b.start[c].to_u64(), kind)
+        while i < b.start[c + 1].to_u64() {
+            f(b.sorted.who[i])
+            i = place_from(b, i + 1, kind)
+        }
     } } }
 }
 
@@ -399,7 +425,7 @@ pub fn Bodies.overlap(mut b: Bodies, shape: Shape, at: Vec3, layers: u32) -> Vec
     let probe = Item.of(Entity.none(), at, Body { shape, mass: 0.0 })
     if !probe.sound || probe.plane { return found }
     if !b.indexed { index_bodies(mut b, 0.0) }
-    bodies_around(b, item_box(probe, 0.0)) { who =>
+    bodies_around(b, item_box(probe, 0.0), ANY) { who =>
         if b.items[who].layer & layers != 0 && item_gap(probe, b.items[who]).size < 0.0 { found.push(b.items[who].id) }
     }
     found.sort()
@@ -409,14 +435,15 @@ pub fn Bodies.overlap(mut b: Bodies, shape: Shape, at: Vec3, layers: u32) -> Vec
 
 priv fn item_gap(a: Item, b: Item) -> Gap { body_gap(a, b, b.at.sub(a.at)) }
 
-/// Calls `f` with every item whose box meets `box`, and some that are only near it or come twice.
-priv fn bodies_around(b: Bodies, box: Near, f: (u32) -> ()) {
+/// Calls `f` with every item of a kind whose box meets `box`, and some that are of another kind, only
+/// near it or come twice.
+priv fn bodies_around(b: Bodies, box: Near, kind: u64, f: (u32) -> ()) {
     for i in 0..b.large.who.len() { if boxes_meet(box, b.large.boxes[i]) { f(b.large.who[i]) } }
     let out = b.grid.sticking_out()
     let lo = b.grid.at(box.lo.lane(0) - out, box.lo.lane(1) - out, box.lo.lane(2) - out)
     let hi = b.grid.at(box.hi.lane(0) + out, box.hi.lane(1) + out, box.hi.lane(2) + out)
     let cells: f64 = 1.0
     for k in 0..3u64 { cells *= hi[k].to_f64() - lo[k].to_f64() + 1.0 }
-    if cells < b.sorted.who.len().to_f64() { b.each_in(lo, hi, f); return }
+    if cells < b.sorted.who.len().to_f64() { b.each_in(lo, hi, kind, f); return }
     for i in 0..b.sorted.who.len() { if boxes_meet(box, b.sorted.boxes[i]) { f(b.sorted.who[i]) } }
 }
