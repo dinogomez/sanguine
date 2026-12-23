@@ -146,7 +146,8 @@ pub fn tick(mut s: sanguine.Sim<Parts, Cube, Input>) {
     s.world.scan(Parts.bits().life) { t, ids =>
         for i in 0..ids.len() { if t.life[i].pace == 1 || (ids[i].index.to_u64() + now) % SLOW.to_u64() == 0 { all.push(ids[i]) } }
     }
-    // First come, first served, so everyone gets to be first.
+    // First come, first served, so the order turns round every tick. Not for those who live SLOW ticks at
+    // once, though: all their turns are on even ticks, or all on odd ones, so the same always go first.
     for n in 0..all.len() { live(mut s, all[if s.tick % 2 == 0 { n } else { all.len() - 1 - n }], mut r) }
 }
 
