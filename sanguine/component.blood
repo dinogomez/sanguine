@@ -6,8 +6,8 @@ namespace sanguine
 @deriver(expand_derives: [std.Eq, std.Show, std.Json, bind.Pack])
 pub trait Component {}
 
-/// A 64-bit fingerprint of `x`'s byte form. Equal values always agree, whatever built them; it
-/// guards against drift, not against an adversary.
+/// A 64-bit fingerprint of `x`'s byte form. Equal values agree, whatever built them, except that
+/// it tells -0.0 from 0.0; it guards against drift, not against an adversary.
 pub fn fingerprint<T: bind.Pack>(x: T) -> u64 {
     let bytes: Vec<u8> = []
     bind.Pack.pack(x, mut bytes.items)

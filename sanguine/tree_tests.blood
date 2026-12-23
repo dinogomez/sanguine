@@ -1,0 +1,214 @@
+namespace sanguine.tree_tests
+
+@derive(Copy, sanguine.Component)
+pub struct Rock {}
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub pose: Vec<sanguine.Pose> = [], pub parent: Vec<sanguine.Parent> = [], pub rock: Vec<Rock> = [] }
+@derive(Default, sanguine.Component)
+pub struct Res { pub tree: sanguine.Tree, pub seen: Vec<sanguine.Pose> }
+@derive(Copy, Default, sanguine.Component)
+pub struct Input { pub push: f32 = 0.0 }
+
+priv fn some_vec(mut r: std.rand.Rng) -> sanguine.Vec3 { sanguine.vec3(r.range_f32(-2.0, 2.0), r.range_f32(-2.0, 2.0), r.range_f32(-2.0, 2.0)) }
+
+priv fn some_pose(mut r: std.rand.Rng) -> sanguine.Pose {
+    let turn = sanguine.Quat.about(some_vec(mut r).unit_or(sanguine.vec3(0.0, 1.0, 0.0)), r.range_f32(-3.0, 3.0))
+    sanguine.Pose { at: some_vec(mut r), turn, scale: some_vec(mut r) }
+}
+
+/// Where a pose puts a point given in its own space.
+priv fn placed(p: sanguine.Pose, v: sanguine.Vec3) -> sanguine.Vec3 { p.at.add(p.turn.rotate(p.scale.mul(v))) }
+
+test "poses compose like the moves they stand for, as far as they promise to" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for _ in 0..200 {
+        let even = some_pose(mut r)
+        even.scale = sanguine.Vec3.splat(even.scale.x)
+        let uneven = some_pose(mut r)
+        let child = some_pose(mut r)
+        let straight = sanguine.Pose { turn: sanguine.Quat {}, ..child }
+        let v = some_vec(mut r)
+        assert placed(even.then(child), v).sub(placed(even, placed(child, v))).len() < 0.0001
+        assert placed(uneven.then(straight), v).sub(placed(uneven, placed(straight, v))).len() < 0.0001
+        assert uneven.then(child).at == placed(uneven, child.at)
+    }
+}
+
+priv fn update(mut t: sanguine.Tree, w: sanguine.World<Parts>) {
+    t.update(w, Parts.bits().pose) { p, i => (p.pose[i], sanguine.Parent.at(p.parent, i)) }
+}
+
+priv fn posed_parent(w: sanguine.World<Parts>, e: sanguine.Entity) -> Option<sanguine.Entity> {
+    let c = Parts.bits()
+    let p = w.get(e, c.parent) { t, i => t.parent[i].of } ?? sanguine.Entity.none()
+    if w.has(p, c.pose) { .Some(p) } else { .None }
+}
+
+/// The entity's ancestors, nearest first, or nothing if they go round in a loop.
+priv fn ancestors(w: sanguine.World<Parts>, e: sanguine.Entity) -> Vec<sanguine.Entity> {
+    let found: Vec<sanguine.Entity> = []
+    let at = e
+    while posed_parent(w, at) is .Some(p) {
+        if found.len() > w.len() { return [] }
+        found.push(p)
+        at = p
+    }
+    found
+}
+
+priv fn slow_global(w: sanguine.World<Parts>, e: sanguine.Entity) -> Option<sanguine.Pose> {
+    let .Some(pose) = w.get(e, Parts.bits().pose) { t, i => t.pose[i] } else { return .None }
+    // Outermost first, as the tree does it, so the bits can match.
+    let line = ancestors(w, e)
+    line.reverse()
+    line.push(e)
+    let world: Option<sanguine.Pose> = .None
+    for x in line {
+        let own = w.get(x, Parts.bits().pose) { t, i => t.pose[i] } ?? pose
+        world = .Some(if world is .Some(up) { up.then(own) } else { own })
+    }
+    world
+}
+
+/// Spawns, despawns, moves and hangs a few entities at random; loops and dead parents included.
+priv fn shake(mut w: sanguine.World<Parts>, mut ids: Vec<sanguine.Entity>, mut r: std.rand.Rng) {
+    for _ in 0..r.below(12) {
+        // Among the youngest, so that families grow deep and close into loops.
+        let recent = std.num.min(ids.len(), 12)
+        let e = ids[ids.len() - 1 - r.below(recent)]
+        let of = ids[ids.len() - 1 - r.below(recent)]
+        match r.below(8) {
+            0 | 1 => ids.push(w.spawn(Parts { pose: [some_pose(mut r)], parent: [sanguine.Parent { of }] })),
+            2 => ids.push(w.spawn(Parts { parent: [sanguine.Parent { of }], rock: [Rock {}] })),
+            3 => { let _ = w.despawn(e) },
+            4 => { let _ = w.remove(e, Parts.bits().parent) },
+            5 => { let _ = w.insert(e, Parts { pose: [some_pose(mut r)] }) },
+            6 => { let _ = w.remove(e, Parts.bits().pose) },
+            _ => { let _ = w.insert(e, Parts { parent: [sanguine.Parent { of }] }) },
+        }
+    }
+}
+
+test "a tree says what walking up from each entity says, whatever changes between updates" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let w = sanguine.World.new<Parts>()
+    let ids = [w.spawn(Parts { pose: [some_pose(mut r)] }) for _ in 0..3]
+    let t = sanguine.Tree.new()
+    for _ in 0..80 {
+        shake(mut w, mut ids, mut r)
+        update(mut t, w)
+        for e in ids {
+            assert t.global(e) == slow_global(w, e)
+            let mine = t.descendants(e)
+            let depth: u64 = 0
+            for d in mine {
+                let far = ancestors(w, d).find_index({ x => x == e }) ?? 999
+                assert far < 999 && far >= depth
+                depth = far
+            }
+            assert mine.len() == ids.count { d => t.global(d).is_some() && ancestors(w, d).contains(e) }
+        }
+    }
+}
+
+test "a dead parent, a loop and what hangs from a loop all leave an entity standing on its own" {
+    let c = Parts.bits()
+    let w = sanguine.World.new<Parts>()
+    let t = sanguine.Tree.new()
+    let one = sanguine.Pose { at: sanguine.vec3(1.0, 0.0, 0.0) }
+    // Each hangs from the one before: 0 <- 1 <- 2 <- 3, and 4 from 1.
+    let e = [w.spawn(Parts { pose: [one] }) for _ in 0..5]
+    for i in 1..5 { let _ = w.insert(e[i], Parts { parent: [sanguine.Parent { of: if i == 4 { e[1] } else { e[i - 1] } }] }) }
+    update(mut t, w)
+    assert t.descendants(e[0]) == [e[1], e[2], e[4], e[3]] && t.global(e[3]) is .Some(p) && p.at.x == 4.0
+    let _ = w.edit(e[1], c.parent) { mut p, i => p.parent[i].of = e[2] }
+    update(mut t, w)
+    for i in 0..5 { assert t.global(e[i]) is .Some(p) && p == one && t.descendants(e[i]).len() == 0 }
+    let _ = w.despawn(e[2])
+    update(mut t, w)
+    assert t.global(e[2]) == .None && t.global(e[1]) == .Some(one) && t.descendants(e[1]) == [e[4]]
+}
+
+priv fn rules(mut s: sanguine.Sim<Parts, Res, Input>) needs { std.tasks.Tasks } {
+    let r = s.random(1)
+    // What the last tick's tree said decides this one, so a tree that a save lost or bent shows.
+    let ids: Vec<sanguine.Entity> = []
+    s.world.scan(0) { _, chunk => for e in chunk { ids.push(e) } }
+    s.res.seen.clear()
+    for e in ids { if s.res.tree.global(e) is .Some(p) { s.res.seen.push(p) } }
+    let q = sanguine.Commands.new<Parts>()
+    if ids.len() > 40 {
+        let e = ids[r.below(ids.len())]
+        for d in s.res.tree.descendants(e) { q.despawn(d) }
+        q.despawn(e)
+    }
+    let _ = s.world.apply(mut q)
+    if s.world.len() == 0 { ids = [s.world.spawn(Parts { pose: [sanguine.Pose {}] })] }
+    shake(mut s.world, mut ids, mut r)
+    let push = s.input.push
+    s.world.par_each(Parts.bits().pose) { _, mut group =>
+        for i in 0..group[0].ids().len() { group[0].parts.pose[i].at.x += push }
+    }
+    update(mut s.res.tree, s.world)
+}
+
+test "a game rolled back to any save and run again goes through the same states" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let ticks: u64 = 60
+    let pushes = [Input { push: r.range_f32(-1.0, 1.0) } for _ in 0..ticks]
+    provide { std.tasks.PoolTasks } {
+        let s = sanguine.Sim.new<Parts, Res, Input>(seed)
+        let saves: Vec<Vec<u8>> = []
+        for t in 0..=ticks {
+            let bytes: Vec<u8> = []
+            bind.Pack.pack(s, mut bytes.items)
+            saves.push(move bytes)
+            if t < ticks { s.input = pushes[t]; s.step(rules) }
+        }
+        for _ in 0..20 {
+            let from = r.below(ticks)
+            let at = bind.reader(saves[from])?
+            let back: sanguine.Sim<Parts, Res, Input> = bind.Pack.unpack(saves[from], mut at)?
+            for t in from..std.num.min(from + 8, ticks) {
+                back.input = pushes[t]
+                back.step(rules)
+                let bytes: Vec<u8> = []
+                bind.Pack.pack(back, mut bytes.items)
+                assert bytes == saves[t + 1]
+            }
+        }
+    }
+}
+
+test "a hostile tree is refused or harmless" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let w = sanguine.World.new<Parts>()
+    for _ in 0..200 {
+        // The same few handles over and over: twins, loops, strangers and wrong generations.
+        let n = r.below(9)
+        let e = sanguine.Entity { index: r.below(4).to_u32(), gen: r.below(3).to_u32() }
+        let nodes = [(sanguine.Entity { index: r.below(4).to_u32(), gen: r.below(3).to_u32() }, (sanguine.Entity { index: r.below(5).to_u32(), gen: r.below(3).to_u32() }, some_pose(mut r))) for _ in 0..n]
+        let bytes: Vec<u8> = []
+        bind.Pack.pack(nodes, mut bytes.items)
+        let at = bind.reader(bytes)?
+        let t: sanguine.Tree = bind.Pack.unpack(bytes, mut at)?
+        assert t.descendants(e).len() <= n && (t.global(e).is_some() || t.descendants(e).len() == 0)
+        update(mut t, w)
+        assert t == sanguine.Tree.new() && t.global(e) == .None
+    }
+    let far: Vec<u8> = []
+    bind.Pack.pack((1u64, (sanguine.Entity { index: 0xFFFF_FFFF, gen: 1 }, (sanguine.Entity.none(), sanguine.Pose {}))), mut far.items)
+    let at = bind.reader(far)?
+    assert (try { let _: sanguine.Tree = bind.Pack.unpack(far, mut at)?; false } catch { Malformed { .. } => true })
+}
+
+test "a tree reads back from its own json" {
+    let w = sanguine.World.new<Parts>()
+    let a = w.spawn(Parts { pose: [sanguine.Pose { at: sanguine.vec3(1.0, 2.0, 3.0) }] })
+    let b = w.spawn(Parts { pose: [sanguine.Pose { at: sanguine.vec3(1.0, 0.0, 0.0) }], parent: [sanguine.Parent { of: a }] })
+    let t = sanguine.Tree.new()
+    update(mut t, w)
+    let back = std.json.decode<sanguine.Tree>(std.json.encode(t))?
+    assert back == t && back.global(b) == t.global(b) && back.descendants(a) == [b]
+    assert t.global(b) is .Some(p) && p.at == sanguine.vec3(2.0, 2.0, 3.0)
+}

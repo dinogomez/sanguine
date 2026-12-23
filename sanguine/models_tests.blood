@@ -1,0 +1,446 @@
+/// Small models of the engine's bookkeeping, explored to the last state with `pkg/verify`, and the
+/// real code driven through every step they can take. A model alone says nothing about the code, so
+/// each has a `Sut` that is compared with it after every step, and each has to notice planted bugs.
+namespace sanguine.models_tests
+
+// ---------------------------------------------------------------------------- 1. entity handles
+
+/// Slots 0 and 1 have three lives left before their generation runs out; slot 2 is made on demand.
+/// `spent` has a bit for every handle whose entity has died.
+@derive(Eq, Hash, Copy)
+pub struct Slots { made: u8, life: [u8; 3], live: [bool; 3], free: [u8; 3], frees: u8, spent: u32 }
+@derive(Eq, Hash, Copy)
+pub enum Claim { Alloc, Release { slot: u8, life: u8 } }
+@derive(Eq, Copy)
+pub enum SlotBug { None, SameLife, NeverRetire }
+@derive(Copy)
+pub struct SlotModel { bug: SlotBug = SlotBug.None }
+
+priv const LAST_LIFE: u8 = 2
+
+priv fn handle(slot: u8, life: u8) -> sanguine.Entity {
+    let first: u32 = if slot < 2 { 0xFFFF_FFFD } else { 1 }
+    sanguine.Entity { index: slot.to_u32(), gen: first + life.to_u32() }
+}
+
+priv fn spent_bit(slot: u8, life: u8) -> u32 { 1u32 << (slot * 4 + life).to_u32() }
+
+impl verify.Named<Claim> for SlotModel {
+    fn action_name(_m: Self, a: Claim) -> str { if a is .Alloc { "alloc" } else { "release" } }
+}
+
+impl verify.Model<Slots, Claim> for SlotModel {
+    fn init(_m: Self, mut out: Vec<Slots>) {
+        out.push(Slots { made: 2, life: [0; 3], live: [false; 3], free: [1, 0, 0], frees: 2, spent: 0 })
+    }
+    fn actions(_m: Self, s: Slots, mut out: Vec<Claim>) {
+        if s.frees > 0 || s.made < 3 { out.push(.Alloc) }
+        for slot: u8 in 0..s.made {
+            // Every handle that ever was or could be, live or not. The bound: slot 2 stops at its third life.
+            for life: u8 in 0..=LAST_LIFE {
+                let ends = slot == 2 && life == LAST_LIFE && s.live[2] && s.life[2] == life
+                if !ends { out.push(.Release { slot, life }) }
+            }
+        }
+    }
+    fn step(m: Self, s: Slots, a: Claim) -> Option<Slots> {
+        let n = s
+        match a {
+            .Alloc => {
+                let i = if s.frees > 0 { s.free[(s.frees - 1).to_u64()].to_u64() } else { s.made.to_u64() }
+                if s.frees > 0 { n.frees -= 1 } else { n.made += 1 }
+                n.free[n.frees.to_u64()] = 0
+                n.live[i] = true
+            },
+            .Release { slot, life } => {
+                let i = slot.to_u64()
+                if !s.live[i] || s.life[i] != life { return .None }
+                n.live[i] = false
+                n.spent |= spent_bit(slot, life)
+                if life == LAST_LIFE && m.bug != .NeverRetire { return .Some(n) }
+                if life != LAST_LIFE && m.bug != .SameLife { n.life[i] += 1 }
+                n.free[n.frees.to_u64()] = slot
+                n.frees += 1
+            },
+        }
+        .Some(n)
+    }
+    fn check(_m: Self, s: Slots, mut broken: Vec<verify.FailureId>) {
+        for slot: u8 in 0..s.made {
+            let i = slot.to_u64()
+            let listed: u64 = 0
+            for k in 0..s.frees.to_u64() { if s.free[k] == slot { listed += 1 } }
+            let retired = !s.live[i] && s.spent & spent_bit(slot, LAST_LIFE) != 0
+            if listed + (if s.live[i] { 1 } else { 0 }) + (if retired { 1 } else { 0 }) != 1 {
+                broken.push(verify.FailureId.invariant("slot", .Custom("not in exactly one of live, free, retired")))
+            }
+            if s.live[i] && s.spent & spent_bit(slot, s.life[i]) != 0 {
+                broken.push(verify.FailureId.invariant("handle", .Custom("back to life")))
+            }
+        }
+    }
+}
+
+/// The real `Entities`, and every handle it has given out.
+pub struct RealSlots { start: sanguine.Entities, es: sanguine.Entities, alive: Vec<(sanguine.Entity, sanguine.Place)>, gone: Vec<sanguine.Entity> }
+
+/// Two dead slots three lives short of the last generation, which only a save can bring about in a test.
+priv fn worn() -> RealSlots fails { bind.TooLarge, Malformed } {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(2u64, mut bytes.items)
+    for _ in 0..2 { bind.Pack.pack((0xFFFF_FFFDu32, false, (0u32, 0u32)), mut bytes.items) }
+    let free: Vec<u32> = [1, 0]
+    bind.Pack.pack((free, 0u64), mut bytes.items)
+    let start: sanguine.Entities = loaded(bytes)?
+    RealSlots { es: start.clone(), start: move start, alive: [], gone: [] }
+}
+
+priv fn saved<T: bind.Pack>(x: T) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(x, mut bytes.items)
+    bytes
+}
+
+priv fn loaded<T: bind.Pack>(bytes: Vec<u8>) -> T fails { bind.TooLarge, Malformed } {
+    let at = bind.reader(bytes)?
+    let x: T = bind.Pack.unpack(bytes, mut at)?
+    bind.finished(bytes, at)?
+    x
+}
+
+impl verify.Sut<Slots, Claim> for RealSlots {
+    fn reset(mut r: Self) {
+        r.es = r.start.clone()
+        r.alive.clear()
+        r.gone.clear()
+    }
+    fn apply(mut r: Self, a: Claim) fails { verify.Refused } {
+        match a {
+            .Alloc => {
+                let place = sanguine.Place { table: 7, row: r.gone.len() }
+                r.alive.push((r.es.alloc(place), place))
+            },
+            .Release { slot, life } => {
+                let e = handle(slot, life)
+                let .Some(place) = r.es.release(e) else { fail verify.Refused {} }
+                let .Some(i) = r.alive.find_index { x => x.0 == e && x.1 == place } else { fail verify.Refused {} }
+                r.gone.push(r.alive[i].0)
+                let _ = r.alive.swap_remove(i) catch { NotFound {} => fail verify.Refused {} }
+            },
+        }
+    }
+    fn observe(r: Self) -> Slots {
+        let s = Slots { made: r.es.slots.len().to_u8(), life: [0; 3], live: [false; 3], free: [0; 3], frees: r.es.free.len().to_u8(), spent: 0 }
+        for i in 0..r.es.slots.len() {
+            s.life[i] = r.es.slots[i].gen.wrapping_sub(handle(i.to_u8(), 0).gen).to_u8()
+            s.live[i] = r.es.slots[i].live
+        }
+        for k in 0..r.es.free.len() { s.free[k] = r.es.free[k].to_u8() }
+        for slot: u8 in 0..3 { for life: u8 in 0..=LAST_LIFE {
+            if r.gone.contains(handle(slot, life)) { s.spent |= spent_bit(slot, life) }
+        } }
+        let same = try { loaded<sanguine.Entities>(saved(r.es))? == r.es } catch { Malformed { .. } => false, bind.TooLarge { .. } => false }
+        let resolves = !r.alive.any({ x => r.es.place(x.0) != .Some(x.1) }) && !r.gone.any({ e => r.es.place(e).is_some() })
+        if !same || !resolves || !r.es.sound() || r.es.len() != r.alive.len() { s.made = 99 }
+        s
+    }
+}
+
+test "no handle comes back to life, no slot is given out twice, and used-up slots stay retired" {
+    let sp = verify.spec<SlotModel, Slots, Claim>(SlotModel {})
+    let space = sp.explore(.{ name: "slots" })
+    let real = worn()?
+    sp.conform(space, mut real, .{ name: "slots" })
+    let same = verify.spec<SlotModel, Slots, Claim>(SlotModel { bug: .SameLife }).try_explore(.{ name: "slots" }).verdict
+    let never = verify.spec<SlotModel, Slots, Claim>(SlotModel { bug: .NeverRetire }).try_explore(.{ name: "slots" }).verdict
+    verify.assert_all_break([
+        verify.breaks("a reused slot keeps its generation", same, op: .Some("handle")),
+        verify.breaks("the last generation is used again", never, op: .Some("slot")),
+    ])
+}
+
+// ---------------------------------------------------------------------------- 2. rows of a world
+
+@derive(sanguine.Table, sanguine.Component)
+pub struct Parts { pub a: Vec<u8> = [], pub b: Vec<u8> = [] }
+
+/// Up to three entities in the four archetypes that `a` and `b` allow; an archetype is its mask.
+/// `who[3 * mask + row]` is the entity in a row and `place` the inverse. `a` and `b` are the
+/// entities' cells, 0 when they lack them. `chunks` counts each archetype's chunks.
+@derive(Eq, Hash, Copy)
+pub struct Rows { who: [u8; 12], len: [u8; 4], chunks: [u8; 4], place: [u8; 3], a: [u8; 3], b: [u8; 3] }
+/// The world now, and as it was at the last save.
+@derive(Eq, Hash, Copy)
+pub struct Game { now: Rows, saved: Rows }
+@derive(Eq, Hash, Copy)
+pub enum Act { Spawn { e: u8, mask: u8 }, Insert { e: u8, mask: u8, v: u8 }, Remove { e: u8, mask: u8 }, Despawn { e: u8 }, Save, Load }
+@derive(Eq, Copy)
+pub enum RowBug { None, ForgetMoved, KeepEmptyChunk }
+/// A chunk has three rows here. The first `ballast` rows of every archetype belong to entities that
+/// never change, so the chunk boundary falls before, between or after the rows that do.
+@derive(Copy)
+pub struct WorldModel { entities: u8 = 3, ballast: u8 = 0, values: u8 = 2, saves: bool = false, bug: RowBug = RowBug.None }
+
+priv const NOBODY: u8 = 255
+priv const CHUNK: u8 = 3
+
+priv fn dead(s: Rows, e: u8) -> bool { s.place[e.to_u64()] == NOBODY }
+
+/// What a cell of `e` holds, so a cell that lands on the wrong entity shows.
+priv fn cell(e: u8, v: u8) -> u8 { 1 + e * 2 + v }
+
+priv fn put_cells(mut s: Rows, e: u8, mask: u8, v: u8) {
+    if mask & 1 != 0 { s.a[e.to_u64()] = cell(e, v) }
+    if mask & 2 != 0 { s.b[e.to_u64()] = cell(e, v) }
+}
+
+priv fn push_row(mut s: Rows, m: WorldModel, e: u8, mask: u8) {
+    let t = mask.to_u64()
+    if (m.ballast + s.len[t]) % CHUNK == 0 { s.chunks[t] += 1 }
+    s.place[e.to_u64()] = mask * 3 + s.len[t]
+    s.who[(mask * 3 + s.len[t]).to_u64()] = e
+    s.len[t] += 1
+}
+
+/// Takes out the row of `e`; the archetype's last row fills the hole.
+priv fn take_row(mut s: Rows, m: WorldModel, e: u8) {
+    let hole = s.place[e.to_u64()]
+    let t = (hole / 3).to_u64()
+    s.len[t] -= 1
+    let last = hole / 3 * 3 + s.len[t]
+    let moved = s.who[last.to_u64()]
+    s.who[hole.to_u64()] = moved
+    if m.bug != .ForgetMoved { s.place[moved.to_u64()] = hole }
+    s.who[last.to_u64()] = NOBODY
+    s.place[e.to_u64()] = NOBODY
+    if (m.ballast + s.len[t]) % CHUNK == 0 && m.bug != .KeepEmptyChunk { s.chunks[t] -= 1 }
+}
+
+priv fn move_row(mut s: Rows, m: WorldModel, e: u8, mask: u8) {
+    if s.place[e.to_u64()] / 3 == mask { return }
+    take_row(mut s, m, e)
+    push_row(mut s, m, e, mask)
+    if mask & 1 == 0 { s.a[e.to_u64()] = 0 }
+    if mask & 2 == 0 { s.b[e.to_u64()] = 0 }
+}
+
+impl verify.Named<Act> for WorldModel {
+    fn action_name(_m: Self, a: Act) -> str {
+        match a { .Spawn { .. } => "spawn", .Insert { .. } => "insert", .Remove { .. } => "remove", .Despawn { .. } => "despawn", .Save => "save", .Load => "load" }
+    }
+}
+
+impl verify.Model<Game, Act> for WorldModel {
+    fn init(m: Self, mut out: Vec<Game>) {
+        let s = Rows { who: [NOBODY; 12], len: [0; 4], chunks: [(m.ballast + CHUNK - 1) / CHUNK; 4], place: [NOBODY; 3], a: [0; 3], b: [0; 3] }
+        out.push(Game { now: s, saved: s })
+    }
+    fn actions(m: Self, s: Game, mut out: Vec<Act>) {
+        for e: u8 in 0..m.entities {
+            if dead(s.now, e) { for mask: u8 in 0..4 { out.push(.Spawn { e, mask }) } }
+            // For the dead too: `step` calls these illegal, so the real world has to refuse them.
+            for mask: u8 in 1..4 {
+                for v: u8 in 0..m.values { out.push(.Insert { e, mask, v }) }
+                out.push(.Remove { e, mask })
+            }
+            out.push(.Despawn { e })
+        }
+        if m.saves { out.push(.Save); out.push(.Load) }
+    }
+    fn step(m: Self, s: Game, act: Act) -> Option<Game> {
+        let n = s
+        match act {
+            .Spawn { e, mask } => {
+                push_row(mut n.now, m, e, mask)
+                put_cells(mut n.now, e, mask, 0)
+            },
+            .Insert { e, mask, v } => {
+                if dead(s.now, e) { return .None }
+                move_row(mut n.now, m, e, s.now.place[e.to_u64()] / 3 | mask)
+                put_cells(mut n.now, e, mask, v)
+            },
+            .Remove { e, mask } => {
+                if dead(s.now, e) { return .None }
+                move_row(mut n.now, m, e, s.now.place[e.to_u64()] / 3 & ~mask)
+            },
+            .Despawn { e } => {
+                if dead(s.now, e) { return .None }
+                take_row(mut n.now, m, e)
+                n.now.a[e.to_u64()] = 0
+                n.now.b[e.to_u64()] = 0
+            },
+            .Save => n.saved = s.now,
+            .Load => n.now = s.saved,
+        }
+        .Some(n)
+    }
+    fn check(m: Self, s: Game, mut broken: Vec<verify.FailureId>) {
+        let alive: u8 = 0
+        for e: u8 in 0..m.entities {
+            let at = s.now.place[e.to_u64()]
+            if at == NOBODY { continue }
+            alive += 1
+            if at % 3 >= s.now.len[(at / 3).to_u64()] || s.now.who[at.to_u64()] != e { broken.push(verify.FailureId.invariant("place", .Custom("not the entity's row"))) }
+        }
+        for t in 0..4 {
+            alive -= s.now.len[t]
+            if s.now.chunks[t] != (m.ballast + s.now.len[t] + CHUNK - 1) / CHUNK { broken.push(verify.FailureId.invariant("chunks", .Custom("not all full but the last"))) }
+        }
+        if alive != 0 { broken.push(verify.FailureId.invariant("rows", .Custom("not one per entity"))) }
+    }
+}
+
+/// A save, the handles that went with it and what it held.
+pub struct Saved { bytes: Vec<u8>, who: [sanguine.Entity; 3], rows: Rows }
+
+/// The real world. With `audit`, it goes through a save before every step, and all steps so far are
+/// also applied as one queue of `Commands`, which has to give the same world.
+pub struct RealWorld {
+    start: sanguine.World<Parts>, blank: Saved, ballast: u64, audit: bool,
+    w: sanguine.World<Parts>, who: [sanguine.Entity; 3], save: Saved,
+    queue: sanguine.Commands<Parts> = sanguine.Commands.new(), stale: u64 = 0,
+}
+
+priv const EMPTY: Rows = Rows { who: [NOBODY; 12], len: [0; 4], chunks: [0; 4], place: [NOBODY; 3], a: [0; 3], b: [0; 3] }
+
+priv fn cells(e: u8, mask: u8, v: u8) -> Parts {
+    Parts { a: if mask & 1 != 0 { [cell(e, v)] } else { [] }, b: if mask & 2 != 0 { [cell(e, v)] } else { [] } }
+}
+
+/// Fills every archetype until as many rows are left in its chunk as the model has.
+priv fn real_world(m: WorldModel, audit: bool) -> RealWorld {
+    let n = if m.ballast == 0 { 0 } else { sanguine.CHUNK_ROWS - (CHUNK - m.ballast).to_u64() }
+    let w = sanguine.World.new<Parts>()
+    for mask: u8 in 0..4 {
+        for _ in 0..n { let _ = w.spawn(cells(9, mask, 0)) }
+    }
+    let who = [sanguine.Entity.none(); 3]
+    let blank = Saved { bytes: saved(w), who, rows: rows_of(w, who, n) }
+    RealWorld { start: w.clone(), save: blank.clone(), blank: move blank, ballast: n, audit, w: move w, who }
+}
+
+/// A world in the model's terms, past `ballast` rows in each archetype.
+priv fn rows_of(w: sanguine.World<Parts>, who: [sanguine.Entity; 3], ballast: u64) -> Rows {
+    let s = EMPTY
+    for t in w.archetypes {
+        let mask = t.mask
+        s.len[mask] = (t.rows - ballast).to_u8()
+        s.chunks[mask] = t.chunks.len().to_u8()
+        for row in ballast..t.rows {
+            let id = t.chunks[row / sanguine.CHUNK_ROWS].ids[row % sanguine.CHUNK_ROWS]
+            for e in 0..3 { if who[e] == id { s.who[mask * 3 + row - ballast] = e.to_u8() } }
+        }
+    }
+    for e in 0..3 {
+        let .Some(p) = w.entities.place(who[e]) else { continue }
+        let .Some(parts) = w.parts(who[e]) else { continue }
+        s.place[e] = (w.mask(who[e]) * 3 + p.row - ballast).to_u8()
+        if parts.a.len() > 0 { s.a[e] = parts.a[0] }
+        if parts.b.len() > 0 { s.b[e] = parts.b[0] }
+    }
+    s
+}
+
+impl verify.Sut<Game, Act> for RealWorld {
+    fn reset(mut r: Self) {
+        r.w = r.start.clone()
+        r.who = r.blank.who
+        r.save = r.blank.clone()
+        r.queue = sanguine.Commands.new()
+        r.stale = 0
+    }
+    fn apply(mut r: Self, act: Act) fails { verify.Refused } {
+        if r.audit { r.w = try { loaded(saved(r.w))? } catch { Malformed { .. } => fail verify.Refused {}, bind.TooLarge { .. } => fail verify.Refused {} } }
+        let took = match act {
+            .Spawn { e, mask } => {
+                r.queue.spawn(cells(e, mask, 0))
+                r.who[e.to_u64()] = r.w.spawn(cells(e, mask, 0))
+                true
+            },
+            .Insert { e, mask, v } => {
+                r.queue.insert(r.who[e.to_u64()], cells(e, mask, v))
+                r.w.insert(r.who[e.to_u64()], cells(e, mask, v))
+            },
+            .Remove { e, mask } => {
+                r.queue.remove(r.who[e.to_u64()], mask.to_u64())
+                r.w.remove(r.who[e.to_u64()], mask.to_u64())
+            },
+            .Despawn { e } => {
+                r.queue.despawn(r.who[e.to_u64()])
+                r.w.despawn(r.who[e.to_u64()])
+            },
+            .Save => {
+                r.save = Saved { bytes: saved(r.w), who: r.who, rows: rows_of(r.w, r.who, r.ballast) }
+                true
+            },
+            .Load => {
+                r.w = try { loaded(r.save.bytes)? } catch { Malformed { .. } => fail verify.Refused {}, bind.TooLarge { .. } => fail verify.Refused {} }
+                r.who = r.save.who
+                true
+            },
+        }
+        if !took {
+            r.stale += 1
+            fail verify.Refused {}
+        }
+    }
+    fn observe(r: Self) -> Game {
+        let now = rows_of(r.w, r.who, r.ballast)
+        if r.audit {
+            let w = r.start.clone()
+            let q = r.queue.clone()
+            if w.apply(mut q) != r.stale || w != r.w || !w.sound() { now.len[0] = 99 }
+        }
+        Game { now, saved: r.save.rows }
+    }
+}
+
+/// Every step from every state the model reaches, each by the shortest way there.
+priv fn conforms(m: WorldModel, audit: bool) needs { std.test.Asserts } {
+    let sp = verify.spec<WorldModel, Game, Act>(m)
+    let space = sp.explore(.{ name: "rows" })
+    let real = real_world(m, audit)
+    sp.conform(space, mut real, .{ name: "rows" })
+}
+
+test "rows, places and chunks stay in step wherever the chunk boundary falls" {
+    for ballast: u8 in 1..=CHUNK { conforms(WorldModel { ballast, values: 1 }, false) }
+    let moved = verify.spec<WorldModel, Game, Act>(WorldModel { bug: .ForgetMoved }).try_explore(.{ name: "rows" }).verdict
+    let empty = verify.spec<WorldModel, Game, Act>(WorldModel { bug: .KeepEmptyChunk }).try_explore(.{ name: "rows" }).verdict
+    verify.assert_all_break([
+        verify.breaks("the entity that fills a hole keeps its old place", moved, op: .Some("place")),
+        verify.breaks("an empty last chunk stays", empty, op: .Some("chunks")),
+    ])
+}
+
+test "a world goes on the same after a save, and a queue of commands does what they say in order" {
+    conforms(WorldModel {}, true)
+}
+
+test "going back to a save is exact from every state" {
+    conforms(WorldModel { entities: 2, values: 1, saves: true }, false)
+}
+
+/// The shortest way to a state seldom comes back to a slot or a row; a long random one does.
+priv fn wander(m: WorldModel, audit: bool, steps: u64, mut r: std.rand.Rng) -> bool {
+    let real = real_world(m, audit)
+    let s = Game { now: real.blank.rows, saved: real.blank.rows }
+    let acts: Vec<Act> = []
+    for _ in 0..steps {
+        acts.clear()
+        verify.Model.actions(m, s, mut acts)
+        let act = acts[r.below(acts.len())]
+        let next = verify.Model.step(m, s, act)
+        let took = try { verify.Sut.apply(mut real, act)?; true } catch { verify.Refused {} => false }
+        if took != next.is_some() { return false }
+        if next is .Some(n) { s = n }
+        if verify.Sut.observe(real) != s { return false }
+    }
+    real.w.sound()
+}
+
+test "the world keeps step with its model on long random paths" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for ballast: u8 in 0..=CHUNK { assert wander(WorldModel { ballast, saves: true }, false, 2000, mut r) }
+    assert wander(WorldModel {}, true, 200, mut r)
+}

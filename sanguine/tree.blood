@@ -1,0 +1,191 @@
+namespace sanguine
+
+/// Where a thing is, how it is turned and how large it is: in the world, or as seen from its parent.
+@derive(Copy, Component)
+pub struct Pose { pub at: Vec3 = Vec3 {}, pub turn: Quat = Quat {}, pub scale: Vec3 = vec3(1.0, 1.0, 1.0) }
+
+/// The world pose of a child, from its parent's world pose and its own as seen from the parent.
+///
+/// A pose cannot hold a skew, so a parent's scale stretches a child along the child's own axes. That
+/// is exact if the parent's scale is the same on every axis or the child is not turned. Otherwise
+/// the child's place is still exact, but it keeps its right angles where a true stretch would not.
+@inline
+pub fn Pose.then(parent: Pose, child: Pose) -> Pose {
+    Pose {
+        at: parent.at.add(parent.turn.rotate(parent.scale.mul(child.at))),
+        turn: parent.turn.then_after(child.turn),
+        scale: parent.scale.mul(child.scale),
+    }
+}
+
+/// Hangs an entity from another: its `Pose` is then as seen from there.
+@derive(Copy, Component)
+pub struct Parent { pub of: Entity }
+
+/// The parent in row `i` of a column, or nobody where a chunk has no such column.
+@inline
+pub fn Parent.at(column: Vec<Parent>, i: u64) -> Entity { if i < column.len() { column[i].of } else { Entity.none() } }
+
+@derive(Copy, Component)
+priv struct Node { entity: Entity, parent: Entity, local: Pose }
+
+/// Works out world poses for entities that hang from others. Keep it in your resources and
+/// `update` it once the poses have settled for the tick; it answers for that moment until the next.
+///
+/// An entity whose parent is dead or has no pose stands on its own, and so does every entity on or
+/// below a loop of parents: its pose is then its world pose.
+@derive(Default)
+pub struct Tree {
+    /// All posed entities in the world's order. The rest is worked out from this, so it is all that
+    /// is saved and compared.
+    priv nodes: Vec<Node> = [],
+    /// The nodes with parents before children, each generation in the world's order. A place in
+    /// this order is a seat, and `kids` and `world` go by seat.
+    priv order: Vec<u32> = [],
+    /// The children of seat `i` have the seats from `kids[i]` up to `kids[i + 1]`.
+    priv kids: Vec<u32> = [],
+    priv world: Vec<Pose> = [],
+    /// The seat of each entity, by its index.
+    priv seats: Vec<u32> = [],
+}
+
+priv const NONE: u32 = 0xFFFF_FFFF
+
+pub fn Tree.new() -> Tree { Tree {} }
+
+/// Reads every entity that has `want` and works out the world poses. The order is worked out again
+/// only when entities or parents changed.
+/// `s.res.tree.update(s.world, c.pose) { t, i => (t.pose[i], sanguine.Parent.at(t.parent, i)) }`
+pub fn Tree.update<T>(mut t: Tree, w: World<T>, want: u64, read: (T, u64) -> (Pose, Entity)) {
+    let n: u64 = 0
+    let same = true
+    w.scan(want) { parts, ids =>
+        for i in 0..ids.len() {
+            let (local, parent) = read(parts, i)
+            let node = Node { entity: ids[i], parent, local }
+            if n == t.nodes.len() { t.nodes.push(node); same = false }
+            if t.nodes[n].entity != ids[i] || t.nodes[n].parent != parent { same = false }
+            t.nodes[n] = node
+            n += 1
+        }
+    }
+    if n < t.nodes.len() { t.nodes.truncate(n); same = false }
+    if !same { t.link() }
+    t.place()
+}
+
+/// The world pose of an entity as of the last `update`.
+pub fn Tree.global(t: Tree, e: Entity) -> Option<Pose> { if t.seat(e) is .Some(i) { .Some(t.world[i]) } else { .None } }
+
+/// Everything that hangs from `e`, directly or not, as of the last `update`; nearest first, without
+/// `e` itself. To remove the lot: `for d in s.res.tree.descendants(e) { q.despawn(d) }`.
+pub fn Tree.descendants(t: Tree, e: Entity) -> Vec<Entity> {
+    let found: Vec<Entity> = []
+    let .Some(i) = t.seat(e) else { return found }
+    let from = t.kids[i].to_u64()
+    let to = t.kids[i + 1].to_u64()
+    // The children of neighbouring seats are neighbours too, so each generation is one range.
+    while from < to {
+        for k in from..to { found.push(t.nodes[t.order[k]].entity) }
+        from = t.kids[from].to_u64()
+        to = t.kids[to].to_u64()
+    }
+    found
+}
+
+priv fn Tree.seat(t: Tree, e: Entity) -> Option<u64> {
+    let i = e.index.to_u64()
+    if i >= t.seats.len() || t.seats[i] == NONE { return .None }
+    let seat = t.seats[i].to_u64()
+    if t.nodes[t.order[seat]].entity == e { .Some(seat) } else { .None }
+}
+
+/// Seats the nodes: the roots, then their children, then theirs.
+priv fn Tree.link(mut t: Tree) {
+    let n = t.nodes.len()
+    let top: u64 = 0
+    for x in t.nodes { top = std.num.max(top, x.entity.index.to_u64() + 1) }
+    let node_of = [NONE for _ in 0..top]
+    for i in 0..n { node_of[t.nodes[i].entity.index] = i.to_u32() }
+    // A list of children for each node, and one of the roots at `n`. Filling them from the back
+    // leaves each in the world's order.
+    let first = [NONE for _ in 0..=n]
+    let next = [NONE for _ in 0..n]
+    for done in 0..n {
+        let i = n - 1 - done
+        let p = t.nodes[i].parent
+        let up = if p.index < top { node_of[p.index] } else { NONE }
+        let list = if up != NONE && t.nodes[up].entity == p { up.to_u64() } else { n }
+        next[i] = first[list]
+        first[list] = i.to_u32()
+    }
+    let seated = [false for _ in 0..n]
+    t.order.clear()
+    t.kids.clear()
+    loop (i: u32 = first[n]) {
+        if i != NONE {
+            t.order.push(i)
+            seated[i] = true
+            continue(next[i])
+        }
+        if t.kids.len() == t.order.len() { break }
+        let parent = t.order[t.kids.len()]
+        t.kids.push(t.order.len().to_u32())
+        continue(first[parent])
+    }
+    // No root leads to what is left, so it is on or below a loop: roots without children.
+    let reached = t.order.len().to_u32()
+    for i in 0..n { if !seated[i] { t.order.push(i.to_u32()) } }
+    for _ in t.kids.len()..=n { t.kids.push(reached) }
+    for seat in 0..n { node_of[t.nodes[t.order[seat]].entity.index] = seat.to_u32() }
+    t.seats = move node_of
+}
+
+/// Follows the seats, so a parent's world pose is there before its children need it.
+priv fn Tree.place(mut t: Tree) {
+    let n = t.order.len()
+    t.world.clear()
+    if n == 0 { return }
+    for k in 0..t.kids[0] { t.world.push(t.nodes[t.order[k]].local) }
+    for seat in 0..n {
+        for k in t.kids[seat]..t.kids[seat + 1] { t.world.push(t.world[seat].then(t.nodes[t.order[k]].local)) }
+    }
+    for k in t.world.len()..n { t.world.push(t.nodes[t.order[k]].local) }
+}
+
+/// One past the highest entity index a saved tree may name: a few bytes could otherwise claim
+/// gigabytes of `seats`.
+priv const MAX_SAVED_INDEX: u32 = 1 << 24
+
+priv fn Tree.of(move nodes: Vec<Node>) -> Option<Tree> {
+    if nodes.any({ x => x.entity.index >= MAX_SAVED_INDEX }) { return .None }
+    let t = Tree { nodes: move nodes }
+    t.link()
+    t.place()
+    .Some(t)
+}
+
+impl Eq for Tree { fn eq(a: Tree, b: Tree) -> bool { a.nodes == b.nodes } }
+impl Show for Tree { fn show(t: Tree, mut out: str) { t.nodes.show(mut out) } }
+
+impl bind.Pack for Tree {
+    fn pack(t: Tree, mut out: buf<u8>) { bind.Pack.pack(t.nodes, mut out) }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Tree fails { Malformed } {
+        let start = r.at
+        let .Some(t) = Tree.of(bind.Pack.unpack(bytes, mut r)?) else { fail Malformed { at: start } }
+        t
+    }
+}
+
+impl std.Json for Tree {
+    fn to_json(t: Tree, mut out: [u8], mut at: u64) { std.Json.to_json(t.nodes, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Tree fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Tree fails { std.json.Bad } {
+        let start = at
+        let .Some(t) = Tree.of(std.Json.from_json_at(bytes, mut at, depth)?) else {
+            fail std.json.Bad { at: start, field: .None, expected: "entity indices below 16777216", found: .Other }
+        }
+        t
+    }
+    fn absent() -> Tree fails { std.json.Bad } { Tree {} }
+}

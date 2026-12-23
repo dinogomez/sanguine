@@ -24,7 +24,7 @@ test "a system touches exactly the entities that have its components" {
     assert w.get(many[2], c.pos) { t, i => t.pos[i].x } == .Some(1.0)
     assert w.count(c.vel) == 4 && w.len() == 5
     let seen: u64 = 0
-    w.each_without(c.pos, c.label) { mut t, ids => seen += ids.len() }
+    w.each_without(c.pos, c.label) { _, ids => seen += ids.len() }
     assert seen == 2
 }
 
@@ -120,6 +120,9 @@ test "any sequence of changes leaves the same entities as a naive list" (seed: u
 priv fn busy_world(seed: u64) -> sanguine.World<Parts> {
     let r = std.rand.seeded(seed)
     let w = sanguine.World.new<Parts>()
+    // Half of these worlds fill a chunk and go on into the next.
+    let n = if r.below(2) == 0 { 0 } else { sanguine.CHUNK_ROWS - 5 }
+    let _ = w.spawn_many(n, Parts { label: [Label { text: "crowd" } for _ in 0..n] })
     let ids = [w.spawn(some_parts(mut r)) for _ in 0..60]
     for e in ids { if r.below(3) == 0 { let _ = w.despawn(e) } }
     w
@@ -141,19 +144,90 @@ test "a save loads back equal and goes on identically" (seed: u64) {
     assert back.spawn(Parts {}) == w.spawn(Parts {}) && back == w
 }
 
-test "a damaged save is refused or still sound, and never stops the program" (seed: u64) {
+/// Changes every entity of a world and spawns as many again, as the ticks after a load would.
+priv fn goes_on(mut w: sanguine.World<Parts>) -> bool {
+    let ids: Vec<sanguine.Entity> = []
+    w.scan(0) { _, chunk => for e in chunk { ids.push(e) } }
+    for i in 0..ids.len() {
+        let found = match i % 3 {
+            0 => w.despawn(ids[i]),
+            1 => w.insert(ids[i], Parts { vel: [Vel {}], label: [Label {}] }),
+            _ => w.remove(ids[i], Parts.bits().pos),
+        }
+        if !found { return false }
+    }
+    for _ in ids { let _ = w.spawn(Parts { pos: [Pos {}] }) }
+    w.sound()
+}
+
+test "a damaged save is refused or sound enough to play on" (seed: u64) {
     let r = std.rand.seeded(seed)
     let bytes = saved(busy_world(seed))
+    let taken: u64 = 0
     for _ in 0..300 {
-        let bad = bytes.clone()
-        for _ in 0..1 + r.below(3) { bad[r.below(bad.len())] = r.below(256).to_u8() }
-        if r.below(4) == 0 { bad.truncate(r.below(bad.len())) }
-        let at = bind.reader(bad)?
+        let at = r.below(bytes.len())
+        let bad = bytes.slice(0, at)
+        match r.below(4) {
+            0 => (),
+            // The largest number there is, in the place of whatever stood here.
+            1 => { bind.Pack.pack(std.u64.MAX - r.below(2000), mut bad.items); bad.append_copy(bytes.slice(at + 1, bytes.len())) },
+            _ => { bad.push(r.below(256).to_u8()); bad.append_copy(bytes.slice(at + 1, bytes.len())) },
+        }
+        let from = bind.reader(bad)?
         let ok = try {
-            let w: sanguine.World<Parts> = bind.Pack.unpack(bad, mut at)?
-            w.sound()
+            let w: sanguine.World<Parts> = bind.Pack.unpack(bad, mut from)?
+            taken += 1
+            goes_on(mut w)
         } catch { Malformed { .. } => true }
         assert ok
+    }
+    assert taken > 0
+}
+
+/// A save of archetypes without rows, whatever their masks and however many rows they claim.
+priv fn forged(archetypes: Vec<(u64, u64)>) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(archetypes.len(), mut bytes.items)
+    for a in archetypes { bind.Pack.pack((a.0, (a.1, 0u64)), mut bytes.items) }
+    bind.Pack.pack(sanguine.Entities.new(), mut bytes.items)
+    bytes
+}
+
+priv fn refused(bytes: Vec<u8>) -> bool {
+    try {
+        let at = bind.reader(bytes)?
+        let _: sanguine.World<Parts> = bind.Pack.unpack(bytes, mut at)?
+        false
+    } catch { Malformed { .. } => true, bind.TooLarge { .. } => false }
+}
+
+/// Masks that all fall into one bucket of `std.Map`, which multiplies by `m` and looks at the high half.
+@overflow(wrap)
+priv fn colliding_mask(i: u64) -> u64 {
+    let m: u64 = 0xd134_2543_de82_ef95
+    let inverse = m
+    for _ in 0..5 { inverse *= 2 - m * inverse }
+    ((7u64 << 32) | i) * inverse
+}
+
+test "a save that lies about its sizes is refused, and at once" {
+    let max = std.u64.MAX
+    assert !refused(forged([])) && !refused(forged([(0, 0), (5, 0)]))
+    assert refused(forged([(1, max)])) && refused(forged([(1, max - 1022)])) && refused(forged([(1, 1)]))
+    // Two archetypes for one mask, and a mask that names a fourth column of three.
+    assert refused(forged([(1, 0), (1, 0)])) && refused(forged([(8, 0)]))
+    assert refused(forged([(colliding_mask(i), 0) for i in 0..300_000]))
+}
+
+test "spawning many at once equals spawning them one by one" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let many = busy_world(seed)
+    for _ in 0..4 {
+        let one = many.clone()
+        let n = 1 + r.below(2 * sanguine.CHUNK_ROWS + 100)
+        let ids = many.spawn_many(n, Parts { pos: [Pos { x: i.to_f32() } for i in 0..n], label: [Label { text: "${i}" } for i in 0..n] })
+        assert ids == [one.spawn(Parts { pos: [Pos { x: i.to_f32() }], label: [Label { text: "${i}" }] }) for i in 0..n]
+        assert many == one && many.sound()
     }
 }
 

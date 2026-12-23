@@ -34,3 +34,14 @@ test "random streams depend on seed, tick and stream alone" {
     } } }
     assert seen.len() == 1000
 }
+
+test "a clock whose tick takes no time is refused, in bytes and in json" {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack((0u64, 5u64, (0u64, 0u64)), mut bytes.items)
+    let at = bind.reader(bytes)?
+    assert (try { let _: sanguine.FixedStep = bind.Pack.unpack(bytes, mut at)?; false } catch { Malformed { .. } => true })
+    let json = std.json.encode(sanguine.FixedStep.new(1_000_000_000, 5))
+    assert std.json.decode<sanguine.FixedStep>(json)?.step_ns() == 1
+    let zero = json.replace("\"step_ns\":1", "\"step_ns\":0")
+    assert zero != json && (try { std.json.decode<sanguine.FixedStep>(zero)?.step_ns() == 99 } catch { std.json.Bad { .. } => true })
+}

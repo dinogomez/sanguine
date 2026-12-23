@@ -111,6 +111,7 @@ pub fn Entities.alloc(mut es: Entities, place: Place) -> Entity {
             Entity { index, gen }
         }
         .None => {
+            assert es.slots.len() <= 0xFFFF_FFFF
             let index = es.slots.len().to_u32()
             es.slots.push(Slot { gen: 1, live: true, table: place.table.to_u32(), row: place.row.to_u32() })
             Entity { index, gen: 1 }

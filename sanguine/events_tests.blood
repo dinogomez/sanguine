@@ -30,3 +30,19 @@ test "a reader that sleeps too long is told what it missed" {
     let seen: u64 = 0
     assert es.read(mut cursor) { _ => seen += 1 } == 4 && seen == 1 && cursor == es.end()
 }
+
+test "events read from hostile bytes never stop the program" {
+    let max = std.u64.MAX
+    let items: Vec<u32> = [1, 2]
+    for bad in [(max, max), (max, 1), (5, 9), (max - 1, max)] {
+        let bytes: Vec<u8> = []
+        bind.Pack.pack((items.clone(), (bad.0, bad.1)), mut bytes.items)
+        let at = bind.reader(bytes)?
+        let es: sanguine.Events<u32> = bind.Pack.unpack(bytes, mut at)?
+        for cursor in [0u64, 6, max] {
+            let mine = cursor
+            for _ in 0..3 { es.send(3); let _ = es.read(mut mine) { _ => () }; es.tick() }
+            assert mine == es.end()
+        }
+    }
+}

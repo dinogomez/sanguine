@@ -1,11 +1,13 @@
 namespace sanguine
 
+priv type Step = u64 where self > 0
+
 /// Turns uneven real time into whole simulation ticks. Time is counted in integer nanoseconds,
 /// so no rounding error builds up and `ticks * step + banked` is always exactly the time fed in,
 /// less what a stall made it drop.
 @derive(Copy, Component)
 pub struct FixedStep {
-    priv step_ns: u64,
+    priv step_ns: Step,
     priv max_ticks: u64,
     priv banked_ns: u64 = 0,
     priv dropped_ns: u64 = 0,
@@ -15,7 +17,7 @@ pub struct FixedStep {
 /// stall the rest of the time is dropped rather than chased.
 pub fn FixedStep.new(hz: u64, max_ticks: u64) -> FixedStep
     requires hz > 0 && hz <= 1_000_000_000 && max_ticks > 0 {
-    FixedStep { step_ns: 1_000_000_000 / hz, max_ticks }
+    FixedStep { step_ns: Step(1_000_000_000 / hz), max_ticks }
 }
 
 /// Seconds in one tick.

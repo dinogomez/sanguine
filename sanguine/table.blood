@@ -29,7 +29,8 @@ pub trait Columns {
     fn empty() -> Self
     /// The bits of the columns that hold at least one row.
     fn mask(t: Self) -> u64
-    /// Whether exactly the columns in `mask` are in use, each with `rows` rows.
+    /// Whether exactly the columns in `mask` are in use, each with `rows` rows. Never true of a
+    /// mask with a bit that is no column's.
     fn even(t: Self, mask: u64, rows: u64) -> bool
     /// Moves every row of `from` to the end of `t`.
     fn append(mut t: Self, mut from: Self)

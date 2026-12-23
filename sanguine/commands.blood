@@ -11,12 +11,15 @@ pub fn Commands.new<T>() -> Commands<T> { Commands<T> {} }
 
 pub fn Commands.len<T>(q: Commands<T>) -> u64 { q.ops.len() }
 
-pub fn Commands.spawn<T>(mut q: Commands<T>, move parts: T) {
+/// Parts as for `World.spawn`: each column in use one row long.
+pub fn Commands.spawn<T: Columns>(mut q: Commands<T>, move parts: T) {
+    assert Columns.even(parts, Columns.mask(parts), 1)
     q.ops.push(.Spawn)
     q.parts.push(move parts)
 }
 
-pub fn Commands.insert<T>(mut q: Commands<T>, e: Entity, move parts: T) {
+pub fn Commands.insert<T: Columns>(mut q: Commands<T>, e: Entity, move parts: T) {
+    assert Columns.even(parts, Columns.mask(parts), 1)
     q.ops.push(.Insert { e })
     q.parts.push(move parts)
 }

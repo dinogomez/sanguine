@@ -282,10 +282,12 @@ pub fn World.count<T>(w: World<T>, want: u64) -> u64 {
 pub fn World.sound<T: Columns>(w: World<T>) -> bool {
     if !w.entities.sound() || w.by_mask.len() != w.archetypes.len() { return false }
     let live: u64 = 0
+    let none = Columns.empty<T>()
     for a in 0..w.archetypes.len() {
         let t = w.archetypes[a]
         if w.by_mask.get_cloned(t.mask) != .Some(a.to_u32()) { return false }
-        if t.chunks.len() != (t.rows + CHUNK_ROWS - 1) / CHUNK_ROWS { return false }
+        let part = if t.rows % CHUNK_ROWS == 0 { 0 } else { 1 }
+        if t.chunks.len() != t.rows / CHUNK_ROWS + part || !Columns.even(none, t.mask, 0) { return false }
         for c in 0..t.chunks.len() {
             let left = t.rows - c * CHUNK_ROWS
             let n = if left < CHUNK_ROWS { left } else { CHUNK_ROWS }
@@ -304,6 +306,10 @@ impl<T: Eq> Eq for World<T> {
     fn eq(a: World<T>, b: World<T>) -> bool { a.archetypes == b.archetypes && a.entities == b.entities }
 }
 
+/// The most archetypes a save may have. `Map` is open to chosen keys that all collide: without a
+/// limit, a 16 MB save could keep a reader busy for half an hour.
+priv const MAX_SAVED_ARCHETYPES: u64 = 16384
+
 /// The save format: archetypes, then entity slots. Reading refuses bytes that do not describe a
 /// sound world, so a damaged or hostile save fails here and not in the middle of a tick.
 impl<T: bind.Pack + Columns> bind.Pack for World<T> {
@@ -314,6 +320,7 @@ impl<T: bind.Pack + Columns> bind.Pack for World<T> {
     fn unpack(bytes: [u8], mut r: bind.Reader) -> World<T> fails { Malformed } {
         let start = r.at
         let archetypes: Vec<Archetype<T>> = bind.Pack.unpack(bytes, mut r)?
+        if archetypes.len() > MAX_SAVED_ARCHETYPES { fail Malformed { at: start } }
         let entities: Entities = bind.Pack.unpack(bytes, mut r)?
         let by_mask: Map<u64, u32> = Map.new()
         for a in 0..archetypes.len() { let _ = by_mask.insert(archetypes[a].mask, a.to_u32()) }

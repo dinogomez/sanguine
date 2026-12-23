@@ -94,7 +94,8 @@ priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused
     let moves: Vec<std.meta.Expr> = []
     let puts: Vec<std.meta.Expr> = []
     let mask = quote { 0u64 }
-    let even = quote { true }
+    let all: u64 = std.u64.MAX >> (64 - cols.len())
+    let even = quote { $p1 & ~$all == 0u64 }
     let write = quote { () }
     let read = quote { () }
     for i in 0..cols.len() {

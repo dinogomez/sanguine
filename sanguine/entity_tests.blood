@@ -32,3 +32,32 @@ test "entity json is a string" {
     assert std.json.decode<sanguine.Entity>("\"12v3\"")? == e
     assert (try { std.json.decode<sanguine.Entity>("\"12\"")?.is_none() } catch { std.json.Bad { .. } => true })
 }
+
+test "sound accepts exactly the books that can hand out every reusable slot once" {
+    // Every way to fill in two slots, a free list of up to two entries and the count.
+    let states: Vec<(u32, bool)> = [(0, false), (0, true), (1, false), (1, true), (0xFFFF_FFFF, false), (0xFFFF_FFFF, true)]
+    let lists: Vec<Vec<u32>> = [[]]
+    for i in 0..4 { for x in [0u32, 1, 2] { let l = lists[i].clone(); l.push(x); lists.push(move l) } }
+    let good: u64 = 0
+    for a in states {
+        for b in states {
+            for free in lists {
+                for count in 0..3 {
+                    let slots: Vec<(u32, bool, (u32, u32))> = [(a.0, a.1, (0, 0)), (b.0, b.1, (0, 1))]
+                    let bytes: Vec<u8> = []
+                    bind.Pack.pack((slots.clone(), (free.clone(), count)), mut bytes.items)
+                    let from = bind.reader(bytes)?
+                    let es: sanguine.Entities = bind.Pack.unpack(bytes, mut from)?
+                    let sorted = free.clone()
+                    sorted.sort()
+                    // A dead slot in its last life may be waiting for that life or be used up.
+                    let idle = [i.to_u32() for i in 0..2 if !slots[i].1 && (slots[i].0 != 0xFFFF_FFFF || free.contains(i.to_u32()))]
+                    let want = !slots.any({ s => s.0 == 0 }) && slots.count({ s => s.1 }) == count && sorted == idle
+                    assert es.sound() == want
+                    if want { good += 1 }
+                }
+            }
+        }
+    }
+    assert good > 0
+}

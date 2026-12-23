@@ -44,3 +44,15 @@ test "a sim restored from its save goes on exactly like the original" {
         assert s.take_notes().list.len() == 0
     }
 }
+
+test "a save whose tick would soon overflow is refused" {
+    let s = sanguine.Sim.new<Parts, Res, Input>(7)
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(s, mut bytes.items)
+    // The tick comes first, as one byte.
+    let late: Vec<u8> = []
+    bind.Pack.pack(std.u64.MAX, mut late.items)
+    late.append_copy(bytes.slice(1, bytes.len()))
+    let at = bind.reader(late)?
+    assert (try { let _: sanguine.Sim<Parts, Res, Input> = bind.Pack.unpack(late, mut at)?; false } catch { Malformed { .. } => true })
+}
