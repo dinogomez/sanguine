@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Primordia black cube</title>
+<meta name="claude:search" content="A cube of black water where life starts by chance and evolves, simulated in the page. Bodies are branching limbs of balls, boxes, cones and plates; leaves live on light, muscles beat against the water, mouths bite, shells and spines protect. Follow a creature, change the speed, or start a new world from nothing.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: dark; --ink: #eceae4; --soft: #a3a5ad; --line: #ffffff24;
+  --light: #199e70; --plants: #c98500; --animals: #d55181; --remains: #9085e9; --new: #6d6f78 }
+* { box-sizing: border-box; min-width: 0; margin: 0 }
+html, body { height: 100% }
+body { background: #000; color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px }
+#view:active { cursor: grabbing }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+header { position: fixed; left: 28px; top: 22px; pointer-events: none; text-shadow: 0 0 8px #000, 0 0 2px #000 }
+h1 { font-size: 26px; font-weight: 500; letter-spacing: -.01em; line-height: 1.15 }
+h2 { font-size: 15px; font-weight: 600 }
+#age { color: var(--soft); margin-top: 3px }
+#age b { color: var(--ink); font-weight: 500 }
+#panel { position: fixed; right: 0; top: 0; bottom: 0; width: 330px; overflow-y: auto; scrollbar-width: none; padding: 24px 28px; display: grid; gap: 22px; align-content: start;
+  background: linear-gradient(90deg, #0000, #000c 60px) }
+#panel > * { padding-left: 16px }
+.rows { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 12px; align-items: center; color: var(--soft); margin-top: 6px }
+.rows canvas { width: 100%; height: 22px; display: block }
+.rows b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; color: var(--ink) }
+.mark::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 8px; background: var(--of) }
+p.small { font-size: 13px; color: var(--soft) }
+.gap { margin-top: 8px }
+#key { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; margin-top: 6px; color: var(--soft) }
+#keys { position: fixed; left: 28px; bottom: 24px; max-width: calc(100% - 370px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+#speed { display: flex }
+button, input { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161ad9; border-radius: 8px; padding: 0 15px }
+button { cursor: pointer; white-space: nowrap }
+button:hover { background: #26282f }
+button[aria-pressed=true] { background: var(--ink); color: #101114; border-color: var(--ink) }
+#speed button { border-radius: 0; margin-left: -1px }
+#speed button:first-child { border-radius: 8px 0 0 8px; margin: 0 }
+#speed button:last-child { border-radius: 0 8px 8px 0 }
+form { display: flex }
+form input { width: 82px; border-radius: 0 8px 8px 0; border-left: 0; font-size: 16px; font-variant-numeric: tabular-nums }
+form button { border-radius: 8px 0 0 8px }
+#ring { position: fixed; left: 0; top: 0; border: 1.5px solid #ffffff80; border-radius: 50%; pointer-events: none }
+#sorry { position: fixed; inset: 0; display: grid; place-content: center; padding: 32px; text-align: center; background: #000; font-size: 18px }
+[hidden] { display: none !important }
+@media (max-width: 760px) {
+  header { left: 18px; top: 14px }
+  #panel { top: auto; left: 0; width: auto; height: 38%; padding: 8px 18px 24px; background: #000c }
+  #panel > * { padding-left: 0 }
+  #keys { left: 18px; right: 18px; bottom: calc(38% + 10px); max-width: none; gap: 8px }
+  #keys button { padding: 0 11px; flex: auto }
+}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The cube. Drag or use the arrow keys to turn it, scroll or use plus and minus to come closer, click a creature to follow it, press Escape to let it go."></canvas>
+<div id="ring" hidden></div>
+<header><h1>Primordia</h1><p id="age">Opening the cube</p></header>
+<aside id="panel" aria-label="About this world">
+  <section id="one" hidden><h2 id="name"></h2><p class="small" id="life"></p><div id="parts" class="rows"></div></section>
+  <section><h2>What they live on</h2><div class="rows" id="food"></div></section>
+  <section><h2>Those who eat others</h2><div class="rows" id="skill"></div><p class="small gap">Each curve runs up to its own highest point.</p></section>
+  <section><h2>What pieces are for</h2><div id="key"></div>
+    <p class="small gap">Bodies are balls, boxes, cones and plates stuck to each other as their genes say. Copying genes goes wrong now and then, and who lives to breed decides what stays. The evolved world has 100,000 ticks behind it; a tick is taken for 10,000 years.</p></section>
+</aside>
+<div id="keys">
+  <div id="speed" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="fast">Fast</button><button id="full">Full</button></div>
+  <button id="meet">Follow a swimmer</button>
+  <button id="old">Evolved world</button>
+  <form id="again"><button>From nothing</button><input id="seed" inputmode="numeric" maxlength="9" placeholder="seed" aria-label="Seed of the new world"></form>
+</div>
+<div id="sorry" hidden></div>
+<script id="wasm" type="text/plain">
+@WASM@
+</script>
+<script id="ark" type="text/plain">
+@ARK@
+</script>
+<script>
+// Of the world: see water.blood. A tick stands for so many years; that is a choice, not a law.
+const SIDE = 208, YEARS = 10000
+const HEAD = 8, BODY = 20, PIECE = 14, MOTE = 4, COUNT = 16, ONE = 18
+
+// The world runs in here, away from the page, so that neither has to wait for the other.
+function work() {
+  let e, world = 0n, box = 0, room = 0, told = 0, rate = 0, due = 0, last = 0, shown = true, stale = true, cost = 100, one = null, noted = -1
+  const numbers = n => new Float64Array(e.memory.buffer, told, n).slice()
+  const look = () => {
+    let size = e.world_look(world, box, room)
+    if (size > room) { room = size + (size >> 2); box = e.blood_alloc(room * 4, 16) >>> 0; size = e.world_look(world, box, room) }
+    const all = new Uint32Array(e.memory.buffer, box, size).slice(), out = { all, rate, cost }
+    e.world_count(world, told, 16); out.count = numbers(16)
+    if (one) { out.one = e.world_one(world, ...one, told, 18) ? numbers(18) : null; if (!out.one) one = null }
+    shown = stale = false
+    postMessage(out, [all.buffer])
+  }
+  const turn = () => {
+    const now = performance.now()
+    due = Math.min(due + rate * (now - last) / 1000, 3); last = now
+    if (stale && shown) look()
+    else if (due >= 1) { e.world_run(world, 1); due--; stale = true; cost = cost * .8 + .2 * (performance.now() - now) }
+    setTimeout(turn, rate && (due >= 1 || stale && shown) ? 0 : 6)
+  }
+  const open = w => { if (world) e.world_drop(world); else setTimeout(turn); world = w; one = null; stale = shown = true; due = 0 }
+  const does = {
+    async wasm(bytes) { e = (await WebAssembly.instantiate(bytes)).instance.exports; e.__wasm_call_ctors?.(); told = e.blood_alloc(1024, 16) >>> 0 },
+    ark(bytes) {
+      const at = e.blood_alloc(bytes.length, 16) >>> 0
+      new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes)
+      const w = e.world_open(at, bytes.length)
+      if (!w) throw Error('This world cannot be read.')
+      open(w)
+    },
+    seed(n) { open(e.world_new(BigInt(n))) },
+    rate(n) { rate = n; due = 0; last = performance.now() },
+    follow(who) { one = who; stale = true },
+    shown() { shown = true },
+  }
+  let queue = Promise.resolve()
+  onmessage = m => { for (const k in m.data) queue = queue.then(() => does[k](m.data[k])).catch(x => postMessage({ broken: String(x.stack || x) })) }
+}
+
+const $ = id => document.getElementById(id)
+const sorry = text => { $('sorry').textContent = text; $('sorry').hidden = false }
+const worker = new Worker(URL.createObjectURL(new Blob([`(${work})()`], { type: 'text/javascript' })))
+const tell = message => worker.postMessage(message)
+
+// ---- The picture
+
+const canvas = $('view'), gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' })
+const program = (vertex, fragment) => {
+  const p = gl.createProgram(), head = '#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D;\n'
+  for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+    const s = gl.createShader(kind)
+    gl.shaderSource(s, head + text); gl.compileShader(s); gl.attachShader(p, s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw Error(gl.getShaderInfoLog(s))
+  }
+  gl.linkProgram(p)
+  const at = {}
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const u = gl.getActiveUniform(p, i).name; at[u] = gl.getUniformLocation(p, u) }
+  return { p, at }
+}
+const FAR = `uniform vec3 eye; uniform float clear;
+float dim(vec3 p) { return exp(-max(length(p - eye) - clear, 0.) / (20. + clear)); }`
+let solid, line, mote, shapes, edges, dust, poses
+
+function build() {
+  // A piece is where its body is, turned as that is, and beats with it: all of it worked out here, for the
+  // moment between two looks that the page is at. See \`Piece\` in body.blood and \`Studio.body\` in view.blood.
+  solid = program(`${FAR}
+layout(location=0) in vec3 p; layout(location=1) in vec3 n;
+layout(location=2) in vec4 A; layout(location=3) in vec4 B; layout(location=4) in vec4 C; layout(location=5) in vec4 D; layout(location=6) in vec4 E; layout(location=7) in vec4 F;
+layout(location=8) in vec4 colour; layout(location=9) in uint who;
+uniform mat4 cam; uniform sampler2D pose; uniform float time; uniform int flat_; out vec3 normal, tint; out vec3 at;
+vec3 turn(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() {
+  ivec2 t = ivec2(int(who % 512u) * 4, int(who / 512u));
+  vec4 a = texelFetch(pose, t, 0), qa = texelFetch(pose, t + ivec2(1, 0), 0), b = texelFetch(pose, t + ivec2(2, 0), 0), qb = texelFetch(pose, t + ivec2(3, 0), 0);
+  float phase = mix(a.w, b.w, time) * 6.2831853, c = cos(phase), s = sin(phase);
+  vec4 q = normalize(mix(qa, qb, time)); vec3 heart = mix(a.xyz, b.xyz, time);
+  vec3 bend = 8. * (vec3(D.zw, E.x) * c + E.yzw * s), ahead = vec3(C.w, D.xy), wide = F.xyz;
+  ahead = normalize(ahead + cross(bend, ahead)); wide += cross(bend, wide); wide = normalize(wide - ahead * dot(wide, ahead));
+  float g = A.w * 8., half_ = B.w * 8.;
+  vec3 size = flat_ == 0 ? vec3(g) : flat_ == 3 ? vec3(1.8 * g, .2 * g, half_) : vec3(g, g, half_);
+  mat3 m = mat3(cross(wide, ahead), wide, ahead);
+  at = heart + turn(q, 64. * (A.xyz + B.xyz * c + C.xyz * s) + m * (p * size));
+  normal = turn(q, m * (n / size));
+  tint = colour.rgb * colour.rgb;
+  gl_Position = cam * vec4(at, 1.);
+}`, `${FAR}
+in vec3 normal, tint, at; out vec4 o;
+void main() {
+  vec3 n = normalize(normal), v = normalize(eye - at), sun = normalize(vec3(-.45, .8, .6));
+  vec3 light = mix(vec3(.16, .15, .20), vec3(.42, .44, .50), n.y * .5 + .5) + vec3(1.7, 1.62, 1.5) * max(dot(n, sun), 0.);
+  vec3 c = tint * light + tint * pow(1. - max(dot(n, v), 0.), 3.) * .5;
+  o = vec4(sqrt(c * dim(at)), 1.);
+}`)
+  line = program(`layout(location=0) in vec3 p; uniform mat4 cam; void main() { gl_Position = cam * vec4(p * ${SIDE}., 1.); }`, `out vec4 o; void main() { o = vec4(.24, .26, .32, 1.); }`)
+  mote = program(`${FAR}
+layout(location=0) in vec3 p; layout(location=1) in vec4 colour; uniform mat4 cam; uniform float tall; out vec4 c;
+void main() { gl_Position = cam * vec4(p, 1.); gl_PointSize = clamp(colour.a * 8. * tall / gl_Position.w, 1.5, 90.); c = vec4(colour.rgb, .28 * dim(p)); }`,
+    `in vec4 c; out vec4 o; void main() { float d = length(gl_PointCoord - .5) * 2.; o = vec4(c.rgb * c.a * pow(max(1. - d, 0.), 2.), 0.); }`)
+
+  // The four basic shapes: ball, box, cone, plate, as corners with the way each looks.
+  const mesh = triangles => new Float32Array(triangles.flat(3))
+  const face = (a, b, c, smooth) => {
+    const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+    return [a, b, c].map(p => [p, smooth ? p : n])
+  }
+  const ball = [], box = [], cone = [], ring = (i, z = -1, r = 1) => [Math.cos(i / 12 * 2 * Math.PI) * r, Math.sin(i / 12 * 2 * Math.PI) * r, z]
+  for (let j = 0; j < 7; j++) for (let i = 0; i < 12; i++) {
+    const at = (i, j) => ring(i, -Math.cos(j / 7 * Math.PI), Math.sin(j / 7 * Math.PI))
+    if (j) ball.push(face(at(i, j), at(i + 1, j), at(i, j + 1), true))
+    if (j < 6) ball.push(face(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), true))
+    if (!j) ball.push(face(at(i, 0), at(i + 1, 1), at(i, 1), true))
+  }
+  for (let k = 0; k < 3; k++) for (const s of [-1, 1]) {
+    const at = (u, v) => { const p = [0, 0, 0]; p[k] = s; p[(k + 1) % 3] = u; p[(k + 2) % 3] = v * s; return p }
+    box.push(face(at(-1, -1), at(1, -1), at(1, 1)), face(at(-1, -1), at(1, 1), at(-1, 1)))
+  }
+  for (let i = 0; i < 12; i++) cone.push(face(ring(i), ring(i + 1), [0, 0, 1]), face(ring(i + 1), ring(i), [0, 0, -1]))
+  shapes = [ball, box, cone, box].map(triangles => {
+    const v = gl.createVertexArray(), own = gl.createBuffer(), all = gl.createBuffer(), corners = mesh(triangles)
+    gl.bindVertexArray(v)
+    gl.bindBuffer(gl.ARRAY_BUFFER, own); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW)
+    for (const k of [0, 1]) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 24, k * 12) }
+    gl.bindBuffer(gl.ARRAY_BUFFER, all)
+    for (let k = 0; k < 6; k++) { gl.enableVertexAttribArray(2 + k); gl.vertexAttribPointer(2 + k, 4, gl.SHORT, true, PIECE * 4, k * 8); gl.vertexAttribDivisor(2 + k, 1) }
+    gl.enableVertexAttribArray(8); gl.vertexAttribPointer(8, 4, gl.UNSIGNED_BYTE, true, PIECE * 4, 48); gl.vertexAttribDivisor(8, 1)
+    gl.enableVertexAttribArray(9); gl.vertexAttribIPointer(9, 1, gl.UNSIGNED_INT, PIECE * 4, 52); gl.vertexAttribDivisor(9, 1)
+    return { v, all, corners: corners.length / 6, many: 0 }
+  })
+  const ends = []
+  for (let k = 0; k < 3; k++) for (const u of [0, 1]) for (const v of [0, 1]) for (const w of [0, 1]) { const p = [0, 0, 0]; p[k] = w; p[(k + 1) % 3] = u; p[(k + 2) % 3] = v; ends.push(...p) }
+  edges = gl.createVertexArray(); gl.bindVertexArray(edges)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ends), gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0)
+  dust = { v: gl.createVertexArray(), all: gl.createBuffer(), many: 0 }
+  gl.bindVertexArray(dust.v); gl.bindBuffer(gl.ARRAY_BUFFER, dust.all)
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0)
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12)
+  poses = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, poses)
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+  gl.enable(gl.DEPTH_TEST); gl.blendFunc(gl.ONE, gl.ONE)
+}
+
+// The look on the screen, when it came, and how long the way there from the one before is made to take.
+let now = null, next = null, came = 0, every = 300, one = null, wanted = null
+// From where all of the cube is seen.
+const HOME = SIDE * 2.55
+const camera = { yaw: .5, pitch: .3, far: 1, at: [SIDE / 2, SIDE / 2, SIDE / 2] }, aim = { yaw: .5, pitch: .3, far: HOME, at: [...camera.at] }
+camera.far = HOME * 1.15
+
+/// Takes a look in: `all` as world_look in window.blood writes it.
+function adopt({ all, count, one: told, rate }) {
+  const time = performance.now(), n = all[1], floats = new Float32Array(all.buffer)
+  if (now) every = Math.min(1500, Math.max(80, time - came))
+  came = time
+  now = { all, floats, n, tick: all[0], count, first: HEAD }
+  const rows = Math.ceil(n / 512) || 1, table = new Float32Array(rows * 512 * 16)
+  for (let i = 0; i < n; i++) table.set(floats.subarray(HEAD + i * BODY, HEAD + i * BODY + 16), i * 16)
+  gl.bindTexture(gl.TEXTURE_2D, poses)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2048, rows, 0, gl.RGBA, gl.FLOAT, table)
+  let at = HEAD + n * BODY
+  shapes.forEach((s, k) => {
+    s.many = all[3 + k]
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.all); gl.bufferData(gl.ARRAY_BUFFER, all.subarray(at, at += s.many * PIECE), gl.STREAM_DRAW)
+  })
+  dust.many = all[2]
+  gl.bindBuffer(gl.ARRAY_BUFFER, dust.all); gl.bufferData(gl.ARRAY_BUFFER, all.subarray(at, at + dust.many * MOTE), gl.STREAM_DRAW)
+  if (one) { one.row = find(one.index, one.born); if (one.row < 0) leave() }
+  report(count, told)
+  if (wanted) { const row = wanted(); wanted = null; if (row >= 0) follow(row) }
+}
+const find = (index, born) => { for (let i = 0; i < now.n; i++) if (now.all[HEAD + i * BODY + 16] == index && now.all[HEAD + i * BODY + 17] == born) return i; return -1 }
+const place = (i, time) => [0, 1, 2].map(k => now.floats[HEAD + i * BODY + k] * (1 - time) + time * now.floats[HEAD + i * BODY + 8 + k])
+const moment = () => Math.min(1, (performance.now() - came) / every)
+
+function lens() {
+  const { yaw, pitch, far, at } = camera, c = Math.cos(pitch), z = [Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c], x = [Math.cos(yaw), 0, -Math.sin(yaw)]
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]], eye = at.map((v, i) => v + z[i] * far)
+  const wide = innerWidth, tall = innerHeight, narrow = wide <= 760
+  // The cube is in the middle of what the panel leaves free.
+  const f = 2.5 * Math.min(1, (narrow ? wide : wide - 330) / tall * 1.05), a = tall / wide, near = far * (one ? .45 : .02), end = 1200
+  const sx = narrow ? 0 : -330 / wide, sy = narrow ? .36 : 0, dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2])
+  const k = (near + end) / (near - end), m = 2 * near * end / (near - end), rows = [x, y, z].map(v => [...v, dot(v)])
+  const cam = new Float32Array(16)
+  for (let i = 0; i < 4; i++) { cam[i * 4] = f * a * rows[0][i] - sx * rows[2][i]; cam[i * 4 + 1] = f * rows[1][i] - sy * rows[2][i]; cam[i * 4 + 2] = k * rows[2][i] + (i == 3 ? m : 0); cam[i * 4 + 3] = -rows[2][i] }
+  return { cam, eye, f }
+}
+function project(cam, [x, y, z]) {
+  const at = k => cam[k] * x + cam[4 + k] * y + cam[8 + k] * z + cam[12 + k], w = at(3)
+  return [(at(0) / w + 1) / 2 * innerWidth, (1 - at(1) / w) / 2 * innerHeight, w]
+}
+
+let before = 0
+function frame(time) {
+  requestAnimationFrame(frame)
+  if (next && moment() >= 1) { adopt(next); next = null; tell({ shown: 1 }) }
+  if (!now) return
+  const dt = Math.min(100, time - before), soft = 1 - Math.exp(-dt / 160); before = time
+  if (!held && !one && time - touched > 4000 && !calm) aim.yaw += dt * .00004
+  camera.yaw += (aim.yaw - camera.yaw) * soft; camera.pitch += (aim.pitch - camera.pitch) * soft; camera.far *= Math.pow(aim.far / camera.far, soft)
+  // Beside someone the camera goes exactly as they do, once it has come there.
+  if (one) { aim.at = place(one.row, moment()); one.off = one.off.map(v => v * (1 - soft)); camera.at = aim.at.map((v, i) => v + one.off[i]) }
+  else camera.at = camera.at.map((v, i) => v + (aim.at[i] - v) * soft)
+  const scale = Math.min(devicePixelRatio, 2) * sharp, w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale)
+  if (canvas.width != w || canvas.height != h) { canvas.width = w; canvas.height = h }
+  // Whoever has a slow graphics card gets a coarser picture instead of a jerky one.
+  slow = slow * .95 + dt * .05
+  if (time - judged > 2500) { if (slow > 45 && sharp > .5) sharp *= .75; judged = time }
+  const { cam, eye, f } = lens(), clear = one ? camera.far * 1.3 : Math.max(camera.far - SIDE * .6, 14)
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+  const use = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at.cam, false, cam); if (p.at.eye) { gl.uniform3fv(p.at.eye, eye); gl.uniform1f(p.at.clear, clear) } }
+  use(solid); gl.bindTexture(gl.TEXTURE_2D, poses); gl.uniform1f(solid.at.time, moment())
+  shapes.forEach((s, k) => { if (!s.many) return; gl.uniform1i(solid.at.flat_, k); gl.bindVertexArray(s.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, s.corners, s.many) })
+  use(line); gl.bindVertexArray(edges); gl.drawArrays(gl.LINES, 0, 24)
+  gl.enable(gl.BLEND); gl.depthMask(false)
+  use(mote); gl.uniform1f(mote.at.tall, h * f / 2); gl.bindVertexArray(dust.v); gl.drawArrays(gl.POINTS, 0, dust.many)
+  gl.disable(gl.BLEND); gl.depthMask(true)
+  $('ring').hidden = !one || camera.far < 60
+  if (one) { const [x, y] = project(cam, aim.at), r = 18; $('ring').style.cssText = `width:${2 * r}px;height:${2 * r}px;transform:translate(${x - r}px,${y - r}px)` }
+}
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+let sharp = 1, slow = 16, judged = 0, held = 0, touched = -1e9
+
+// ---- Hands
+
+const within = (v, a, b) => Math.min(b, Math.max(a, v))
+const closer = by => { aim.far = within(aim.far / by, 6, SIDE * 4); touched = performance.now() }
+const fingers = new Map()
+let moved = 0
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size == 1) moved = 0; held = fingers.size }
+canvas.onpointermove = e => {
+  const was = fingers.get(e.pointerId)
+  if (!was) return
+  const gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, old = fingers.size == 2 ? gap() : 0
+  const dx = e.clientX - was[0], dy = e.clientY - was[1]
+  fingers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy); touched = performance.now()
+  if (fingers.size == 2) closer(gap() / Math.max(old, 1))
+  else { aim.yaw -= dx * .006; aim.pitch = within(aim.pitch + dy * .006, -1.5, 1.5) }
+}
+canvas.onpointerup = canvas.onpointercancel = e => {
+  const alone = fingers.size == 1
+  fingers.delete(e.pointerId); held = fingers.size
+  if (e.type != 'pointerup' || !alone || moved > 8 || !now) return
+  const { cam } = lens(), t = moment(); let best = -1, least = 34
+  for (let i = 0; i < now.n; i++) { const [x, y, w] = project(cam, place(i, t)); if (w < 1) continue; const d = Math.hypot(x - e.clientX, y - e.clientY) + w * .05; if (d < least) { least = d; best = i } }
+  if (best >= 0) follow(best); else if (one) leave()
+}
+canvas.addEventListener('wheel', e => { e.preventDefault(); closer(Math.exp(-within(e.deltaY, -120, 120) * .0022)) }, { passive: false })
+
+function follow(row) {
+  const at = HEAD + row * BODY
+  if (!one) aim.far = 40
+  one = { row, index: now.all[at + 16], born: now.all[at + 17], off: place(row, moment()).map((v, i) => camera.at[i] - v) }
+  tell({ follow: [one.index, one.born] })
+}
+function leave() { one = null; aim.at = [SIDE / 2, SIDE / 2, SIDE / 2]; aim.far = HOME; $('one').hidden = true; tell({ follow: null }) }
+
+/// The one who gets on best by itself in this look among a few that eat others, but not the same as the last time.
+const met = new Set()
+function swimmer() {
+  let best = -1, most = 0
+  for (let i = 0; i < now.n; i++) {
+    const at = HEAD + i * BODY, way = now.all[at + 18], who = `${now.all[at + 16]} ${now.all[at + 17]}`
+    if (met.has(who)) continue
+    const f = now.floats, d = Math.hypot(f[at] - f[at + 8], f[at + 1] - f[at + 9], f[at + 2] - f[at + 10]) * (way > 0 && way < 4 ? 3 : 1)
+    if (d > most) { most = d; best = i }
+  }
+  if (best >= 0) met.add(`${now.all[HEAD + best * BODY + 16]} ${now.all[HEAD + best * BODY + 17]}`)
+  return best
+}
+$('meet').onclick = () => { const i = now ? swimmer() : -1; if (i >= 0) { follow(i); if (speed != 'pause') go('slow') } }
+
+const RATES = { pause: 0, slow: 1.5, fast: 8, full: 1000 }
+let speed = 'fast', earlier = 'fast'
+function go(name) { if (name != 'pause') earlier = name; speed = name; tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
+for (const k in RATES) $(k).onclick = () => go(k)
+const fresh = () => { past.length = 0; if (one) leave(); now = next = null; $('age').textContent = 'A new cube' }
+$('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').value = seed; fresh(); tell({ seed }); go('full') }
+$('old').onclick = () => { fresh(); tell({ ark: evolved }); go(earlier) }
+onkeydown = e => {
+  if (e.target.tagName == 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
+  const turn = { ArrowLeft: [-.15, 0], ArrowRight: [.15, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1] }[e.key]
+  if (turn) { aim.yaw += turn[0]; aim.pitch = within(aim.pitch + turn[1], -1.5, 1.5); touched = performance.now() }
+  else if (e.key == '+' || e.key == '=') closer(1.2)
+  else if (e.key == '-') closer(1 / 1.2)
+  else if (e.key == ' ' && e.target.tagName != 'BUTTON') go(speed == 'pause' ? earlier : 'pause')
+  else if (e.key == 'f') $('meet').click()
+  else if (e.key == 'Escape' && one) leave()
+  else return
+  e.preventDefault()
+}
+
+// ---- Words and numbers
+
+const number = n => Math.round(n).toLocaleString('en'), share = v => `${v > 0 && v < .01 ? '<1' : Math.round(v * 100)}%`
+const years = ticks => { const y = ticks * YEARS; return y >= 1e9 ? `${(y / 1e9).toFixed(2)} billion years` : y >= 1e6 ? `${(y / 1e6).toFixed(1)} million years` : `${number(y)} years` }
+const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e }
+const TISSUES = [['Leaf', 'lives on light', '#33cc39'], ['Root', 'draws in matter', '#f2ea24'], ['Mouth', 'bites', '#f2303c'], ['Muscle', 'beats', '#f29f3d'], ['Shell', 'hard to bite', '#779ed9'], ['Spine', 'pricks biters', '#f249cd'], ['Feeler', 'notices from afar', '#3df2f2'], ['Fat', 'keeps energy', '#a667e6']]
+for (const [name, use, colour] of TISSUES) { const s = el('span', { className: 'mark', textContent: name, title: use }); s.style.setProperty('--of', colour); $('key').append(s) }
+const FOOD = ['light', 'plants', 'animals', 'remains', 'new'], WAYS = ['Light', 'Plants', 'Animals', 'Remains', 'Nothing yet']
+const eaters = c => Math.max(1, c[2] + c[3] + c[4]), past = []
+const rows = [
+  ...WAYS.map((name, k) => ['food', name, FOOD[k], c => c[1 + k], number]),
+  ['skill', 'Swim', 0, c => c[9] / eaters(c), share], ['skill', 'Pieces', 0, c => c[11], v => v.toFixed(1)], ['skill', 'Muscle', 0, c => c[12], share],
+  ['skill', 'Shell', 0, c => c[13], share], ['skill', 'Spines', 0, c => c[14], share], ['skill', 'Feelers', 0, c => c[15], share],
+].map(([place, name, colour, is, say]) => {
+  const label = el('span', { textContent: name, className: colour ? 'mark' : '' }), curve = el('canvas', { role: 'img', ariaLabel: `${name} over time` }), value = el('b')
+  if (colour) label.style.setProperty('--of', `var(--${colour})`)
+  $(place).append(label, curve, value)
+  return { is, say, curve, value, colour: colour ? getComputedStyle(document.documentElement).getPropertyValue('--' + colour) : '#a3a5ad' }
+})
+function report(count, told) {
+  if (!past.length || count[0] > past[past.length - 1][0]) past.push(count)
+  // Half as many, evenly, when there are too many to draw.
+  if (past.length > 1200) for (let i = past.length - 2; i > 0; i -= 2) past.splice(i, 1)
+  $('age').replaceChildren(el('b', { textContent: years(count[0]) }), `, ${number(count[1] + eaters(count) + count[5])} alive`)
+  for (const r of rows) {
+    r.value.textContent = r.say(r.is(count))
+    const w = r.curve.clientWidth * 2, h = 44, g = r.curve.getContext('2d')
+    r.curve.width = w; r.curve.height = h
+    const most = Math.max(1e-9, ...past.map(r.is)), first = past[0][0], long = Math.max(1, count[0] - first)
+    g.strokeStyle = r.colour; g.lineWidth = 3; g.lineJoin = 'round'; g.beginPath()
+    for (const c of past) g.lineTo((c[0] - first) / long * (w - 4) + 2, h - 4 - r.is(c) / most * (h - 8))
+    g.stroke()
+  }
+  $('one').hidden = !one || !told
+  if (!one || !told) return
+  const [energy, light, plants, animals, remains, pace, has, full, ...rest] = told, food = [light, plants, animals, remains], most = food.indexOf(Math.max(...food))
+  $('name').textContent = energy && Math.max(...food) ? `Lives on ${WAYS[most].toLowerCase()}` : 'Has not eaten yet'
+  $('life').textContent = `${has} of ${full} pieces. Born ${years(count[0] - one.born)} ago. ${pace > .05 ? `Swims ${pace.toFixed(2)} a tick` : 'Drifts'}. ${number(rest[9])} of its kind.`
+  $('parts').replaceChildren(...TISSUES.flatMap(([name, use, colour], k) => { if (!rest[k]) return []; const s = el('span', { className: 'mark', textContent: name }); s.style.setProperty('--of', colour); return [s, el('span', { textContent: use }), el('b', { textContent: rest[k] })] }))
+}
+
+// ---- Beginning
+
+let evolved
+const unpack = async id => { const text = $(id).textContent.trim(), raw = Uint8Array.from(atob(text), c => c.charCodeAt(0)); return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }
+worker.onmessage = ({ data }) => {
+  if (data.broken) { console.error(data.broken); return sorry('The world has stopped with an error. Reload the page to begin again.') }
+  if (now) next = data; else { adopt(data); tell({ shown: 1 }) }
+}
+if (!gl) sorry('This page needs WebGL 2, which this browser does not offer.')
+else {
+  canvas.addEventListener('webglcontextlost', e => e.preventDefault())
+  canvas.addEventListener('webglcontextrestored', () => { build(); if (now) adopt({ all: now.all, count: now.count }) })
+  build()
+  Promise.all([unpack('wasm'), unpack('ark')]).then(([wasm, ark]) => { evolved = ark; tell({ wasm }); tell({ ark }); go('fast'); requestAnimationFrame(frame) }).catch(x => { console.error(x); sorry('This browser cannot open the world.') })
+}
+</script>
+</body>
+</html>

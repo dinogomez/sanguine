@@ -57,7 +57,8 @@ begins with the commands that set up a game of your own.
 | `examples/hello` | the smallest game, with a recorded session |
 | `examples/breakout` | a game with physics, particles and a bot that wins it in a test |
 | `examples/sand` | a billion grains of sand poured into a cube |
-| `examples/primordia` | a cube in which life starts by itself and evolves |
+| `examples/primordia` | a black cube in which life starts by itself and evolves bodies of basic shapes |
+| `examples/window` | the same world in a browser, by way of WebAssembly |
 | `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
 
 ## Check it

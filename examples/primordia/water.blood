@@ -1,0 +1,122 @@
+/// The dead half of the world: light, loose matter and what is left of the dead, in a black cube of
+/// water. It knows nothing about life.
+namespace primordia
+
+/// The cube is SIDE wide, deep and high. Things in it are found, and light falls, by cells 4 wide.
+pub const SIDE: f32 = 208.0
+pub const GRID: u64 = 52
+priv const CELL: f32 = 4.0
+/// Loose matter lies in cells 8 wide.
+pub const SOIL: u64 = 26
+
+/// Energy bound in each unit of matter in a body, set free by eating it, and what building with it costs
+/// on top.
+pub const BOUND: u32 = 2000
+pub const WORK: u32 = 100
+
+/// What is left of one dead piece.
+@derive(Copy, sanguine.Component)
+pub struct Mote {
+    pub at: sanguine.Vec3, pub wide: f32,
+    /// Energy and matter in it. Without any it is gone.
+    pub fuel: u32, pub bulk: u32,
+    /// The gut of whoever it was, and what it looks like: its tissue and, from the ninth bit up, its tint.
+    pub gut: u8, pub look: u32,
+}
+
+@derive(Default, sanguine.Component)
+pub struct Water {
+    /// How much matter lies loose in each cell of SOIL.
+    pub soil: Vec<u32> = [],
+    pub motes: Vec<Mote> = [],
+    /// All energy that ever came in, and all that left as heat.
+    pub came: u64 = 0,
+    pub left: u64 = 0,
+}
+
+@inline
+pub fn along(v: f32) -> u64 { (v / CELL).clamp(0.0, GRID.to_f32() - 1.0).to_u64() }
+
+/// The cell something is in: x goes fastest, then z, then y, which is up.
+@inline
+pub fn cell_of(p: sanguine.Vec3) -> u64 { (along(p.y) * GRID + along(p.z)) * GRID + along(p.x) }
+@inline
+pub fn soil_of(p: sanguine.Vec3) -> u64 { (along(p.y) / 2 * SOIL + along(p.z) / 2) * SOIL + along(p.x) / 2 }
+
+pub fn inside(p: sanguine.Vec3) -> bool { p.x >= 0.0 && p.y >= 0.0 && p.z >= 0.0 && p.x < SIDE && p.y < SIDE && p.z < SIDE }
+
+/// Light falls from the top. The water takes a little of it in every layer, and whatever has spread out in
+/// a cell to catch it takes its part. `shade` is how much that is, and becomes the light in the cell.
+pub fn fall(mut shade: [f32]) {
+    let beam = [1.0f32; 2704]
+    for down in 0..GRID {
+        let at = (GRID - 1 - down) * GRID * GRID
+        sink(mut beam, mut shade[at..at + GRID * GRID])
+    }
+}
+
+@inline(never)
+priv fn sink(mut beam: [f32], mut shade: [f32]) requires beam.len == shade.len {
+    for i in 0..shade.len {
+        let b = beam[i]
+        beam[i] = b * 0.985 / (1.0 + shade[i])
+        shade[i] = b
+    }
+}
+
+/// Where the water goes, slowly: up in the middle of the cube and down at its walls.
+@inline
+pub fn stream(p: sanguine.Vec3) -> sanguine.Vec3 {
+    let (x, y, z) = (p.x / SIDE - 0.5, p.y / SIDE, p.z / SIDE - 0.5)
+    let (up, out) = (y * (1.0 - y), (y - 0.5) * 2.0)
+    let edge = (0.25 - x * x).max(0.0) * (0.25 - z * z).max(0.0) * 16.0
+    sanguine.vec3(x * edge * out * 0.5, up * (0.5 - 4.0 * (x * x + z * z)) * 0.6, z * edge * out * 0.5)
+}
+
+/// What is left of the dead sinks and drifts, loses its energy, and in the end comes apart into loose matter.
+pub fn Water.rot(mut w: Water, mut r: std.rand.Rng) {
+    let i: u64 = 0
+    while i < w.motes.len() {
+        let m = w.motes[i]
+        let lost = m.fuel / 256
+        let luck = r.next()
+        w.left += lost.to_u64()
+        m.fuel -= lost
+        if m.bulk == 0 || luck & 255 == 0 {
+            w.soil[soil_of(m.at)] += m.bulk
+            w.left += m.fuel.to_u64()
+            let last = w.motes.pop() ?? m
+            if i < w.motes.len() { w.motes[i] = last }
+            continue
+        }
+        let jolt = sanguine.vec3((luck >> 10 & 255).to_f32() - 127.5, (luck >> 20 & 255).to_f32() - 147.5, (luck >> 30 & 255).to_f32() - 127.5).scale(0.0012)
+        let to = m.at.add(stream(m.at)).add(jolt)
+        m.at = to.max(sanguine.Vec3.splat(0.0)).min(sanguine.Vec3.splat(SIDE - 0.01))
+        w.motes[i] = m
+        i += 1
+    }
+}
+
+/// Loose matter spreads to where there is less, one layer of cells in eight at a time.
+pub fn Water.spread(mut w: Water, mut r: std.rand.Rng, part: u64) {
+    let y = part % 8
+    while y < SOIL {
+        for z in 0..SOIL {
+            for x in 0..SOIL {
+                let a = (y * SOIL + z) * SOIL + x
+                let luck = r.next()
+                if x + 1 < SOIL { w.level(a, a + 1, luck & 7) }
+                if z + 1 < SOIL { w.level(a, a + SOIL, luck >> 3 & 7) }
+                if y + 1 < SOIL { w.level(a, a + SOIL * SOIL, luck >> 6 & 7) }
+            }
+        }
+        y += 8
+    }
+}
+
+@inline
+priv fn Water.level(mut w: Water, a: u64, b: u64, dice: u64) {
+    let (p, q) = (w.soil[a], w.soil[b])
+    let d = dice.to_u32()
+    if p > q { let m = (p - q + d) / 8; w.soil[a] = p - m; w.soil[b] = q + m } else { let m = (q - p + d) / 8; w.soil[a] = p + m; w.soil[b] = q - m }
+}

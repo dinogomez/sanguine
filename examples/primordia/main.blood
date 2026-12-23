@@ -1,72 +1,70 @@
-/// Without arguments, or with `--out DIR`, an agent plays it, who can look at everything and drop rocks: see
-/// skills/sanguine/SKILL.md.
+/// Without arguments, or with `--out DIR`, an agent has the world in hand, can look at everything in it and
+/// let go of creatures of its own making: see skills/sanguine/SKILL.md.
 ///
-///     echo '{"id":1,"method":"step","params":{"input":{"x":40,"z":60,"rock":200}}}' | out/primordia
+///     echo '{"id":1,"method":"step","params":{"ticks":500}}' | primordia
 ///
-/// `primordia SEED STEP...` runs a world. A step is a number of ticks; ten times in each, a line says what
-/// lives there. A step `TICKS/EVERY` also writes a look of the world to standard output every EVERY
-/// ticks and at the end, and says at each who belongs to which kind. So this records a slow moment
-/// between two fast ones:
+/// `primordia SEED STEP...` runs a world. A step is a number of ticks, and after every EVERY of them a line
+/// says what lives there; or a file to write: `.world` saves the world, and in place of the seed such a file
+/// goes on from there; `.ark` keeps only the living, for the window; `.png` draws the commonest kinds.
 ///
-///     primordia 4 40000/50 300/1 20000/50 | gzip > looks.gz
+///     primordia 4 20000 now.world kinds.png
+///     primordia now.world 1000 then.png
 ///
-/// With `TICKS/EVERY/beneath` the looks show who lives under the plants: see `look_beneath`.
-/// `primordia film ...` draws looks: see `film`.
+/// `primordia wild SEED FILE.png` draws bodies as mistakes alone make them, with nothing to choose among them.
 namespace primordia
 
-/// Matter or energy came from nowhere or was lost, or cells and creatures disagree. No law allows it.
-@derive(Copy)
-pub struct Broken { tick: u64 }
+/// Goes up when a type in a saved world changes.
+priv const VERSION: u64 = 2
+priv const EVERY: u64 = 1000
 
-/// The numbers in `words`, or nothing if one of them is none.
-pub fn numbers(words: [str]) -> Option<Vec<u64>> {
-    let out: Vec<u64> = []
-    for w in words {
-        let parsed: Option<u64> = try w.parse_u64()
-        let .Some(n) = parsed else { return .None }
-        out.push(n)
-    }
-    .Some(out)
-}
-
-/// A step as how many ticks, after how many of them comes a look (0: never), and whether it is one from
-/// beneath. Nothing if it makes no sense.
-pub fn step_of(word: str) -> Option<(u64, u64, bool)> {
-    let words = word.split("/")
-    let beneath = words.len() == 3 && words[2] == "beneath"
-    let .Some(n) = numbers(words[0..if beneath { 2 } else { words.len() }]) else { return .None }
-    if n.len() > 2 || (n.len() == 2 && n[1] == 0) { return .None }
-    .Some((n[0], if n.len() == 2 { n[1] } else { 0 }, beneath))
-}
-
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Torn, Broken } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.is_empty() || args[0].starts_with("-") { return provide { std.tasks.PoolTasks } { serve.run("primordia", setup, view, tick) } }
-    if args[0] == "film" { return provide { std.tasks.PoolTasks } { film(args[1..])? } }
-    let seed = numbers(args[0..1]) ?? []
-    // All of them before the first: nobody wants to hear of a slip in the third after an hour.
-    let steps = [step_of(a) for a in args[1..]]
-    if seed.is_empty() || steps.is_empty() || steps.contains(.None) {
-        std.sys.Stdio.eprintln("use: primordia SEED TICKS[/EVERY[/beneath]].. > looks, EVERY from 1")
+    provide { std.tasks.PoolTasks } { run(args)? }
+}
+
+priv fn number(word: str) -> Option<u64> { (try word.parse_u64()).ok() }
+
+fn run(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    if args.len > 4 && args[0] == "film" {
+        let s = if number(args[1]) is .Some(seed) { world(seed) } else { sanguine.load(VERSION, std.sys.Fs.read(args[1])?)? }
+        if film(mut s, args[2..])? { return 0 }
+    }
+    let sense = args.len > 1 && (args[0] == "wild" || args[0].ends_with(".world") || number(args[0]).is_some())
+    if args.len > 1 { for a in args[1..] { sense = sense && (a.ends_with(".world") || a.ends_with(".ark") || a.ends_with(".png") || number(a).is_some()) } }
+    if !sense {
+        std.sys.Stdio.eprintln("use: primordia SEED|FILE.world TICKS|FILE.world|FILE.png..")
         return 2
     }
-    let s = world(seed[0])
-    let before = matter(s)
-    for step in steps {
-        let (ticks, gap, beneath) = step ?? (0, 0, false)
-        let every = if gap > 0 { gap } else { ticks / 10 + std.num.min(ticks % 10, 1) }
-        for n in 0..ticks {
-            s.step { mut s => tick(mut s) }
-            if (n + 1) % every != 0 && n + 1 != ticks { continue }
-            if matter(s) != before || energy(s) + s.res.earth.left != s.res.earth.came || !sound(s) { fail Broken { tick: s.tick } }
-            std.sys.Stdio.eprintln(census(s))
-            if gap == 0 { continue }
-            std.sys.Stdio.eprintln(kinds(s))
-            let bytes: Vec<u8> = []
-            for w in if beneath { look_beneath(s) } else { look(s.res.earth) } { bytes.push_u32_le(w) }
-            std.sys.Stdio.write_out(bytes)?
+    if args[0] == "wild" {
+        let r = std.rand.seeded(number(args[1]) ?? 1)
+        let who: Vec<(Body, Bits, Genome)> = []
+        while who.len() < 24 {
+            let g = Genome.chance(mut r)
+            for _ in 0..40 { g.gene[CHANGE] = 255; g = g.copied(mut r) }
+            let b = Body.of(g)
+            if b.len < 12 { continue }
+            let has = Bits {}
+            for i in 0..b.len { has.flip(i) }
+            who.push((b, has, g))
         }
-        std.sys.Stdio.eprintln(leaders(s))
+        std.sys.Fs.write_atomic(args[args.len - 1], sheet(who, 6, 320))?
+        return 0
+    }
+    let s = if number(args[0]) is .Some(seed) { world(seed) } else { sanguine.load(VERSION, std.sys.Fs.read(args[0])?)? }
+    for a in args[1..] {
+        if a.ends_with(".ark") { std.sys.Fs.write_atomic(a, ark(s))?; continue }
+        if a.ends_with(".world") { std.sys.Fs.write_atomic(a, sanguine.save(VERSION, s))?; continue }
+        if a.ends_with(".png") {
+            let (who, lines) = commonest(mut s, 24)
+            for l in lines { std.sys.Stdio.eprintln("  ${l}") }
+            std.sys.Fs.write_atomic(a, sheet(who, 6, 320))?
+            continue
+        }
+        for _ in 0..number(a) ?? 0 {
+            s.step { mut s => tick(mut s) }
+            if s.tick % EVERY == 0 { let c = census(mut s); std.sys.Stdio.eprintln(c.line(s)) }
+        }
     }
     0
 }

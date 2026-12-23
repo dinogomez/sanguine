@@ -1,4 +1,4 @@
-/// A cube in which life starts by itself and evolves.
+/// A black cube in which life starts by itself and takes on forms.
 Package {
     name: "primordia"
     entry: "primordia.main"

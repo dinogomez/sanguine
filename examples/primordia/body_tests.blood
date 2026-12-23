@@ -1,0 +1,91 @@
+/// What swims and what does not.
+namespace primordia
+
+/// Limbs all alike and joined to nothing.
+fn plain() -> primordia.Genome {
+    let g = primordia.Genome { gene: [128; 216] }
+    for l in 0..primordia.LIMBS {
+        for (what, v) in [(primordia.COUNT, 0u8), (primordia.NEXT, 255), (primordia.FORK, 255), (primordia.GAP, 0), (primordia.SWING, 0)] { g.gene[l * primordia.LIMB + what] = v }
+    }
+    g.gene[primordia.FULL] = 159
+    g
+}
+
+fn whole(b: primordia.Body) -> primordia.Bits {
+    let has = primordia.Bits {}
+    for i in 0..b.len { has.flip(i) }
+    has
+}
+
+/// A string of ten beads that bends to and fro, with a wave along it if `lag` is not 128.
+fn eel(lag: u8) -> primordia.Genome {
+    let g = plain()
+    for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.COUNT, 150), (primordia.SWING, 200), (primordia.LAG, lag)] { g.gene[what] = v }
+    g
+}
+
+test "a wave along a thread swims along it, and the other way if it runs the other way" {
+    let speed = [0.0f32; 3]
+    for (i, lag) in [(0u64, 80u8), (1, 176), (2, 128)] {
+        let b = primordia.Body.of(eel(lag))
+        assert b.len == 10
+        let s = b.stroke(whole(b))
+        assert s.work > 0.0
+        speed[i] = s.go.z
+    }
+    assert speed[0] * speed[1] < 0.0 && speed[0].abs() > 0.15 && speed[1].abs() > 0.15
+}
+
+test "a limb that can only open and close gets nowhere, and one with something loose behind it does" {
+    // The heart, one stiff joint, and then nothing or six rods without any muscle.
+    for (tail, swims) in [(false, false), (true, true)] {
+        let g = plain()
+        for (what, v) in [(primordia.TISSUE, 32 * primordia.FAT), (primordia.NEXT, 16)] { g.gene[what] = v }
+        for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.SHAPE, 64 * primordia.BOX), (primordia.GIRTH, 10), (primordia.SWING, 200), (primordia.NEXT, if tail { 32u8 } else { 255 })] { g.gene[primordia.LIMB + what] = v }
+        for (what, v) in [(primordia.TISSUE, 32 * primordia.FAT), (primordia.SHAPE, 64 * primordia.BOX), (primordia.GIRTH, 10), (primordia.COUNT, 80)] { g.gene[2 * primordia.LIMB + what] = v }
+        let b = primordia.Body.of(g)
+        assert b.len == if tail { 8 } else { 2 }
+        let s = b.stroke(whole(b))
+        assert s.work > 0.0 && (s.go.len() > 0.02) == swims
+    }
+}
+
+/// The force and the torque of the water on a body that itself goes by `v` and turns by `w` while its limbs
+/// move, one piece after the other, written down as plainly as can be.
+fn water(b: primordia.Body, t: f32, v: sanguine.Vec3, w: sanguine.Vec3) -> (sanguine.Vec3, sanguine.Vec3) {
+    let (force, torque) = (sanguine.Vec3 {}, sanguine.Vec3 {})
+    for i in 0..b.len {
+        let p = b.piece[i]
+        let at = p.now(t.cos(), t.sin())
+        let moves = p.b.scale(t.cos()).sub(p.a.scale(t.sin())).add(v).add(w.cross(at))
+        let size = 0.2 + p.solid().1
+        let way = p.turned(if p.shape == primordia.PLATE { p.flat } else { p.ahead }, t.cos(), t.sin())
+        let along = way.scale(way.dot(moves))
+        let across = moves.sub(along)
+        // How hard it is to push it along its own way, and across it.
+        let (hard, easy) = if p.shape == primordia.PLATE { (1.5 * size, 0.3 * size) } else { (size * (1.0 - 0.85 * (1.0 - p.girth / p.half).max(0.0)), size) }
+        let f = along.scale(-hard).add(across.scale(-easy))
+        force = force.add(f)
+        torque = torque.add(at.cross(f))
+    }
+    // A little is always there against turning, so that a single ball has an answer too.
+    (force, torque.add(w.scale(-0.3)))
+}
+
+test "a body goes and turns just so that no force of the water is left over" {
+    let r = std.rand.seeded(4)
+    let moved: u64 = 0
+    for _ in 0..200 {
+        let g = primordia.Genome.chance(mut r)
+        for _ in 0..30 { g = g.copied(mut r) }
+        let b = primordia.Body.of(g)
+        let t = r.range_f32(0.0, 6.28)
+        let (v, w) = motion(b, whole(b), t)
+        let (force, torque) = water(b, t, v, w)
+        let (idle, twist) = water(b, t, sanguine.Vec3 {}, sanguine.Vec3 {})
+        let size = idle.len() + twist.len()
+        if size > 0.1 { moved += 1 }
+        assert force.len() < 0.002 * size + 1.0e-4 && torque.len() < 0.002 * size + 1.0e-3
+    }
+    assert moved > 10
+}

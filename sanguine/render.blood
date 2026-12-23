@@ -17,9 +17,9 @@ pub struct Camera { pub eye: Vec3 = vec3(0.0, 0.0, 10.0), pub target: Vec3 = Vec
 pub struct Sun { pub from: Vec3 = vec3(0.5, 0.8, 0.6), pub color: Color = Color { r: 1.3, g: 1.22, b: 1.1 } }
 
 /// Light from all around, blending from `below` to `above`. It fills the empty part of a picture
-/// and reaches what the sun does not.
+/// and reaches what the sun does not. `shows` is how much of it fills the empty part: at 0 that is black.
 @derive(Copy, Component)
-pub struct Sky { pub above: Color = Color { r: 0.25, g: 0.42, b: 0.75 }, pub below: Color = Color { r: 0.22, g: 0.2, b: 0.18 } }
+pub struct Sky { pub above: Color = Color { r: 0.25, g: 0.42, b: 0.75 }, pub below: Color = Color { r: 0.22, g: 0.2, b: 0.18 }, pub shows: f32 = 1.0 }
 
 priv struct Draw { mesh: Mesh, pose: Pose, color: Color, who: Entity }
 
@@ -307,7 +307,7 @@ pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.task
 
     let light = sanguine.raster.Light {
         sun: Sun { from: direction(s.sun.from, vec3(0.0, 1.0, 0.0)), color: s.sun.color.tame() },
-        sky: Sky { above: s.sky.above.tame(), below: s.sky.below.tame() },
+        sky: Sky { above: s.sky.above.tame(), below: s.sky.below.tame(), shows: if s.sky.shows > 0.0 { s.sky.shows.min(1.0) } else { 0.0 } },
         ahead: view.ahead.scale(view.focal), right: view.right, up: view.up,
     }
     let tiles = [Tile { rgba: [0; 16384], ids: [0; 4096] } for _ in 0..size.tiles()]

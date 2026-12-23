@@ -1,0 +1,61 @@
+/// The living, their water and nothing else: a world to go on from that is small enough to be sent around.
+/// Everything that follows from the genes is left out and worked out again. What is lost is who descends
+/// from whom, and the order in which things happen, so it goes on alike but not the same; `sanguine.save`
+/// keeps all of it.
+namespace primordia
+
+@derive(sanguine.Component)
+priv struct Ark { tick: u64, soil: Vec<u32>, motes: Vec<Mote>, lives: Vec<Life>, genes: Vec<u8> }
+
+pub fn ark(s: sanguine.Sim<Parts, Cube, Input>) -> Vec<u8> {
+    let a = Ark { tick: s.tick, soil: s.res.water.soil.clone(), motes: s.res.water.motes.clone(), lives: [], genes: [] }
+    s.world.scan(Parts.bits().life) { t, ids =>
+        for k in 0..ids.len() {
+            if !s.res.knows(ids[k]) { continue }
+            a.lives.push(t.life[k])
+            for v in s.res.genome(ids[k].index.to_u64()).gene { a.genes.push(v) }
+        }
+    }
+    sanguine.save(ARK, a)
+}
+
+/// Goes up when what is in an ark changes.
+priv const ARK: u64 = 1001
+
+/// A world made of those bytes. An error if they are not what `ark` writes.
+pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Malformed } {
+    let a: Ark = sanguine.load(ARK, bytes)?
+    let ok = a.soil.len() == SOIL * SOIL * SOIL && a.genes.len() == a.lives.len() * GENES && a.tick < 1 << 31
+    // Far more than there ever is, and far too little for any sum of it to overflow.
+    for v in a.soil { ok = ok && v < 1 << 16 }
+    for m in a.motes { ok = ok && inside(m.at) && m.wide >= 0.0 && m.wide < 10.0 && m.fuel < 1 << 28 && m.bulk < 1 << 16 }
+    for l in a.lives {
+        let q = l.turn
+        for v in [l.diet.light, l.diet.plants, l.diet.animals, l.diet.remains] { ok = ok && v < 1 << 30 }
+        ok = ok && (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.0).abs() < 0.01
+        ok = ok && inside(l.at) && l.phase >= 0.0 && l.phase < 1.0 && l.energy < 1 << 28 && l.matter < 1 << 16 && l.born.to_u64() <= a.tick
+    }
+    // `inside` and these comparisons are false for whatever is not a number.
+    if !ok { fail std.Malformed { at: 0 } }
+    let s = world(0)
+    s.tick = a.tick
+    s.res.water.soil = a.soil
+    s.res.water.motes = a.motes
+    let kinds = Map.new<u32, u32>()
+    for k in 0..a.lives.len() {
+        let (l, g) = (a.lives[k], Genome { gene: [0; 216] })
+        for n in 0..GENES { g.gene[n] = a.genes[k * GENES + n] }
+        let was = l.kind
+        l.kind = kinds.get(was) ?? s.res.kinds.len().to_u32()
+        if l.kind.to_u64() == s.res.kinds.len() {
+            kinds.insert(was, l.kind)
+            s.res.kinds.push(Kind { parent: NOBODY, born: l.born })
+            for v in g.gene { s.res.founders.push(v) }
+        }
+        l.push = sanguine.Vec3 {}
+        l.twist = sanguine.Vec3 {}
+        if !join(mut s, g, l) { fail std.Malformed { at: 0 } }
+    }
+    s.res.water.came = energy(s)
+    s
+}

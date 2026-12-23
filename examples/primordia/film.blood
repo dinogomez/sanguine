@@ -1,33 +1,164 @@
-/// Films worlds that were recorded before:
+/// Films of a world, drawn by the engine: `primordia film SEED|FILE.world WIDTH HEIGHT SHOT...` writes its
+/// pictures to standard output, one after another, 3 bytes for each pixel, and tells about each shot on
+/// standard error. Shots follow one another in the same world:
 ///
-///     primordia film WIDTH HEIGHT HOLD FROM [X Z] < looks | ffmpeg -f rawvideo -pix_fmt rgb24 -s WIDTHxHEIGHT -i - out.mp4
-///
-/// Each look is held for HOLD frames while the camera goes round the cube or, with X and Z, flies low
-/// through that place. FROM is the number of the first frame, which says where the camera is.
+/// - `lapse:TICKS/EVERY`: a picture after every EVERY ticks, going round the cube;
+/// - `slow:TICKS/PICTURES`: that many pictures of every tick, going round the cube;
+/// - `near:TICKS/PICTURES/WAY`: the same beside someone who lives on WAY (see `Life.lives_on`): whoever of
+///   them is largest and quickest. With `/N` after it the Nth of them, of another kind than those before;
+/// - `turn:PICTURES/1`: no picture, but the camera goes on as if it had taken so many, to join films up.
 namespace primordia
 
-/// The input ended in the middle of a look.
-@derive(Copy)
-pub struct Torn { bytes: u64 }
+/// Where the camera is and what it needs to remember.
+priv struct Film { studio: Studio, bodies: Vec<Option<Body>>, whose: Vec<sanguine.Entity>, w: u32, h: u32, shown: u64 }
 
-pub fn film(args: [str]) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Torn } {
-    let n = numbers(args) ?? []
-    if (n.len() != 4 && n.len() != 6) || n[0] == 0 || n[1] == 0 || n[2] == 0 || n[0] > 8192 || n[1] > 8192 || (n.len() == 6 && (n[4] > 127 || n[5] > 127)) {
-        std.sys.Stdio.eprintln("use: primordia film WIDTH HEIGHT HOLD FROM [X Z] < looks > frames")
-        return 2
+priv struct Shot { how: str, ticks: u64, rate: u64, way: u64, place: u64 }
+
+priv fn Shot.of(word: str) -> Option<Shot> {
+    let parts = word.split(":")
+    if parts.len() != 2 { return .None }
+    let numbers: Vec<u64> = []
+    for n in parts[1].split("/") {
+        let .Some(v) = number(n) else { return .None }
+        numbers.push(v)
     }
-    let size = primordia.view.CELLS * 4
-    let frame = n[3]
-    loop {
-        let bytes = std.bytes.Bytes.with_capacity(size)
-        while bytes.len() < size && std.sys.Stdio.read_in_max(mut bytes, size - bytes.len())? > 0 {}
-        if bytes.is_empty() { return 0 }
-        if bytes.len() < size { fail Torn { bytes: bytes.len() } }
-        let look = [std.bytes.load_u32_le(bytes, i * 4) for i in 0..primordia.view.CELLS]
-        for _ in 0..n[2] {
-            let cam = if n.len() == 6 { primordia.view.flight(look, n[4], n[5], frame) } else { primordia.view.orbit(frame) }
-            std.sys.Stdio.write_out(primordia.view.picture(look, 1.0 - look[0].to_f32() / 256.0, cam, n[0], n[1]))?
-            frame += 1
+    let need: u64 = if parts[0] == "near" { 3 } else { 2 }
+    if !(parts[0] == "near" || parts[0] == "slow" || parts[0] == "lapse" || parts[0] == "turn") || numbers.len() < need || numbers[1] == 0 { return .None }
+    .Some(Shot { how: parts[0].clone(), ticks: numbers[0], rate: numbers[1], way: if need == 3 { numbers[2] } else { 0 }, place: if numbers.len() > 3 { numbers[3] } else { 0 } })
+}
+
+pub fn film(mut s: sanguine.Sim<Parts, Cube, Input>, words: [str]) -> bool needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    if words.len < 3 { return false }
+    let (w, h) = (number(words[0]) ?? 0, number(words[1]) ?? 0)
+    let shots: Vec<Shot> = []
+    for word in words[2..] { let .Some(shot) = Shot.of(word) else { return false }; shots.push(shot) }
+    if w == 0 || h == 0 || w > 2048 || h > 2048 { return false }
+    let f = Film { studio: Studio.new(), bodies: [], whose: [], w: w.to_u32(), h: h.to_u32(), shown: 0 }
+    for shot in shots {
+        std.sys.Stdio.eprintln("shot ${shot.how} from tick ${s.tick} picture ${f.shown}")
+        if shot.how == "turn" { f.shown += shot.ticks; continue }
+        if shot.how == "near" { f.near(mut s, shot)?; continue }
+        for t in 0..shot.ticks {
+            if shot.how == "lapse" {
+                step(mut s)
+                if s.tick % shot.rate == 0 { f.around(s, 0.0)? }
+            } else {
+                for k in 0..shot.rate { f.around(s, k.to_f32() / shot.rate.to_f32())? }
+                step(mut s)
+            }
         }
+    }
+    std.sys.Stdio.eprintln("end at tick ${s.tick} picture ${f.shown}")
+    true
+}
+
+priv fn step(mut s: sanguine.Sim<Parts, Cube, Input>) needs { std.sys.Stdio, std.tasks.Tasks } {
+    s.step { mut s => tick(mut s) }
+    if s.tick % 100 == 0 { let c = census(mut s); std.sys.Stdio.eprintln(c.line(s)) }
+}
+
+/// A picture of the whole cube, `part` of a tick after the last, from a place that goes round it.
+priv fn Film.around(mut f: Film, s: sanguine.Sim<Parts, Cube, Input>, part: f32) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let middle = sanguine.Vec3.splat(SIDE * 0.5)
+    let turn = f.shown.to_f32() * 0.0022 + 0.5
+    let far = SIDE * (1.95 + 0.12 * (f.shown.to_f32() * 0.0031).cos())
+    let eye = middle.add(sanguine.vec3(turn.sin() * far, SIDE * (0.32 + 0.12 * (f.shown.to_f32() * 0.0017).sin()), turn.cos() * far))
+    f.show(s, part, sanguine.Camera { eye, target: middle.sub(sanguine.vec3(0.0, 14.0, 0.0)), fov_deg: 41.0 }, sanguine.Entity.none())?
+}
+
+/// The picture with everybody in it.
+priv fn Film.show(mut f: Film, s: sanguine.Sim<Parts, Cube, Input>, part: f32, camera: sanguine.Camera, hero: sanguine.Entity) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    f.studio.scene.clear()
+    f.studio.scene.camera = camera
+    let far = camera.target.sub(camera.eye).len()
+    let clear = if hero.is_none() { far - SIDE * 0.6 } else { far * 1.4 }
+    f.studio.cube(s.res.water, camera.eye, clear)
+    let ahead = camera.target.sub(camera.eye).unit_or(sanguine.vec3(0.0, 0.0, -1.0))
+    s.world.scan(Parts.bits().life) { t, ids =>
+        for k in 0..ids.len() {
+            let i = ids[k].index.to_u64()
+            let l = t.life[k]
+            // Behind the camera, or in front of its lens.
+            let way = l.at.sub(camera.eye)
+            if way.dot(ahead) < -20.0 { continue }
+            let g = s.res.genome(i)
+            while f.bodies.len() <= i { f.bodies.push(.None); f.whose.push(sanguine.Entity.none()) }
+            if f.whose[i] != ids[k] { f.bodies[i] = .Some(Body.of(g)); f.whose[i] = ids[k] }
+            l.swim(g.gene[BEAT], g.gene[FLOAT], part)
+            // Those between the camera and the one it looks at are left out.
+            if ids[k] != hero && !hero.is_none() && l.at.sub(camera.eye).len() < camera.target.sub(camera.eye).len() * 0.55 { continue }
+            // The one it looks at stands out from the crowd.
+            let bright = far_off(l.at, camera.eye, clear) * (if hero.is_none() || ids[k] == hero { 1.0 } else { 0.3 })
+            if f.bodies[i] is .Some(b) { f.studio.body(b, l.has, g, l.at, l.turn, 1.0, l.phase, bright, ids[k]) }
+        }
+    }
+    let fine = f.studio.scene.render(f.w * 2, f.h * 2)
+    let out = Vec.filled(f.w.to_u64() * f.h.to_u64() * 3, 0u8)
+    let row = f.w.to_u64()
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), row * 3) { y: u64, mut part: [u8] => halve(mut part, fine.rgba[y * row * 16..y * row * 16 + row * 16]) }
+    std.sys.Stdio.write_out(out)?
+    f.shown += 1
+}
+
+/// One row out of two that are twice as long: every pixel is the mean of four.
+@inline(never)
+priv fn halve(mut out: [u8], fine: [u8]) requires fine.len * 3 == out.len * 16 {
+    let long = fine.len / 2
+    for x in 0..out.len / 3 {
+        for c in 0u64..3 {
+            let a = x * 8 + c
+            out[x * 3 + c] = ((fine[a].to_u32() + fine[a + 4].to_u32() + fine[long + a].to_u32() + fine[long + a + 4].to_u32() + 2) / 4).to_u8()
+        }
+    }
+}
+
+/// Follows someone.
+priv fn Film.near(mut f: Film, mut s: sanguine.Sim<Parts, Cube, Input>, shot: Shot) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let best: Vec<(i64, u32, u64)> = []
+    s.world.scan(Parts.bits().life) { t, ids =>
+        for k in 0..ids.len() {
+            let l = t.life[k]
+            if l.lives_on() != shot.way { continue }
+            let score = l.sum.pieces.to_f32() * (0.3 + l.pace(s.res.genes[ids[k].index.to_u64() * GENES + BEAT]).min(2.0))
+            best.push((-(score * 1000.0).to_i64(), l.kind, ids[k].bits()))
+        }
+    }
+    best.sort()
+    let kinds: Vec<u32> = []
+    let who = sanguine.Entity.none()
+    for (_, kind, id) in best {
+        if kinds.contains(kind) { continue }
+        kinds.push(kind)
+        who = sanguine.Entity.from_bits(id)
+        if kinds.len() > shot.place { break }
+    }
+    if who.is_none() { std.sys.Stdio.eprintln("nobody lives on that"); return }
+    let (at, size, first) = (sanguine.Vec3 {}, 0.0f32, true)
+    for t in 0..shot.ticks {
+        for k in 0..shot.rate {
+            let part = k.to_f32() / shot.rate.to_f32()
+            // Its middle, and how large it is. Once it is gone the camera stays where it was.
+            let i = who.index.to_u64()
+            if s.res.knows(who) {
+                let l = s.world.get(who, Parts.bits().life) { t, row => t.life[row] } ?? Life {}
+                l.swim(s.res.genes[i * GENES + BEAT], s.res.genes[i * GENES + FLOAT], part)
+                let (low, high) = (sanguine.Vec3.splat(1.0e9), sanguine.Vec3.splat(-1.0e9))
+                for j in 0..l.sum.end.to_u64() {
+                    if !l.has.has(j) { continue }
+                    let n = i * PIECES + j
+                    let p = l.at.add(l.turn.rotate(sanguine.vec3(s.res.c.x[n], s.res.c.y[n], s.res.c.z[n])))
+                    low = low.min(p)
+                    high = high.max(p)
+                }
+                let (mid, long) = (low.add(high).scale(0.5), high.sub(low).len() + 3.0)
+                if first { std.sys.Stdio.eprintln("near ${l.sum.pieces} pieces, kind ${l.kind}, born ${l.born}, pace ${l.pace(s.res.genes[i * GENES + BEAT])}"); at = mid; size = long; first = false }
+                at = at.lerp(mid, 0.12)
+                size = size.lerp(long, 0.03)
+            }
+            let turn = f.shown.to_f32() * 0.006
+            let eye = at.add(sanguine.vec3(turn.sin(), 0.35, turn.cos()).scale(size * 1.6))
+            f.show(s, part, sanguine.Camera { eye, target: at, fov_deg: 34.0 }, who)?
+        }
+        step(mut s)
     }
 }

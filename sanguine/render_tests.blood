@@ -397,6 +397,26 @@ test "a broken color spoils nothing behind it" {
     }
 }
 
+test "a sky can light things without being seen" {
+    let frames: Vec<sanguine.Frame> = []
+    for shows in [1.0f32, 0.5, 0.0, std.f32.NAN, -2.0, 7.0] {
+        let s = sanguine.Scene.new()
+        s.camera = sanguine.Camera { eye: sanguine.vec3(0.0, 0.0, 5.0) }
+        s.sky.shows = shows
+        s.mesh(.Box, sanguine.Pose {}, sanguine.Color { r: 0.5, g: 0.5, b: 0.5 }, sanguine.Entity { index: 1, gen: 1 })
+        frames.push(provide { std.tasks.PoolTasks } { s.render(100, 70) })
+    }
+    for (y, x) in [(0u32, 0u32), (35, 2), (69, 99)] {
+        let at = ((y * 100 + x) * 4).to_u64()
+        for k in at..at + 3 { assert frames[0].rgba[k] > frames[1].rgba[k] && frames[1].rgba[k] > 0 && frames[2].rgba[k] == 0 }
+    }
+    // The box looks the same under each of them.
+    let box = (35 * 100 + 50) * 4u64
+    assert frames[0].entity_at(50, 35).index == 1 && frames[2].rgba[box] > 0 && frames[2].rgba[box] == frames[0].rgba[box]
+    // What makes no sense is brought into range.
+    assert frames[3].hash() == frames[2].hash() && frames[4].hash() == frames[2].hash() && frames[5].hash() == frames[0].hash()
+}
+
 /// Ground, a box on it, a ball on the box, smoke and sparks.
 priv fn small_scene() -> sanguine.Scene {
     let r = std.rand.seeded(1)

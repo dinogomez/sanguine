@@ -378,7 +378,7 @@ pub fn shade(mut c: Canvas, ids: [u32; 4096], batches: [Batch<Triangle>], light:
         let nx = f32s(ray.x) + f32s(right.x) * xs
         let ny = f32s(ray.y) + f32s(right.y) * xs
         let nz = f32s(ray.z) + f32s(right.z) * xs
-        let r = f32s(1.0)
+        let r = f32s(light.sky.shows)
         let g = r
         let b = r
         let here = std.simd.u32x8.load_slice(ids, at)

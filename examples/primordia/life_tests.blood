@@ -1,0 +1,160 @@
+/// What stays true whatever evolves, and what the laws do to one body at a time.
+namespace primordia
+
+/// A light-eater of `n` plates in a row.
+fn frond(n: u8) -> primordia.Genome {
+    let g = plain()
+    g.gene[primordia.TISSUE] = 32 * primordia.LEAF
+    g.gene[primordia.SHAPE] = 64 * primordia.PLATE
+    g.gene[primordia.COUNT] = 16 * (n - 1)
+    g.gene[primordia.GUT] = 0
+    g
+}
+
+/// A grazer: `n` jaws, and behind them four rods that beat so that it swims.
+fn swimmer(n: u8) -> primordia.Genome {
+    let g = plain()
+    for (what, v) in [(primordia.TISSUE, 32 * primordia.MOUTH), (primordia.SHAPE, 64 * primordia.CONE), (primordia.COUNT, 16 * (n - 1)), (primordia.NEXT, 16)] { g.gene[what] = v }
+    for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.SHAPE, 64 * primordia.BOX), (primordia.COUNT, 48), (primordia.GIRTH, 10), (primordia.SWING, 140), (primordia.LAG, 180)] { g.gene[primordia.LIMB + what] = v }
+    g.gene[primordia.GUT] = 64
+    g.gene[primordia.BEAT] = 200
+    g.gene[primordia.PULL + 8 * primordia.MOUTH.to_u64()] = 255
+    g
+}
+
+/// A world with creatures that can live, so that no test has to wait for one.
+fn eden(seed: u64) -> sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input> {
+    let s = primordia.world(seed)
+    let r = std.rand.seeded(seed)
+    let made: u64 = 0
+    while made < 900 {
+        let g = if made % 3 == 0 { swimmer(2) } else { frond(3) }
+        g.gene[primordia.GIFT] = 60
+        // All near each other, so that they meet.
+        let p = sanguine.vec3(r.range_f32(40.0, 90.0), r.range_f32(150.0, 200.0), r.range_f32(40.0, 90.0))
+        if made % 9 == 0 { g.gene[primordia.GUT] = 128 }
+        if primordia.place(mut s, g, p, 6000, mut r) { made += 1 }
+    }
+    s
+}
+
+fn ran(mut s: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>, ticks: u64) needs { std.tasks.Tasks } {
+    for _ in 0..ticks { s.step { mut s => primordia.tick(mut s) } }
+}
+
+test "nothing is made from nothing, and nothing is lost" {
+    provide { std.tasks.PoolTasks } {
+        let s = eden(1)
+        let first = matter(s)
+        assert first == 14 * primordia.SOIL * primordia.SOIL * primordia.SOIL
+        for _ in 0..8 {
+            ran(mut s, 50)
+            assert matter(s) == first
+            assert primordia.energy(s) == s.res.water.came - s.res.water.left
+            assert sound(s)
+        }
+        // It all means little if hardly anything happened.
+        let d = s.res.deaths
+        assert s.res.births > 300 && d.bite > 30 && d.wear > 20 && d.hunger > 30
+    }
+}
+
+test "what is kept about a body and is wrong is noticed" {
+    let s = eden(8)
+    assert sound(s)
+    s.world.each(primordia.Parts.bits().life) { mut t, ids => if ids.len() > 5 { t.life[5].sum.bulk += 1 } }
+    assert !sound(s)
+}
+
+test "the same seed gives the same history on one thread and on many, also from a saved world" {
+    let (a, b) = (eden(5), eden(5))
+    for _ in 0..60 { a.step { mut s => primordia.tick_alone(mut s) } }
+    provide { std.tasks.PoolTasks } { ran(mut b, 30) }
+    let c: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input> = sanguine.load(1, sanguine.save(1, b))?
+    provide { std.tasks.PoolTasks } { ran(mut b, 30); ran(mut c, 30) }
+    assert sanguine.fingerprint(a) == sanguine.fingerprint(b)
+    assert sanguine.fingerprint(a) == sanguine.fingerprint(c)
+    assert sanguine.fingerprint(a) != sanguine.fingerprint(eden(6))
+}
+
+test "a world goes on from an ark, and what is no ark is refused" {
+    let s = eden(3)
+    provide { std.tasks.PoolTasks } { ran(mut s, 80) }
+    let bytes = primordia.ark(s)
+    let back = primordia.from_ark(bytes)?
+    assert sound(back) && back.tick == s.tick
+    assert matter(back) == matter(s) && primordia.energy(back) == primordia.energy(s)
+    provide { std.tasks.PoolTasks } { ran(mut back, 20) }
+    assert sound(back) && matter(back) == matter(s)
+    // Changed bytes with a sum that fits them again, as somebody would who means harm.
+    let r = std.rand.seeded(9)
+    let (refused, taken) = (0u64, 0u64)
+    for _ in 0..600 {
+        let bad = bytes.clone()
+        bad.truncate(bad.len() - 8)
+        // The soil, which any numbers will do for, is most of it and comes first: most changes go behind that.
+        let from = if r.below(8) == 0 { 8 } else { 4 * s.res.water.soil.len() }
+        let place = from + r.below(bad.len() - from - 8)
+        // Eight of 255 in a row put at least one number that is none where a fraction was.
+        if r.below(2) == 0 { for k in 0u64..8 { bad[place + k] = 255 } } else { bad[place] = r.below(256).to_u8() }
+        bad.push_u64_le(std.hash.xxh64(bad, 0))
+        let went = try { let t = primordia.from_ark(bad)?; t.step { mut s => primordia.tick_alone(mut s) }; sound(t) } catch { std.Malformed { .. } => { refused += 1; true } }
+        assert went
+        taken += 1
+    }
+    assert refused > 10 && refused < taken
+}
+
+/// What grazers get within some ticks out of plants whose second limb is of that tissue, how many of them died of
+/// pricks, and how many kinds there are in the end.
+fn grazing(tissue: u8, mutates: bool) -> (u64, u64, u64) {
+    let s = primordia.world(2)
+    s.res.mutates = mutates
+    let r = std.rand.seeded(2)
+    let plant = frond(2)
+    plant.gene[primordia.NEXT] = 16
+    for (what, v) in [(primordia.TISSUE, 32 * tissue + 1), (primordia.SHAPE, 64 * primordia.CONE), (primordia.COUNT, 150), (primordia.REACH, 20)] { plant.gene[primordia.LIMB + what] = v }
+    for k in 0u64..100 {
+        let p = sanguine.vec3(20.0 + (k % 10).to_f32() * 17.0, 190.0, 20.0 + (k / 10).to_f32() * 17.0)
+        assert primordia.place(mut s, plant, p, 60000, mut r)
+    }
+    for _ in 0..60 { s.step { mut s => primordia.tick_alone(mut s) } }
+    let at: Vec<sanguine.Vec3> = []
+    s.world.scan(primordia.Parts.bits().life) { t, _ => for l in t.life { if l.sum.pieces > 5 { at.push(l.at) } } }
+    assert at.len() > 50
+    for p in at { let _ = primordia.place(mut s, swimmer(2), p, 20000, mut r) }
+    for _ in 0..40 { s.step { mut s => primordia.tick_alone(mut s) } }
+    let got: u64 = 0
+    s.world.scan(primordia.Parts.bits().life) { t, _ => for l in t.life { got += l.diet.plants.to_u64() } }
+    (got, s.res.deaths.spine, s.res.kinds.len() - s.res.sparks)
+}
+
+test "shells keep jaws off, spines kill who bites, and without mistakes no kind comes from another" {
+    let (soft, none, still) = grazing(primordia.LEAF, false)
+    let (hard, _, _) = grazing(primordia.SHELL, false)
+    let (_, pricked, _) = grazing(primordia.SPINE, false)
+    assert soft > 0 && hard * 2 < soft && none * 10 < pricked && still == 0
+}
+
+test "an agent lets go of a body of its own, and nonsense does nothing" {
+    let s = primordia.world(9)
+    let g = swimmer(2)
+    s.input.at = sanguine.vec3(std.f32.NAN, -5.0, 1.0e30)
+    s.input.genes = [255u8 for _ in 0..primordia.GENES - 1]
+    s.step { mut s => primordia.tick_alone(mut s) }
+    s.input.genes.push(255)
+    for v in 0..primordia.GENES { s.input.genes[v] = g.gene[v] }
+    for want in 1u64..4 {
+        s.step { mut s => primordia.tick_alone(mut s) }
+        let (mine, near) = (0u64, true)
+        s.world.scan(primordia.Parts.bits().life) { t, ids =>
+            for k in 0..ids.len() {
+                if s.res.genome(ids[k].index.to_u64()).gene != g.gene { continue }
+                mine += 1
+                near = near && t.life[k].at.sub(sanguine.vec3(0.0, 0.0, primordia.SIDE)).len() < 8.0
+            }
+        }
+        assert mine == want && near
+    }
+    assert sound(s)
+}
