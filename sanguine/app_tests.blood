@@ -56,3 +56,12 @@ test "a save whose tick would soon overflow is refused" {
     let at = bind.reader(late)?
     assert (try { let _: sanguine.Sim<Parts, Res, Input> = bind.Pack.unpack(late, mut at)?; false } catch { Malformed { .. } => true })
 }
+
+test "a tick may stand for no time at all or an hour, and the game loads again" {
+    for dt in [0.0f32, 3600.0] {
+        let s = sanguine.Sim.new<Parts, Res, Input>(7)
+        s.dt = dt
+        let back: sanguine.Sim<Parts, Res, Input> = sanguine.load(1, sanguine.save(1, s))?
+        assert back == s
+    }
+}

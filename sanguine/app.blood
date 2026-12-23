@@ -82,7 +82,7 @@ impl<T: bind.Pack + Columns, R: bind.Pack, I: bind.Pack> bind.Pack for Sim<T, R,
         let seed: u64 = bind.Pack.unpack(bytes, mut r)?
         let dt: f32 = bind.Pack.unpack(bytes, mut r)?
         // A tick near the largest number would soon stop the program; 2^48 is 148,000 years of play.
-        if tick >> 48 != 0 || !(dt > 0.0 && dt <= 1.0) { fail Malformed { at: start } }
+        if tick >> 48 != 0 { fail Malformed { at: start } }
         let world: World<T> = bind.Pack.unpack(bytes, mut r)?
         let res: R = bind.Pack.unpack(bytes, mut r)?
         let input: I = bind.Pack.unpack(bytes, mut r)?
