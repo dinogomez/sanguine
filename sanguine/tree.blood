@@ -57,6 +57,8 @@ pub fn Tree.new() -> Tree { Tree {} }
 /// Reads every entity that has `want` and works out the world poses. The order is worked out again
 /// only when entities or parents changed.
 /// `s.res.tree.update(s.world, c.pose) { t, i => (t.pose[i], sanguine.Parent.at(t.parent, i)) }`
+/// To hang things from what physics moves, give the pose the body's place, if this row has one:
+/// `sanguine.Pose { at: if i < t.pos.len() { t.pos[i] } else { t.pose[i].at }, ..t.pose[i] }`
 pub fn Tree.update<T>(mut t: Tree, w: World<T>, want: u64, read: (T, u64) -> (Pose, Entity)) {
     let n: u64 = 0
     let same = true
