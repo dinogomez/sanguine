@@ -24,9 +24,9 @@ replays and `diff` just work. State kept anywhere else breaks all four.
 ## Rules in a tick
 
 ```
-let c = Parts.bits()
+let (c, dt) = (Parts.bits(), s.dt)
 s.world.each(c.pos | c.vel) { mut t, ids =>          // chunks of entities that have both
-    for i in 0..ids.len() { t.pos[i].at = t.pos[i].at.add_scaled(t.vel[i].by, s.dt) }
+    for i in 0..ids.len() { t.pos[i].at = t.pos[i].at.add_scaled(t.vel[i].by, dt) }
 }
 ```
 
