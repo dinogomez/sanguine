@@ -8,8 +8,9 @@ priv const SIXTIETH: f32 = 0.016666668
 ///     pub fn tick(mut s: sanguine.Sim<Parts, Pong, Input>) needs { std.tasks.Tasks } { .. }
 ///
 /// so equal sims stay equal forever, a clone is a snapshot, and `fingerprint` tells two apart.
-/// `needs { std.tasks.Tasks }` lets a rule use every core. The compiler refuses a clock, a file
-/// or a socket unless its signature admits to one.
+/// `needs { std.tasks.Tasks }` lets a rule use every core. The compiler refuses a file, a socket or
+/// `std.sys.Clock` unless its signature admits to one. It does not refuse `std.perf.now_ns`: keep
+/// that out of rules yourself.
 pub struct Sim<T, R, I> {
     /// Ticks run so far.
     pub tick: u64 = 0,

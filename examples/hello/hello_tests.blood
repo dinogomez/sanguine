@@ -53,3 +53,16 @@ test "the exit status tells a script what happened" {
         assert over.0 == 2 && over.1.split("\n").len() == 2
     }
 }
+
+/// `caps: []` lets the timers and thread numbers of `std.perf` pass, and a tick that read one would
+/// differ from run to run.
+test "the engine never uses std.perf" {
+    provide { std.sys.SystemFs } {
+        for dir in ["sanguine", "sanguine/agent"] {
+            for f in std.sys.Fs.list(dir)? {
+                if !f.name.ends_with(".blood") { continue }
+                for line in std.sys.Fs.read_text("$dir/${f.name}")?.lines() { assert line.trim().starts_with("//") || !line.contains("std.perf") }
+            }
+        }
+    }
+}

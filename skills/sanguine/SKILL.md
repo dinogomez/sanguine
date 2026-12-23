@@ -97,5 +97,6 @@ test saves half way, plays both on and compares fingerprints. Also run with `BLO
 - **The ball stops bouncing, a stack sinks, a body is ignored**: `Body` and `Physics` say what the limits
   are, and `bodies.refused()` names bodies left out for a NaN or an impossible size.
 - **A load is refused**: a type changed since the save. Saves do not migrate.
-- **Different hashes on two runs**: state outside the `Sim`, or something that depends on a clock.
+- **Different hashes on two runs**: state outside the `Sim`, or a clock: the compiler lets
+  `std.perf.now_ns` pass.
 - **Slow**: `blood build` already optimizes. `AGENTS.md` says what costs time in a hot loop.

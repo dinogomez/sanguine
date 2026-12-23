@@ -4,9 +4,9 @@ A headless game engine in [Blood](https://blood-lang.org), made to be driven by 
 an ECS, fixed-step time, physics, particles, a software renderer and a JSON-lines protocol to play,
 inspect, save and look at a running game. No window, no GPU, no audio.
 
-The engine package declares `caps: []`: the compiler proves that it cannot touch files, sockets,
-processes, the clock or entropy. The same seed and inputs give the same game, bit for bit, on any
-number of threads.
+The engine package declares `caps: []`: the compiler refuses to give it files, sockets, processes, the
+system's clock or entropy. It does let the timers in `std.perf` pass, so a test checks that the engine
+leaves them alone. The same seed and inputs give the same game, bit for bit, on any number of threads.
 
 **Not for production.** Blood itself is an early pre-alpha and says so. Sanguine has been tested on
 x86-64 Linux only.
