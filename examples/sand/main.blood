@@ -8,6 +8,7 @@
 namespace sand
 
 /// The cells hold `found` grains when `grains` were let in.
+@derive(Copy)
 pub struct Lost { grains: u64, found: u64 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost } {
@@ -21,13 +22,12 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
     provide { std.tasks.PoolTasks } {
         let s = Sand.new(side, side, side)
         let plan = sand.pour.Plan.for_box(s, n[1])
-        let steps: u64 = 0
         let shots: u64 = 0
         let filming: u64 = 0
         let began = std.perf.now_ns()
         let left = n[6]
         while left > 0 {
-            if steps % n[5] == 0 {
+            if s.ticks() % n[5] == 0 {
                 let t = std.perf.now_ns()
                 let turn = shots.to_f32() * 0.0028 - 0.95
                 let cam = sand.view.Camera {
@@ -39,7 +39,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Lost
             }
             if plan.pour(mut s) == 0 { left -= 1 }
             s.step()
-            steps += 1
+            let steps = s.ticks()
             if steps % 250 == 0 || left == 0 {
                 let found = s.count()
                 if found != s.grains { fail Lost { grains: s.grains, found } }

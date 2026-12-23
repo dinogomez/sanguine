@@ -32,7 +32,7 @@ pub fn Sim.new<T: Columns, R: Default, I: Default>(seed: u64) -> Sim<T, R, I> {
 }
 
 /// Advances one tick by your rules: `s.step(tick)`.
-pub fn Sim.step<T, R, I>(mut s: Sim<T, R, I>, rules: |mut Sim<T, R, I>| -> () from {}) needs { std.tasks.Tasks } {
+pub fn Sim.step<T, R, I>(mut s: Sim<T, R, I>, rules: |mut Sim<T, R, I>| -> () from {}) {
     rules(mut s)
     s.tick += 1
 }

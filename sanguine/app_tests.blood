@@ -4,9 +4,9 @@ namespace sanguine.app_tests
 pub struct Pos { pub x: f32 = 0.0 }
 @derive(sanguine.Table, sanguine.Component)
 pub struct Parts { pub pos: Vec<Pos> = [] }
-@derive(Default, sanguine.Component)
+@derive(Copy, Default, sanguine.Component)
 pub struct Res { pub score: u32 = 0 }
-@derive(Default, sanguine.Component)
+@derive(Copy, Default, sanguine.Component)
 pub struct Input { pub push: f32 = 0.0 }
 
 priv fn setup(mut s: sanguine.Sim<Parts, Res, Input>) {
