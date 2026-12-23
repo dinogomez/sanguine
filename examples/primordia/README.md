@@ -31,12 +31,12 @@ There is no plant, no predator and no fitness in the code. There is this:
   creature's taste. Light has a colour, so have hot springs, the dead and the living. What we call a plant is
   a creature whose taste is the colour of light.
 - **Colour is flavour.** What makes you taste like nothing to one neighbour makes you food for another.
-- **Oxygen.** Living on light sets it free. The iron in the rocks takes it all for a long time; after that it
+- **Oxygen.** Living on light sets it free. The iron in the sea takes it all at first; after that it
   stays, and only with it is it worth while to eat others.
 - **Children are copies with mistakes.** A genome is a body plan of up to 21 cells (mouth, muscle, shell,
   eye, fat), two colours and a temperament. Now and then a gene changes, or a limb is doubled or lost.
 - **Life starts by chance.** Where much loose matter lies about in the sea, random genomes come together. Most
-  die at once. When life has used the matter up, this stops by itself.
+  die at once. When life has used the matter up, this becomes rare by itself.
 - **The ground does not hold still.** Continents rise and sink, springs open and cool, and now and then a rock
   falls from the sky and its dust hides the sun.
 

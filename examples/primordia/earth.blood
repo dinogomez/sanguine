@@ -48,7 +48,7 @@ pub struct Earth {
     pub ground: Vec<u8> = [],
     pub soil: Vec<u32> = [],
     pub heat: Vec<u8> = [],
-    /// Cells with remains, some of them already gone.
+    /// Cells with remains, some of them already gone and a few of them twice, which then rot faster.
     pub dead: Vec<u32> = [],
     /// By entity index: who that is, and its taste, for those who look out for it.
     pub tags: Vec<Tag> = [],
@@ -191,7 +191,8 @@ pub fn Earth.weather(mut e: Earth, tick: u64) {
     if e.dust > 0 && tick % 16 == 0 { e.dust -= 1 }
 }
 
-/// Turns remains into loose matter.
+/// Turns remains into loose matter. The energy left in them is lost without burning, and only that leaves
+/// oxygen in the air: whatever burns takes back what the light set free.
 pub fn Earth.bury(mut e: Earth, v: u64) {
     e.left += e.clear(v).to_u64()
     e.soil[v % LAYER] += 1

@@ -61,7 +61,7 @@ pub struct Colour { pub r: u8 = 0, pub g: u8 = 0, pub b: u8 = 0 }
 
 @derive(Copy, sanguine.Component)
 pub struct Genome {
-    /// The first cell is the heart. `len` of the rest are in use.
+    /// The first cell is the heart. `len` cells are in use, the heart among them.
     pub plan: Plan,
     pub len: u8,
     /// What it is made of, for whoever would eat it.

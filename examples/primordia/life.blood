@@ -184,7 +184,7 @@ priv const SLOW: u32 = 4
 pub fn name_of(id: sanguine.Entity) -> u32 { (id.index + 1) * BODY }
 
 /// Where much loose matter has gathered in the sea, some of it comes together by chance now and then.
-/// Most of what does cannot live. Once life has used the matter up, this stops by itself.
+/// Most of what does cannot live. Once life has used the matter up, this becomes rare by itself.
 priv fn spark(mut s: sanguine.Sim<Parts, Cube, Input>, mut r: std.rand.Rng) {
     let v = cell(1 + r.below(SIDE - 2), 1 + r.below(SEA - 1), 1 + r.below(SIDE - 2))
     let there = s.res.earth.soil[v % LAYER].to_u64()
