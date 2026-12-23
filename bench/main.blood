@@ -1,6 +1,7 @@
 namespace bench
 
-/// One workload on repeat, for a profiler: `blood build bench.main --symbols`.
+/// One workload on repeat, for a profiler (`blood build bench.main --symbols`), then the renderer's
+/// times, which `blood bench` cannot take because they need threads.
 pub fn main() -> u8 needs { std.sys.Stdio } {
     let c = Parts.bits()
     let w = sanguine.World.new<Parts>()
@@ -10,5 +11,6 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
         for e in ids { let _ = w.remove(e, c.b) }
     }
     std.sys.Stdio.eprintln("${sanguine.fingerprint(w)}")
+    provide { std.tasks.PoolTasks } { time_pictures() }
     0
 }

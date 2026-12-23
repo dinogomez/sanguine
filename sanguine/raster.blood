@@ -1,0 +1,453 @@
+/// The renderer's kernels: triangles and soft discs on tiles of 64 x 64 pixels. `Scene.render`
+/// runs them; they are not for use by hand.
+///
+/// Positions are snapped to 1/256 pixel and coverage is decided in integers, so two triangles that
+/// share an edge light each pixel along it exactly once. Each pixel first keeps only which triangle
+/// is nearest and is lit once afterwards.
+namespace sanguine.raster
+
+pub const TILE: u64 = 64
+/// Nothing closer to the eye than this is drawn. There is no far limit.
+pub const NEAR: f64 = 0.05
+/// Triangles are clipped to this many pixels from the top left corner, which keeps edges in `i32`.
+const REACH: f64 = 8192.0
+
+/// A picture's size in pixels.
+@derive(Copy)
+pub struct Size { pub width: u64, pub height: u64 }
+
+/// Tiles in one row of tiles.
+pub fn Size.across(s: Size) -> u64 { (s.width + TILE - 1) / TILE }
+
+pub fn Size.tiles(s: Size) -> u64 { s.across() * ((s.height + TILE - 1) / TILE) }
+
+/// A triangle corner before the division by distance: it lands `x / w` pixels right of the middle
+/// of the picture and `y / w` above it, `w` in front of the eye.
+@derive(Copy)
+pub struct Corner { pub x: f64, pub y: f64, pub w: f64, pub normal: sanguine.Vec3 }
+
+/// The pixels something may touch, both ends included.
+@derive(Copy)
+pub struct Bounds { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+
+/// `c + a*x + b*y` is at least 0 for the pixels (x, y) on the inside.
+@derive(Copy)
+priv struct Edge { a: i32, b: i32, c: i64 }
+
+/// A value that changes evenly over the picture: `c` at the triangle's first corner.
+@derive(Copy)
+priv struct Plane { c: f32, x: f32, y: f32 }
+
+/// A triangle ready to draw. Everything it interpolates is already divided by distance.
+pub struct Triangle {
+    pub draw: u32,
+    pub color: sanguine.Color,
+    priv edges: [Edge; 3],
+    /// The first corner, in pixel centres.
+    priv x: f32,
+    priv y: f32,
+    /// 1 / distance: larger is nearer.
+    priv depth: Plane,
+    priv normal: [Plane; 3],
+}
+
+/// A soft disc on the picture. `color.a` is how much it hides what is behind it.
+@derive(Copy)
+pub struct Disc { pub x: f32, pub y: f32, pub radius: f32, pub depth: f32, pub color: sanguine.Color }
+
+/// What one job prepared, in drawing order. Tile `k` is touched by the items
+/// `refs[starts[k]..starts[k + 1]]`.
+pub struct Batch<T> {
+    pub items: Vec<T> = [],
+    pub bounds: Vec<Bounds> = [],
+    pub refs: Vec<u32> = [],
+    pub starts: Vec<u32> = [],
+}
+
+/// Sorts the items into tiles.
+pub fn Batch.bin<T>(mut b: Batch<T>, size: Size) {
+    let across = size.across().to_i32()
+    // Counted two places up, so that filling leaves every start where it belongs.
+    b.starts = Vec.filled(size.tiles() + 2, 0u32)
+    for r in b.bounds {
+        for y in r.top / 64..r.bottom / 64 + 1 {
+            for x in r.left / 64..r.right / 64 + 1 { b.starts[(y * across + x + 2).to_u64()] += 1 }
+        }
+    }
+    for k in 2..b.starts.len() { b.starts[k] += b.starts[k - 1] }
+    b.refs = Vec.filled(b.starts[size.tiles() + 1].to_u64(), 0u32)
+    for i in 0..b.bounds.len() {
+        let r = b.bounds[i]
+        for y in r.top / 64..r.bottom / 64 + 1 {
+            for x in r.left / 64..r.right / 64 + 1 {
+                let k = (y * across + x + 1).to_u64()
+                b.refs[b.starts[k].to_u64()] = i.to_u32()
+                b.starts[k] += 1
+            }
+        }
+    }
+}
+
+/// Clips a triangle to what can be drawn and adds what is left. Its front is where the corners
+/// run counterclockwise; the back is not drawn. Corners that are not finite drop the triangle.
+pub fn add_triangle(mut out: Batch<Triangle>, size: Size, draw: u32, color: sanguine.Color, a: Corner, b: Corner, c: Corner) {
+    let w = size.width.to_f64() * 0.5
+    let h = size.height.to_f64() * 0.5
+    if outside(a, w, h) & outside(b, w, h) & outside(c, w, h) != 0 { return }
+    if outside(a, REACH - w, REACH - h) | outside(b, REACH - w, REACH - h) | outside(c, REACH - w, REACH - h) == 0 {
+        set_up(mut out, size, draw, color, a, b, c)
+        return
+    }
+    let p = [[0.0f64; 6]; 10]
+    p[0] = widen(a)
+    p[1] = widen(b)
+    p[2] = widen(c)
+    let n: u64 = 3
+    let gw = REACH - w
+    let gh = REACH - h
+    let planes: [[f64; 4]; 5] = [
+        [0.0, 0.0, 1.0, NEAR], [-1.0, 0.0, gw, 0.0], [1.0, 0.0, gw, 0.0], [0.0, -1.0, gh, 0.0], [0.0, 1.0, gh, 0.0],
+    ]
+    for plane in planes { n = cut(mut p, n, plane) }
+    for i in 2..n { set_up(mut out, size, draw, color, narrow(p[0]), narrow(p[i - 1]), narrow(p[i])) }
+}
+
+/// Adds a disc unless none of it shows or it is not all numbers.
+pub fn add_disc(mut out: Batch<Disc>, size: Size, d: Disc) {
+    let bounds = Bounds {
+        left: std.num.max((d.x - d.radius - 0.5).ceil().to_i32(), 0),
+        top: std.num.max((d.y - d.radius - 0.5).ceil().to_i32(), 0),
+        right: std.num.min((d.x + d.radius - 0.5).floor().to_i32(), size.width.to_i32() - 1),
+        bottom: std.num.min((d.y + d.radius - 0.5).floor().to_i32(), size.height.to_i32() - 1),
+    }
+    if bounds.left > bounds.right || bounds.top > bounds.bottom || !sanguine.vec3(d.x, d.y, d.radius).is_finite() { return }
+    out.bounds.push(bounds)
+    out.items.push(d)
+}
+
+/// One bit for each side of the view `p` lies beyond: near, right, left, top, bottom. A corner
+/// that is not a number is beyond them all.
+@inline
+priv fn outside(p: Corner, w: f64, h: f64) -> u32 {
+    let m: u32 = 0
+    if !(p.w >= NEAR) { m |= 1 }
+    if !(p.x <= w * p.w) { m |= 2 }
+    if !(-p.x <= w * p.w) { m |= 4 }
+    if !(p.y <= h * p.w) { m |= 8 }
+    if !(-p.y <= h * p.w) { m |= 16 }
+    m
+}
+
+priv fn widen(p: Corner) -> [f64; 6] {
+    [p.x, p.y, p.w, p.normal.x.to_f64(), p.normal.y.to_f64(), p.normal.z.to_f64()]
+}
+
+priv fn narrow(p: [f64; 6]) -> Corner {
+    Corner { x: p[0], y: p[1], w: p[2], normal: sanguine.vec3(p[3].to_f32(), p[4].to_f32(), p[5].to_f32()) }
+}
+
+/// Keeps the part of the polygon `p[0..n]` where `a*x + b*y + c*w >= d`, and returns its size.
+/// A new corner is always measured from the inside end of its edge, so two triangles that share
+/// the edge cut it at the same point.
+priv fn cut(mut p: [[f64; 6]; 10], n: u64, plane: [f64; 4]) -> u64 {
+    let from = p
+    let kept: u64 = 0
+    for i in 0..n {
+        // Five cuts leave at most 8 corners, unless rounding of huge coordinates bent the polygon.
+        if kept + 2 > 10 { return 0 }
+        let s = from[i]
+        let t = from[if i + 1 == n { 0 } else { i + 1 }]
+        let ds = plane[0] * s[0] + plane[1] * s[1] + plane[2] * s[2] - plane[3]
+        let dt = plane[0] * t[0] + plane[1] * t[1] + plane[2] * t[2] - plane[3]
+        if ds >= 0.0 {
+            p[kept] = s
+            kept += 1
+        }
+        if (ds >= 0.0) != (dt >= 0.0) {
+            p[kept] = if ds >= 0.0 { between(s, t, ds / (ds - dt)) } else { between(t, s, dt / (dt - ds)) }
+            kept += 1
+        }
+    }
+    kept
+}
+
+priv fn between(a: [f64; 6], b: [f64; 6], t: f64) -> [f64; 6] {
+    let out = a
+    for i in 0..6 { out[i] = a[i] + (b[i] - a[i]) * t }
+    out
+}
+
+@inline
+priv fn on_grid(p: f64) -> bool { p >= -REACH - 8.0 && p <= REACH + 8.0 }
+
+/// To 1/256 pixel, the nearest.
+@inline
+priv fn snap(p: f64) -> i32 { (p * 256.0 + 0.5).floor().to_i32() }
+
+@inline
+priv fn least(v: [i32; 3]) -> i32 { std.num.min(v[0], std.num.min(v[1], v[2])) }
+
+@inline
+priv fn most(v: [i32; 3]) -> i32 { std.num.max(v[0], std.num.max(v[1], v[2])) }
+
+/// The edge from `a` to `b`, for pixel centres. A centre exactly on the line is inside only for a
+/// top or left edge, so of two triangles that share it one takes the pixel.
+@inline
+priv fn edge(ax: i32, ay: i32, bx: i32, by: i32) -> Edge {
+    let a = ay - by
+    let b = bx - ax
+    let c = ax.to_i64() * by.to_i64() - ay.to_i64() * bx.to_i64()
+    let shy: i64 = if a > 0 || (a == 0 && b > 0) { 0 } else { 1 }
+    // Steps between pixels are multiples of 256, so the shift loses nothing.
+    Edge { a, b, c: (c + 128 * (a.to_i64() + b.to_i64()) - shy) >> 8 }
+}
+
+/// Takes corners inside the clip planes. Anything else, which only broken input leads to, fails
+/// the grid check and is dropped.
+priv fn set_up(mut out: Batch<Triangle>, size: Size, draw: u32, color: sanguine.Color, a: Corner, back: Corner, front: Corner) {
+    // Down is positive on the picture, which turns counterclockwise around: take the last two
+    // corners in the other order.
+    let corners = [a, front, back]
+    let w = size.width.to_f64() * 0.5
+    let h = size.height.to_f64() * 0.5
+    let q = [(1.0 / a.w).to_f32(), (1.0 / front.w).to_f32(), (1.0 / back.w).to_f32()]
+    let xs = [0i32; 3]
+    let ys = [0i32; 3]
+    for i in 0..3 {
+        let x = corners[i].x / corners[i].w + w
+        let y = h - corners[i].y / corners[i].w
+        if !(on_grid(x) && on_grid(y)) { return }
+        xs[i] = snap(x)
+        ys[i] = snap(y)
+    }
+    let x1 = xs[1] - xs[0]
+    let y1 = ys[1] - ys[0]
+    let x2 = xs[2] - xs[0]
+    let y2 = ys[2] - ys[0]
+    let area = x1.to_i64() * y2.to_i64() - y1.to_i64() * x2.to_i64()
+    if area <= 0 { return }
+    let bounds = Bounds {
+        left: std.num.max((least(xs) + 127) >> 8, 0),
+        top: std.num.max((least(ys) + 127) >> 8, 0),
+        right: std.num.min((most(xs) - 128) >> 8, size.width.to_i32() - 1),
+        bottom: std.num.min((most(ys) - 128) >> 8, size.height.to_i32() - 1),
+    }
+    if bounds.left > bounds.right || bounds.top > bounds.bottom { return }
+    let k: f32 = 1.0 / 256.0
+    let s = Slopes {
+        x1: x1.to_f32() * k, y1: y1.to_f32() * k, x2: x2.to_f32() * k, y2: y2.to_f32() * k,
+        inverse: 65536.0 / area.to_f32(),
+    }
+    let na = a.normal.scale(q[0])
+    let nb = front.normal.scale(q[1])
+    let nc = back.normal.scale(q[2])
+    out.bounds.push(bounds)
+    out.items.push(Triangle {
+        draw, color,
+        edges: [edge(xs[1], ys[1], xs[2], ys[2]), edge(xs[2], ys[2], xs[0], ys[0]), edge(xs[0], ys[0], xs[1], ys[1])],
+        x: xs[0].to_f32() * k - 0.5, y: ys[0].to_f32() * k - 0.5,
+        depth: s.plane(q[0], q[1], q[2]),
+        normal: [s.plane(na.x, nb.x, nc.x), s.plane(na.y, nb.y, nc.y), s.plane(na.z, nb.z, nc.z)],
+    })
+}
+
+/// The second and third corner from the first, and 1 / area.
+@derive(Copy)
+priv struct Slopes { x1: f32, y1: f32, x2: f32, y2: f32, inverse: f32 }
+
+/// The plane through a value at each corner.
+@inline
+priv fn Slopes.plane(s: Slopes, a: f32, b: f32, c: f32) -> Plane {
+    let d1 = b - a
+    let d2 = c - a
+    Plane { c: a, x: (d1 * s.y2 - d2 * s.y1) * s.inverse, y: (d2 * s.x1 - d1 * s.x2) * s.inverse }
+}
+
+@inline
+priv fn f32s(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+@inline
+priv fn i32s(x: i32) -> simd<i32, 8> { std.simd.i32x8.splat(x) }
+
+@inline
+priv fn pick(m: simd<bool, 8>, a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.select(m, a, b) }
+
+/// `x`, `x + 1`, .. `x + 7`.
+@inline
+priv fn steps(x: i32) -> simd<f32, 8> {
+    f32s(x.to_f32()) + std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+}
+
+@inline
+priv fn Plane.row(p: Plane, dx: simd<f32, 8>, dy: f32) -> simd<f32, 8> { f32s(p.c + p.y * dy) + f32s(p.x) * dx }
+
+/// An edge as seen from a tile's corner. If the whole tile is inside it is all zeros, and
+/// otherwise its values fit `i32` across the tile. `.None` when the whole tile is outside.
+@inline @overflow(trap)
+priv fn Edge.on_tile(e: Edge, x: i32, y: i32) -> Option<Edge> {
+    let c = e.c + e.a.to_i64() * x.to_i64() + e.b.to_i64() * y.to_i64()
+    let da = e.a.to_i64() * 63
+    let db = e.b.to_i64() * 63
+    if c + std.num.max(da, 0) + std.num.max(db, 0) < 0 { return .None }
+    if c + std.num.min(da, 0) + std.num.min(db, 0) >= 0 { return .Some(Edge { a: 0, b: 0, c: 0 }) }
+    .Some(Edge { a: e.a, b: e.b, c })
+}
+
+/// Keeps `t` wherever it is nearer than what the tile at pixel (`left`, `top`) holds, under the
+/// name `id`. At equal depth the first one drawn stays.
+@inline(never) @overflow(wrap)
+pub fn cover(mut depth: [f32; 4096], mut ids: [u32; 4096], t: Triangle, bounds: Bounds, id: u32, left: i32, top: i32) {
+    let .Some(e0) = t.edges[0].on_tile(left, top) else { return }
+    let .Some(e1) = t.edges[1].on_tile(left, top) else { return }
+    let .Some(e2) = t.edges[2].on_tile(left, top) else { return }
+    let x0 = std.num.max(bounds.left - left, 0) & ~7
+    let x1 = std.num.min(bounds.right - left, 63)
+    let y0 = std.num.max(bounds.top - top, 0)
+    let y1 = std.num.min(bounds.bottom - top, 63)
+    let ramp = std.simd.i32x8.from_array([0, 1, 2, 3, 4, 5, 6, 7]) + i32s(x0)
+    let r0 = ramp * i32s(e0.a) + i32s(e0.c.to_i32())
+    let r1 = ramp * i32s(e1.a) + i32s(e1.c.to_i32())
+    let r2 = ramp * i32s(e2.a) + i32s(e2.c.to_i32())
+    let name = std.simd.u32x8.splat(id)
+    let y = y0
+    while y <= y1 {
+        let w0 = r0 + i32s(e0.b * y)
+        let w1 = r1 + i32s(e1.b * y)
+        let w2 = r2 + i32s(e2.b * y)
+        let x = x0
+        while x <= x1 {
+            // The mask changes nothing; it shows that eight lanes fit.
+            let at = (y * 64 + x).to_u64() & 4088
+            let z = t.depth.row(steps(left + x) - f32s(t.x), (top + y).to_f32() - t.y)
+            let old = std.simd.f32x8.load_slice(depth, at)
+            let nearer = ((w0 | w1 | w2) >= i32s(0)) & (z > old)
+            pick(nearer, z, old).store_slice(mut depth, at)
+            std.simd.u32x8.select(nearer, name, std.simd.u32x8.load_slice(ids, at)).store_slice(mut ids, at)
+            w0 = w0 + i32s(e0.a * 8)
+            w1 = w1 + i32s(e1.a * 8)
+            w2 = w2 + i32s(e2.a * 8)
+            x += 8
+        }
+        y += 1
+    }
+}
+
+/// The light in a scene, and the direction each pixel looks in: `ahead` through the middle of the
+/// picture, and one pixel right and up from there.
+pub struct Light { pub sun: sanguine.Sun, pub sky: sanguine.Sky, pub ahead: sanguine.Vec3, pub right: sanguine.Vec3, pub up: sanguine.Vec3 }
+
+/// A tile while it is drawn: 1 / distance, and linear light.
+@repr(C) @align(64)
+pub struct Canvas { pub depth: [f32; 4096] = [0.0; 4096], pub r: [f32; 4096] = [0.0; 4096], pub g: [f32; 4096] = [0.0; 4096], pub b: [f32; 4096] = [0.0; 4096] }
+
+/// Most triangles one batch may hold: 512, each clipped into at most 8. Triangle `i` of batch `b`
+/// goes by `b * BATCH_SPAN + i + 1` in a tile's ids, and 0 is the sky.
+pub const BATCH_SPAN: u32 = 4096
+
+/// Lights each pixel once: sun and sky on what `cover` left there, or the sky itself.
+@inline(never)
+pub fn shade(mut c: Canvas, ids: [u32; 4096], batches: [Batch<Triangle>], light: Light, size: Size, left: i32, top: i32) {
+    let right = light.right
+    let sun = light.sun
+    let above = light.sky.above
+    let below = light.sky.below
+    let corner = light.ahead.add_scaled(right, 0.5 - size.width.to_f32() * 0.5)
+    for i in 0..512u64 {
+        let at = i * 8
+        let xs = steps(left + (at & 63).to_i32())
+        let y = (top + (at >> 6).to_i32()).to_f32()
+        let ray = corner.add_scaled(light.up, size.height.to_f32() * 0.5 - 0.5 - y)
+        // Until something covers a pixel it faces where its ray goes, and shows the sky there.
+        let nx = f32s(ray.x) + f32s(right.x) * xs
+        let ny = f32s(ray.y) + f32s(right.y) * xs
+        let nz = f32s(ray.z) + f32s(right.z) * xs
+        let r = f32s(1.0)
+        let g = r
+        let b = r
+        let here = std.simd.u32x8.load_slice(ids, at)
+        let solid = here != std.simd.u32x8.splat(0)
+        let todo = solid.bitmask()
+        while todo != 0 {
+            let id = here.lane(todo.trailing_zeros().to_u64())
+            let t = batches[((id - 1) / BATCH_SPAN).to_u64()].items[((id - 1) % BATCH_SPAN).to_u64()]
+            let m = here == std.simd.u32x8.splat(id)
+            let dx = xs - f32s(t.x)
+            let dy = y - t.y
+            nx = pick(m, t.normal[0].row(dx, dy), nx)
+            ny = pick(m, t.normal[1].row(dx, dy), ny)
+            nz = pick(m, t.normal[2].row(dx, dy), nz)
+            r = pick(m, f32s(t.color.r), r)
+            g = pick(m, f32s(t.color.g), g)
+            b = pick(m, f32s(t.color.b), b)
+            todo &= ~m.bitmask()
+        }
+        let shorten = f32s(1.0) / (nx * nx + ny * ny + nz * nz).sqrt()
+        let facing = (nx * f32s(sun.from.x) + ny * f32s(sun.from.y) + nz * f32s(sun.from.z)) * shorten
+        let direct = pick(solid & (facing > f32s(0.0)), facing, f32s(0.0))
+        let high = ny * shorten * f32s(0.5) + f32s(0.5)
+        high = pick(high >= f32s(0.0), high, f32s(0.0))
+        (r * (f32s(sun.color.r) * direct + f32s(below.r) + f32s(above.r - below.r) * high)).store_slice(mut c.r, at)
+        (g * (f32s(sun.color.g) * direct + f32s(below.g) + f32s(above.g - below.g) * high)).store_slice(mut c.g, at)
+        (b * (f32s(sun.color.b) * direct + f32s(below.b) + f32s(above.b - below.b) * high)).store_slice(mut c.b, at)
+    }
+}
+
+/// Blends a disc over what is farther away. Its strength falls smoothly from 1 in the middle to 0
+/// at the rim.
+@inline(never) @overflow(wrap)
+pub fn blend(mut c: Canvas, d: Disc, bounds: Bounds, left: i32, top: i32) {
+    let x0 = std.num.max(bounds.left - left, 0) & ~7
+    let x1 = std.num.min(bounds.right - left, 63)
+    let y0 = std.num.max(bounds.top - top, 0)
+    let y1 = std.num.min(bounds.bottom - top, 63)
+    let one = f32s(1.0)
+    let y = y0
+    while y <= y1 {
+        let dy = (top + y).to_f32() + 0.5 - d.y
+        let x = x0
+        while x <= x1 {
+            let at = (y * 64 + x).to_u64() & 4088
+            let dx = steps(left + x) + f32s(0.5 - d.x)
+            let f = one - (dx * dx + f32s(dy * dy)) * f32s(1.0 / (d.radius * d.radius))
+            let seen = (f > f32s(0.0)) & (f32s(d.depth) > std.simd.f32x8.load_slice(c.depth, at))
+            let glow = pick(seen, f * f, f32s(0.0))
+            let through = one - glow * f32s(d.color.a)
+            (std.simd.f32x8.load_slice(c.r, at) * through + f32s(d.color.r) * glow).store_slice(mut c.r, at)
+            (std.simd.f32x8.load_slice(c.g, at) * through + f32s(d.color.g) * glow).store_slice(mut c.g, at)
+            (std.simd.f32x8.load_slice(c.b, at) * through + f32s(d.color.b) * glow).store_slice(mut c.b, at)
+            x += 8
+        }
+        y += 1
+    }
+}
+
+/// Linear light to an sRGB byte: 0.6 of it through Narkowicz's fit of the ACES film curve, which
+/// rolls bright light off instead of clipping it, then the sRGB curve from square roots alone,
+/// within a quarter of a step.
+@inline
+priv fn develop(light: simd<f32, 8>) -> simd<u32, 8> {
+    let v = pick(light > f32s(0.0), light, f32s(0.0))
+    let film = (v * (f32s(0.9036) * v + f32s(0.018))) / (v * (f32s(0.8748) * v + f32s(0.354)) + f32s(0.14))
+    let c = pick(film < f32s(1.0), film, f32s(1.0))
+    let s1 = c.sqrt()
+    let s2 = s1.sqrt()
+    let s3 = s2.sqrt()
+    let bent = f32s(0.662002687) * s1 + f32s(0.684122060) * s2 - f32s(0.323583601) * s3 - f32s(0.0225411470) * c
+    let s = pick(c < f32s(0.0031308), c * f32s(12.92), bent)
+    // Adding 1.5 * 2^23 leaves the nearest whole number in the low bits.
+    let a = (s * f32s(255.0) + f32s(12582912.0)).to_array()
+    std.simd.u32x8.from_array([a[0].to_bits(), a[1].to_bits(), a[2].to_bits(), a[3].to_bits(), a[4].to_bits(), a[5].to_bits(), a[6].to_bits(), a[7].to_bits()]) & std.simd.u32x8.splat(255)
+}
+
+/// The finished tile, four bytes per pixel: red, green, blue and a full alpha.
+@inline(never)
+pub fn finish(mut out: [u8; 16384], c: Canvas) {
+    for i in 0..512u64 {
+        let at = i * 8
+        let r = develop(std.simd.f32x8.load_slice(c.r, at))
+        let g = develop(std.simd.f32x8.load_slice(c.g, at))
+        let b = develop(std.simd.f32x8.load_slice(c.b, at))
+        let rgba = r | (g << std.simd.u32x8.splat(8)) | (b << std.simd.u32x8.splat(16)) | std.simd.u32x8.splat(0xFF00_0000)
+        std.simd.u32x8.store(rgba, mut out, at * 4)
+    }
+}

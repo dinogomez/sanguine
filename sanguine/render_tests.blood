@@ -1,0 +1,486 @@
+/// The renderer against slow and obvious models of the same picture, in `f64`.
+namespace sanguine.render_tests
+
+@derive(Copy)
+priv struct D3 { x: f64, y: f64, z: f64 }
+
+priv fn d3(v: sanguine.Vec3) -> D3 { D3 { x: v.x.to_f64(), y: v.y.to_f64(), z: v.z.to_f64() } }
+priv fn D3.add(a: D3, b: D3, s: f64) -> D3 { D3 { x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s } }
+priv fn D3.dot(a: D3, b: D3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+priv fn D3.cross(a: D3, b: D3) -> D3 { D3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+priv fn D3.unit(a: D3) -> D3 { D3 { x: 0.0, y: 0.0, z: 0.0 }.add(a, 1.0 / a.dot(a).sqrt()) }
+
+/// `v` turned by the unit rotation `q`, or turned back.
+priv fn D3.turned(v: D3, q: sanguine.Quat, back: bool) -> D3 {
+    let u = D3 { x: q.x.to_f64(), y: q.y.to_f64(), z: q.z.to_f64() }
+    let w = if back { -q.w.to_f64() } else { q.w.to_f64() }
+    D3 { x: 0.0, y: 0.0, z: 0.0 }.add(u, 2.0 * u.dot(v)).add(v, w * w - u.dot(u)).add(u.cross(v), 2.0 * w)
+}
+
+/// One pixel to the right, one up, and from the eye to the middle of the picture.
+priv struct Rays { right: D3, up: D3, middle: D3, focal: f64, width: f64, height: f64 }
+
+priv fn Rays.of(c: sanguine.Camera, width: u32, height: u32) -> Rays {
+    let ahead = d3(c.target).add(d3(c.eye), -1.0).unit()
+    let right = ahead.cross(d3(c.up)).unit()
+    let focal = height.to_f64() * 0.5 / (c.fov_deg.to_f64() * 3.141592653589793 / 360.0).tan()
+    Rays { right, up: right.cross(ahead), middle: D3 { x: 0.0, y: 0.0, z: 0.0 }.add(ahead, focal), focal, width: width.to_f64(), height: height.to_f64() }
+}
+
+/// Through pixel (x, y), whose own middle is half a pixel further.
+priv fn Rays.at(r: Rays, x: f64, y: f64) -> D3 { r.middle.add(r.right, x + 0.5 - r.width * 0.5).add(r.up, r.height * 0.5 - y - 0.5) }
+
+priv fn draw_vec(mut r: std.rand.Rng, reach: f32) -> sanguine.Vec3 {
+    sanguine.vec3(r.range_f32(-reach, reach), r.range_f32(-reach, reach), r.range_f32(-reach, reach))
+}
+
+priv fn draw_turn(mut r: std.rand.Rng) -> sanguine.Quat {
+    sanguine.Quat { x: r.range_f32(-1.0, 1.0), y: r.range_f32(-1.0, 1.0), z: r.range_f32(-1.0, 1.0), w: r.range_f32(-1.0, 1.0) }.normalize()
+}
+
+/// Away from zero, either way round.
+priv fn draw_scale(mut r: std.rand.Rng) -> f32 { r.range_f32(0.6, 1.6) * (if r.below(2) == 0 { 1.0 } else { -1.0 }) }
+
+priv fn draw_camera(mut r: std.rand.Rng) -> sanguine.Camera {
+    sanguine.Camera { eye: draw_vec(mut r, 6.0), target: draw_vec(mut r, 1.0), up: draw_vec(mut r, 1.0), fov_deg: r.range_f32(20.0, 120.0) }
+}
+
+/// A triangle as seen from the eye. A ray is inside when all three `sides` say so.
+priv struct Seen { sides: [D3; 3], volume: f64, who: u32 }
+
+/// What a ray meets first, or 0. `.None` when it passes too close to an edge, or meets two things
+/// too close together, to be sure of the answer after rounding to 1/256 pixel.
+priv fn first_hit(seen: [Seen], rays: Rays, x: f64, y: f64) -> Option<u32> {
+    let ray = rays.at(x, y)
+    let nearest: f64 = 1e30
+    let next: f64 = 1e30
+    let who: u32 = 0
+    for t in seen {
+        // The margin is the distance in pixels to the nearest side, positive inside. Fronts give
+        // negative products.
+        let sum: f64 = 0.0
+        let margin: f64 = 1e30
+        for side in t.sides {
+            let e = side.dot(ray)
+            let steep = (side.dot(rays.right) * side.dot(rays.right) + side.dot(rays.up) * side.dot(rays.up)).sqrt()
+            margin = margin.min(-e / steep)
+            sum += e
+        }
+        if margin < -0.02 { continue }
+        let far = t.volume / sum * rays.focal
+        if far < 0.0 { continue }
+        if margin < 0.02 || (far - 0.05).abs() < 0.001 { return .None }
+        if far < 0.05 { continue }
+        if far < nearest {
+            next = nearest
+            nearest = far
+            who = t.who
+        } else {
+            next = next.min(far)
+        }
+    }
+    if who != 0 && next < nearest * 1.001 { .None } else { .Some(who) }
+}
+
+test "every pixel shows what a ray through it meets first" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    s.camera = draw_camera(mut r)
+    let rays = Rays.of(s.camera, 150, 90)
+    let eye = d3(s.camera.eye)
+    let seen: Vec<Seen> = []
+    for who in 1..=25u32 {
+        let points = [draw_vec(mut r, 1.0), draw_vec(mut r, 1.0), draw_vec(mut r, 1.0), draw_vec(mut r, 1.0)]
+        let corners = [0u32, 1, 2, 3, 2, 1, 0, 2, 1, 3, 1, 0]
+        // Some reach past the eye.
+        let at = if who % 8 == 0 { s.camera.eye.add(draw_vec(mut r, 0.7)) } else { draw_vec(mut r, 5.0) }
+        let turn = draw_turn(mut r)
+        // Three times as long, which must not matter.
+        let long = turn.then_after(sanguine.Quat { w: 3.0 })
+        let pose = sanguine.Pose { at, turn: long, scale: sanguine.vec3(draw_scale(mut r), draw_scale(mut r), draw_scale(mut r)) }
+        s.mesh(s.add_mesh(points, corners, who % 2 == 0)?, pose, sanguine.Color {}, sanguine.Entity { index: who, gen: 1 })
+        let from_eye = [d3(p.mul(pose.scale)).turned(turn, false).add(d3(pose.at), 1.0).add(eye, -1.0) for p in points]
+        let mirrored = pose.scale.x * pose.scale.y * pose.scale.z < 0.0
+        for t in 0..corners.len() / 3 {
+            let a = from_eye[corners[t * 3].to_u64()]
+            let b = from_eye[corners[t * 3 + (if mirrored { 2 } else { 1 })].to_u64()]
+            let c = from_eye[corners[t * 3 + (if mirrored { 1 } else { 2 })].to_u64()]
+            seen.push(Seen { sides: [a.cross(b), b.cross(c), c.cross(a)], volume: a.dot(b.cross(c)), who })
+        }
+    }
+    let frame = provide { std.tasks.PoolTasks } { s.render(150, 90) }
+    let sure: u64 = 0
+    for y in 0..90u32 {
+        for x in 0..150u32 {
+            let .Some(who) = first_hit(seen, rays, x.to_f64(), y.to_f64()) else { continue }
+            sure += 1
+            assert frame.entity_at(x, y).index == who
+        }
+    }
+    assert sure > 150 * 90 * 3 / 4
+}
+
+/// The byte the renderer should make of an amount of light, by the textbook formulas.
+priv fn expected_byte(light: f64) -> f64 {
+    let v = light * 0.6
+    let film = (v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14)).min(1.0)
+    255.0 * (if film < 0.0031308 { film * 12.92 } else { 1.055 * film.pow(1.0 / 2.4) - 0.055 })
+}
+
+/// Whether pixel (x, y) has the light `r`, `g`, `b` to within `slack` steps.
+priv fn has_light(f: sanguine.Frame, x: u32, y: u32, light: [f64; 3], slack: f64) -> bool {
+    let at = ((y * f.width + x) * 4).to_u64()
+    for k in 0..3 { if (f.rgba[at + k].to_f64() - expected_byte(light[k])).abs() > slack { return false } } else { true }
+}
+
+priv fn channels(c: sanguine.Color) -> [f64; 3] { [c.r.to_f64(), c.g.to_f64(), c.b.to_f64()] }
+
+/// The light a surface of this color gives back where it faces along `n`.
+priv fn lit(s: sanguine.Scene, color: sanguine.Color, n: D3) -> [f64; 3] {
+    let out = channels(color)
+    let direct = n.dot(d3(s.sun.from).unit()).max(0.0)
+    for k in 0..3u64 {
+        let below = channels(s.sky.below)[k]
+        out[k] *= channels(s.sun.color)[k] * direct + below + (channels(s.sky.above)[k] - below) * (n.y * 0.5 + 0.5)
+    }
+    out
+}
+
+test "a stretched ball has the light of a true ellipsoid" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    // Close up it is made of more triangles, so its outline must be truer.
+    let close_up = r.below(2) == 0
+    s.camera = sanguine.Camera { eye: draw_vec(mut r, 1.0).unit_or(sanguine.vec3(1.0, 0.0, 0.0)).scale(6.0), up: draw_vec(mut r, 1.0), fov_deg: if close_up { 14.0 } else { 40.0 } }
+    s.sun.from = draw_vec(mut r, 3.0)
+    let pose = sanguine.Pose { at: draw_vec(mut r, 0.5), turn: draw_turn(mut r), scale: sanguine.vec3(draw_scale(mut r), draw_scale(mut r), draw_scale(mut r)) }
+    let color = sanguine.rgb(0.9, 0.5, 0.1)
+    s.mesh(.Sphere, pose, color, sanguine.Entity { index: 7, gen: 1 })
+    let frame = provide { std.tasks.PoolTasks } { s.render(300, 200) }
+    let rays = Rays.of(s.camera, 300, 200)
+    let size = d3(pose.scale)
+    let eye = d3(s.camera.eye.sub(pose.at)).turned(pose.turn, true)
+    let from = D3 { x: eye.x / size.x, y: eye.y / size.y, z: eye.z / size.z }
+    let hits: u64 = 0
+    let close: u64 = 0
+    for y in 0..200u32 {
+        for x in 0..300u32 {
+            // In the ball's own space it is round again.
+            let ray = rays.at(x.to_f64(), y.to_f64()).turned(pose.turn, true)
+            let to = D3 { x: ray.x / size.x, y: ray.y / size.y, z: ray.z / size.z }.unit()
+            let ahead = -from.dot(to)
+            let miss = from.dot(from) - ahead * ahead
+            let drawn = !frame.entity_at(x, y).is_none()
+            if miss > 1.01 { assert !drawn }
+            if miss > (if close_up { 0.98 } else { 0.9 }) { continue }
+            assert drawn
+            let p = from.add(to, ahead - (1.0 - miss).sqrt())
+            let n = D3 { x: p.x / size.x, y: p.y / size.y, z: p.z / size.z }.unit().turned(pose.turn, false)
+            // The ball is made of facets, which shows most where it turns away from the sun.
+            assert has_light(frame, x, y, lit(s, color, n), 40.0)
+            hits += 1
+            if has_light(frame, x, y, lit(s, color, n), 2.0) { close += 1 }
+        }
+    }
+    assert hits > 500 && close > hits * 3 / 4
+}
+
+test "a mesh of your own is lit by its faces or, if smooth, by the average over shared points" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let smooth = r.below(2) == 0
+    let s = sanguine.Scene.new()
+    s.sun.from = sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), 1.0)
+    // A tent of five sides, seen from above its tip.
+    let points: Vec<sanguine.Vec3> = [sanguine.vec3(r.range_f32(-0.5, 0.5), r.range_f32(-0.5, 0.5), r.range_f32(0.5, 2.0))]
+    let corners: Vec<u32> = []
+    for i in 0..5u32 {
+        let (y, x) = (i.to_f32() * 1.2566371).sin_cos()
+        points.push(sanguine.vec3(x, y, 0.0).scale(r.range_f32(2.0, 4.0)))
+        corners.append_copy([0, i + 1, (i + 1) % 5 + 1])
+    }
+    let nothing = D3 { x: 0.0, y: 0.0, z: 0.0 }
+    let shared = [nothing; 6]
+    for i in 0..15u64 {
+        let first = i / 3 * 3
+        let tip = d3(points[0])
+        let across = d3(points[corners[first + 1].to_u64()]).add(tip, -1.0).cross(d3(points[corners[first + 2].to_u64()]).add(tip, -1.0))
+        shared[corners[i].to_u64()] = shared[corners[i].to_u64()].add(across, 1.0)
+    }
+    let color = sanguine.rgb(0.9, 0.5, 0.1)
+    s.mesh(s.add_mesh(points, corners, smooth)?, sanguine.Pose {}, color, sanguine.Entity.none())
+    let frame = provide { std.tasks.PoolTasks } { s.render(120, 90) }
+    let rays = Rays.of(s.camera, 120, 90)
+    let hits: u64 = 0
+    for i in 0..5u64 * 120 * 90 {
+        let (x, y) = ((i % 120).to_u32(), (i / 120 % 90).to_u32())
+        let ids: [u64; 3] = [0, i / 10800 + 1, (i / 10800 + 1) % 5 + 1]
+        let (a, b, c) = (d3(points[ids[0]].sub(s.camera.eye)), d3(points[ids[1]].sub(s.camera.eye)), d3(points[ids[2]].sub(s.camera.eye)))
+        // How much of each corner the ray meets.
+        let ray = rays.at(x.to_f64(), y.to_f64())
+        let parts = [ray.dot(b.cross(c)), ray.dot(c.cross(a)), ray.dot(a.cross(b))]
+        if parts[0].max(parts[1]).max(parts[2]) > 0.01 * (parts[0] + parts[1] + parts[2]) { continue }
+        hits += 1
+        let n = if smooth {
+            nothing.add(shared[ids[0]].unit(), -parts[0]).add(shared[ids[1]].unit(), -parts[1]).add(shared[ids[2]].unit(), -parts[2])
+        } else {
+            b.add(a, -1.0).cross(c.add(a, -1.0))
+        }
+        assert has_light(frame, x, y, lit(s, color, n.unit()), 1.5)
+    }
+    assert hits > 400
+}
+
+test "a soft disc fades as its formula says" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    s.camera = draw_camera(mut r)
+    let dark = sanguine.rgb(0.0, 0.0, 0.0)
+    s.sky = sanguine.Sky { above: dark, below: dark }
+    let rays = Rays.of(s.camera, 100, 80)
+    let color = sanguine.rgb(r.range_f32(0.0, 3.0), r.range_f32(0.0, 1.0), 0.01)
+    let ray = rays.at(r.range_f64(0.0, 100.0), r.range_f64(0.0, 80.0)).unit()
+    let at = d3(s.camera.eye).add(ray, r.range_f64(2.0, 9.0))
+    let radius = r.range_f32(0.03, 1.0)
+    s.splat(sanguine.vec3(at.x.to_f32(), at.y.to_f32(), at.z.to_f32()), radius, color)
+    let frame = provide { std.tasks.PoolTasks } { s.render(100, 80) }
+    // Its middle and its width on the picture.
+    let v = at.add(d3(s.camera.eye), -1.0)
+    let k = rays.focal * rays.focal / v.dot(rays.middle)
+    let cx = v.dot(rays.right) * k + 50.0
+    let cy = 40.0 - v.dot(rays.up) * k
+    // Below one pixel it stays that wide and gets fainter.
+    let true_radius = radius.to_f64() * k
+    let share = true_radius.min(1.0) * true_radius.min(1.0)
+    for y in 0..80u32 {
+        for x in 0..100u32 {
+            let dx = x.to_f64() + 0.5 - cx
+            let dy = y.to_f64() + 0.5 - cy
+            let f = (1.0 - (dx * dx + dy * dy) / (true_radius.max(1.0) * true_radius.max(1.0))).max(0.0)
+            let glow = f * f * share
+            assert has_light(frame, x, y, [color.r.to_f64() * glow, color.g.to_f64() * glow, color.b.to_f64() * glow], 1.0)
+        }
+    }
+}
+
+test "near smoke hides far smoke in whatever order they were added" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    // No two equally far: those blend in the order they were added.
+    let puffs = [(sanguine.vec3(r.range_f32(-3.0, 3.0), r.range_f32(-3.0, 3.0), i.to_f32() * 0.002 - 3.0), sanguine.Color { r: r.unit_f32(), g: r.unit_f32(), b: r.unit_f32(), a: r.unit_f32() }) for i in 0..3000u32]
+    let hashes: Vec<u64> = []
+    for _ in 0..2 {
+        let s = sanguine.Scene.new()
+        for (at, color) in puffs { s.splat(at, 0.4, color) }
+        s.splat(sanguine.vec3(0.0, 0.0, 9.0), 3.0, sanguine.rgb(0.0, 0.0, 0.7))
+        s.splat(sanguine.vec3(0.0, 0.0, 9.0), 3.0, sanguine.rgb(0.0, 0.7, 0.0))
+        s.splat(sanguine.vec3(0.0, 0.0, 8.0), 3.0, sanguine.rgb(0.7, 0.0, 0.0))
+        s.mesh(.Box, sanguine.Pose { at: sanguine.vec3(0.0, 0.0, 6.0) }, sanguine.rgb(0.0, 0.0, 0.7), sanguine.Entity.none())
+        let frame = provide { std.tasks.PoolTasks } { s.render(200, 150) }
+        let middle: u64 = (75 * 200 + 100) * 4
+        assert frame.rgba[middle] < 10 && frame.rgba[middle + 1] > 180 && frame.rgba[middle + 2] < 10
+        hashes.push(frame.hash())
+        r.shuffle(mut puffs)
+    }
+    assert hashes[0] == hashes[1]
+}
+
+test "nothing shows through a solid thing in front" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    let wall = sanguine.Pose { at: sanguine.vec3(0.0, 0.0, 7.0), scale: sanguine.vec3(9.0, 9.0, 0.5) }
+    s.mesh(.Box, wall, sanguine.Color {}, sanguine.Entity { index: 1, gen: 1 })
+    let before = provide { std.tasks.PoolTasks } { s.render(130, 70) }
+    // The same wall again, and everything behind it. The first one drawn stays.
+    s.mesh(.Box, wall, sanguine.rgb(1.0, 0.0, 0.0), sanguine.Entity { index: 2, gen: 1 })
+    for _ in 0..300 {
+        s.splat(draw_vec(mut r, 6.0), 0.5, sanguine.Color { a: r.unit_f32() })
+        s.mesh(.Sphere, sanguine.Pose { at: draw_vec(mut r, 4.0) }, sanguine.Color {}, sanguine.Entity { index: 3, gen: 1 })
+    }
+    let after = provide { std.tasks.PoolTasks } { s.render(130, 70) }
+    assert after.hash() == before.hash() && after.entity_at(65, 35).index == 1
+}
+
+test "a narrow picture is the middle of a wide one" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    s.camera = draw_camera(mut r)
+    // What reaches in from the side with one corner must not be left out.
+    for index in 1..=300u32 {
+        let mesh: sanguine.Mesh = match r.below(3) { 0 => .Box, 1 => .Sphere, _ => .Plane }
+        let pose = sanguine.Pose { at: draw_vec(mut r, 12.0), turn: draw_turn(mut r), scale: sanguine.Vec3.splat(draw_scale(mut r)) }
+        s.mesh(mesh, pose, sanguine.Color {}, sanguine.Entity { index, gen: 1 })
+    }
+    let (narrow, wide) = provide { std.tasks.PoolTasks } { (s.render(70, 90), s.render(200, 90)) }
+    for y in 0..90u32 { for x in 0..70u32 { assert narrow.entity_at(x, y) == wide.entity_at(x + 65, y) } }
+}
+
+test "a floor of separate tiles has no hole" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    let eye = sanguine.vec3(r.range_f32(-40.0, 40.0), 4.0, r.range_f32(-40.0, 40.0))
+    s.camera = sanguine.Camera { eye, target: sanguine.vec3(eye.x + r.range_f32(-1.0, 1.0), 0.0, eye.z + r.range_f32(-1.0, 1.0)) }
+    for i in 0..6400u32 {
+        let at = sanguine.vec3((eye.x * 4.0).floor() * 0.25 + (i % 80).to_f32() * 0.25 - 10.0, 0.0, (eye.z * 4.0).floor() * 0.25 + (i / 80).to_f32() * 0.25 - 10.0)
+        s.mesh(.Plane, sanguine.Pose { at, scale: sanguine.Vec3.splat(0.125) }, sanguine.Color {}, sanguine.Entity { index: 1, gen: 1 })
+    }
+    let frame = provide { std.tasks.PoolTasks } { s.render(640, 480) }
+    for y in 0..480u32 { for x in 0..640u32 { assert frame.entity_at(x, y).index == 1 } }
+}
+
+/// Any bits at all, with the awkward values often.
+priv fn wild(mut r: std.rand.Rng) -> f32 {
+    match r.below(8) {
+        0 => std.f32.from_bits(r.next().to_u32()),
+        1 => std.f32.INFINITY,
+        2 => std.f32.NAN,
+        3 => 0.0,
+        4 => -1e30,
+        _ => r.range_f32(-9.0, 9.0),
+    }
+}
+
+priv fn wild_vec(mut r: std.rand.Rng) -> sanguine.Vec3 { sanguine.vec3(wild(mut r), wild(mut r), wild(mut r)) }
+
+priv fn wild_color(mut r: std.rand.Rng) -> sanguine.Color { sanguine.Color { r: wild(mut r), g: wild(mut r), b: wild(mut r), a: wild(mut r) } }
+
+priv fn wild_mesh(mut r: std.rand.Rng) -> sanguine.Mesh {
+    match r.below(4) { 0 => .Box, 1 => .Sphere, 2 => .Plane, _ => .Custom(r.next().to_u32() >> (r.below(32)).to_u32()) }
+}
+
+test "no scene can stop the renderer" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for _ in 0..8 {
+        let s = sanguine.Scene.new()
+        s.camera = if r.below(2) == 0 { draw_camera(mut r) } else { sanguine.Camera { eye: wild_vec(mut r), target: wild_vec(mut r), up: wild_vec(mut r), fov_deg: wild(mut r) } }
+        s.sun = sanguine.Sun { from: wild_vec(mut r), color: wild_color(mut r) }
+        s.sky = sanguine.Sky { above: wild_color(mut r), below: wild_color(mut r) }
+        let _ = try s.add_mesh([sanguine.vec3(1e30, r.range_f32(-9.0, 9.0), 0.0), draw_vec(mut r, 9.0), draw_vec(mut r, 9.0)], [0, 1, 2, 2, 1, 0], true)
+        for _ in 0..400 {
+            let turn = sanguine.Quat { x: wild(mut r), y: wild(mut r), z: wild(mut r), w: wild(mut r) }
+            s.mesh(wild_mesh(mut r), sanguine.Pose { at: wild_vec(mut r), turn, scale: wild_vec(mut r) }, wild_color(mut r), sanguine.Entity.from_bits(r.next()))
+            s.splat(wild_vec(mut r), wild(mut r), wild_color(mut r))
+        }
+        let frame = provide { std.tasks.PoolTasks } { s.render(r.below(150).to_u32(), r.below(150).to_u32()) }
+        assert frame.rgba.len() == (frame.width * frame.height * 4).to_u64() && frame.width > 0 && frame.height > 0
+        for y in 0..frame.height + 1 { for x in 0..frame.width + 1 { let _ = frame.entity_at(x, y) } }
+    }
+}
+
+test "what is not a number does not touch the rest of the picture" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let s = sanguine.Scene.new()
+    s.mesh(.Box, sanguine.Pose { turn: draw_turn(mut r), scale: sanguine.vec3(3.0, 1.0, 2.0) }, sanguine.Color {}, sanguine.Entity { index: 1, gen: 1 })
+    s.splat(sanguine.vec3(2.0, 2.0, 2.0), 1.0, sanguine.Color {})
+    let before = provide { std.tasks.PoolTasks } { s.render(120, 80) }
+    for _ in 0..500 {
+        let at = wild_vec(mut r)
+        let bad = if r.below(2) == 0 { std.f32.NAN } else { std.f32.INFINITY }
+        match r.below(3) { 0 => { at.x = bad }, 1 => { at.y = bad }, _ => { at.z = bad } }
+        s.mesh(wild_mesh(mut r), sanguine.Pose { at, turn: draw_turn(mut r), scale: draw_vec(mut r, 2.0) }, wild_color(mut r), sanguine.Entity { index: 2, gen: 1 })
+        s.splat(at, r.range_f32(0.0, 2.0), wild_color(mut r))
+        s.splat(draw_vec(mut r, 1.0), bad, wild_color(mut r))
+    }
+    assert (provide { std.tasks.PoolTasks } { s.render(120, 80) }).hash() == before.hash()
+}
+
+test "a broken color spoils nothing behind it" {
+    for (bad, light, hides) in [(std.f32.NAN, 0.0f32, 0.0f32), (-3.0, 0.0, 0.0), (std.f32.INFINITY, 1e6, 1.0)] {
+        let hashes: Vec<u64> = []
+        for (x, a) in [(bad, bad), (light, hides)] {
+            let s = sanguine.Scene.new()
+            s.sun.color.r = x
+            s.sky.above.g = x
+            s.mesh(.Box, sanguine.Pose {}, sanguine.Color { r: 0.5, g: x, b: 0.5 }, sanguine.Entity.none())
+            s.splat(sanguine.vec3(0.0, 0.0, 3.0), 2.0, sanguine.Color { r: 0.1, g: 0.1, b: x, a })
+            hashes.push((provide { std.tasks.PoolTasks } { s.render(100, 70) }).hash())
+        }
+        assert hashes[0] == hashes[1]
+    }
+}
+
+/// Ground, a box on it, a ball on the box, smoke and sparks.
+priv fn small_scene() -> sanguine.Scene {
+    let r = std.rand.seeded(1)
+    let s = sanguine.Scene.new()
+    s.camera = sanguine.Camera { eye: sanguine.vec3(2.0, 2.4, 4.2), target: sanguine.vec3(0.1, 1.1, 0.0), fov_deg: 45.0 }
+    s.mesh(.Plane, sanguine.Pose { scale: sanguine.vec3(60.0, 1.0, 60.0) }, sanguine.rgb(0.4, 0.5, 0.35), sanguine.Entity.none())
+    let turn = sanguine.Quat.about(sanguine.vec3(0.0, 1.0, 0.0), 0.5)
+    s.mesh(.Box, sanguine.Pose { at: sanguine.vec3(-0.7, 0.5, 0.0), turn, scale: sanguine.vec3(1.0, 0.5, 0.7) }, sanguine.rgb(0.8, 0.3, 0.2), sanguine.Entity { index: 1, gen: 1 })
+    s.mesh(.Sphere, sanguine.Pose { at: sanguine.vec3(-0.7, 1.7, 0.0), scale: sanguine.Vec3.splat(0.7) }, sanguine.rgb(0.2, 0.4, 0.8), sanguine.Entity { index: 2, gen: 1 })
+    for i in 0..300 {
+        let at = sanguine.vec3(1.6 + r.range_f32(-0.4, 0.4), r.range_f32(0.0, 2.0), r.range_f32(-0.4, 0.4))
+        s.splat(at, 0.12, sanguine.Color { r: 1.0, g: 0.5, b: 0.2, a: if i % 2 == 0 { 0.0 } else { 0.8 } })
+    }
+    s
+}
+
+test "the picture is the one that was looked at and found right" {
+    let frame = provide { std.tasks.PoolTasks } { small_scene().render(256, 144) }
+    let rows = [
+        "................................",
+        "................................",
+        "..........ooooo.................",
+        "..........oooooo................",
+        "..........oooooo................",
+        "...........oooo##...............",
+        "........#########...............",
+        "........#########...............",
+        "........#########...............",
+        "........#####...................",
+        "................................",
+        "................................",
+    ]
+    for y in 0..12u32 {
+        let row = ""
+        for x in 0..32u32 { row.push(match frame.entity_at(x * 8 + 4, y * 12 + 6).index { 0 => ".", 1 => "#", _ => "o" }) }
+        assert row == rows[y.to_u64()]
+    }
+    // Every bit of color. After a wanted change, look at `frame.png()` before writing down its hash.
+    assert frame.hash() == 13499927810258041890
+}
+
+test "threads and their timing change nothing" {
+    let s = small_scene()
+    let one = provide { std.tasks.Tasks.Deterministic } { s.render(500, 300) }
+    for _ in 0..5 { assert (provide { std.tasks.PoolTasks } { s.render(500, 300) }).hash() == one.hash() }
+}
+
+test "a cleared scene keeps its camera, lights and meshes, and nothing else" {
+    let s = small_scene()
+    let mesh = s.add_mesh([sanguine.vec3(0.0, 0.0, 0.0), sanguine.vec3(2.0, 0.0, 0.0), sanguine.vec3(0.0, 2.0, 0.0)], [0, 1, 2], false)?
+    s.clear()
+    let empty = sanguine.Scene.new()
+    empty.camera = s.camera
+    provide { std.tasks.PoolTasks } {
+        assert s.render(90, 60).hash() == empty.render(90, 60).hash()
+        s.mesh(mesh, sanguine.Pose {}, sanguine.Color {}, sanguine.Entity { index: 5, gen: 1 })
+        assert s.render(90, 60).entity_at(45, 30).index == 5
+    }
+}
+
+test "sizes are brought into range" {
+    provide { std.tasks.PoolTasks } {
+        let s = small_scene()
+        let least = s.render(0, 0)
+        assert least.width == 1 && least.height == 1 && least.rgba.len() == 4
+        let most = s.render(5000, 3)
+        assert most.width == sanguine.MAX_SIDE && most.height == 3 && most.entity_at(5000, 1).is_none()
+    }
+}
+
+test "a mesh with a missing or endless point is refused" {
+    let points = [sanguine.vec3(0.0, 0.0, 0.0), sanguine.vec3(1.0, 0.0, 0.0), sanguine.vec3(0.0, 1.0, 0.0), sanguine.vec3(std.f32.INFINITY, 0.0, 0.0)]
+    let s = sanguine.Scene.new()
+    for (corners, triangle) in [([0u32, 1, 2, 0, 1, 4], 1u64), ([0, 1, 2, 2, 1, 3], 1), ([0, 1, 2, 2, 1, 0xFFFF_FFFF], 1)] {
+        let got = try { let _ = s.add_mesh(points, corners, true)?; 99 } catch { sanguine.BadMesh { triangle } => triangle }
+        assert got == triangle
+    }
+    let got = try { let _ = s.add_mesh(points, [0, 1, 2, 2], true)?; 99 } catch { sanguine.BadMesh { triangle } => triangle }
+    assert got == 1
+}
+
+test "a png decodes to the same picture" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let frame = provide { std.tasks.PoolTasks } { small_scene().render(1 + r.below(200).to_u32(), 1 + r.below(120).to_u32()) }
+    let back = image.decode(frame.png(), image.Caps.default())?
+    assert back.w == frame.width && back.h == frame.height && back.pixels == frame.rgba
+}

@@ -1,27 +1,320 @@
+/// A software renderer, so that a game without a window can still be looked at. The same scene
+/// gives the same bytes on any number of threads.
+///
+/// Right-handed, y up: with the default camera, x runs right and z comes towards you.
 namespace sanguine
 
-/// Where a picture is taken from.
+/// The widest and highest picture `Scene.render` makes.
+pub const MAX_SIDE: u32 = 4096
+
+/// Where a picture is taken from. `fov_deg` is the angle from its bottom edge to its top edge, kept
+/// between 1 and 170.
 @derive(Copy, Component)
 pub struct Camera { pub eye: Vec3 = vec3(0.0, 0.0, 10.0), pub target: Vec3 = Vec3 {}, pub up: Vec3 = vec3(0.0, 1.0, 0.0), pub fov_deg: f32 = 60.0 }
 
-/// What a camera sees this frame.
-pub struct Scene { pub camera: Camera }
+/// Light from one far away place, in the direction `from`.
+@derive(Copy, Component)
+pub struct Sun { pub from: Vec3 = vec3(0.5, 0.8, 0.6), pub color: Color = Color { r: 1.3, g: 1.22, b: 1.1 } }
 
-pub fn Scene.new() -> Scene { Scene { camera: Camera {} } }
+/// Light from all around, blending from `below` to `above`. It fills the empty part of a picture
+/// and reaches what the sun does not.
+@derive(Copy, Component)
+pub struct Sky { pub above: Color = Color { r: 0.25, g: 0.42, b: 0.75 }, pub below: Color = Color { r: 0.22, g: 0.2, b: 0.18 } }
 
-/// Adds a soft glowing disc that faces the camera.
-pub fn Scene.splat(mut s: Scene, at: Vec3, radius: f32, color: Color) { let _ = radius }
+priv struct Draw { mesh: Mesh, pose: Pose, color: Color, who: Entity }
 
-/// A finished picture: RGBA, top row first.
-pub struct Frame { pub width: u32, pub height: u32, pub rgba: Vec<u8> }
+@derive(Copy)
+priv struct Splat { at: Vec3, radius: f32, color: Color }
 
-pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.tasks.Tasks } {
-    Frame { width, height, rgba: [0u8 for _ in 0..width.to_u64() * height.to_u64() * 4] }
+/// Everything one picture shows. Fill it, `render` it, `clear` it for the next.
+pub struct Scene {
+    pub camera: Camera = Camera {},
+    pub sun: Sun = Sun {},
+    pub sky: Sky = Sky {},
+    /// The cube, the square, balls from coarse to fine, then your own.
+    priv models: Vec<Model>,
+    priv draws: Vec<Draw> = [],
+    priv splats: Vec<Splat> = [],
 }
 
-/// The entity drawn at a pixel, or `Entity.none()`.
-pub fn Frame.entity_at(f: Frame, x: u32, y: u32) -> Entity { Entity.none() }
+priv const FIRST_CUSTOM: u64 = 5
 
-pub fn Frame.hash(f: Frame) -> u64 { std.hash.xxh64(f.rgba, 0) }
+pub fn Scene.new() -> Scene { Scene { models: [tiled_cube(1), flat_square(), ball(4), ball(8), ball(16)] } }
 
-pub fn Frame.png(f: Frame) -> Vec<u8> { [] }
+/// Takes away everything drawn. The camera, the lights and added meshes stay.
+pub fn Scene.clear(mut s: Scene) {
+    s.draws.clear()
+    s.splats.clear()
+}
+
+/// Adds a shape of your own, to draw as often as you like. `corners` holds three places in
+/// `points` for each triangle, counterclockwise seen from the front; backs are not drawn.
+/// `smooth` rounds the light over shared points instead of showing flat faces.
+pub fn Scene.add_mesh(mut s: Scene, points: [Vec3], corners: [u32], smooth: bool) -> Mesh fails { BadMesh } {
+    s.models.push(build_model(points, corners, smooth)?)
+    .Custom((s.models.len() - 1 - FIRST_CUSTOM).to_u32())
+}
+
+/// Draws a solid mesh. `who` is what `Frame.entity_at` answers for its pixels; use `Entity.none()`
+/// for scenery. The color's `a` is not used.
+pub fn Scene.mesh(mut s: Scene, mesh: Mesh, at: Pose, color: Color, who: Entity) {
+    s.draws.push(Draw { mesh, pose: at, color, who })
+}
+
+/// Adds a soft disc that faces the camera, for particles. `color.a` is how much it hides what is
+/// behind it: 1 for smoke, 0 for fire and sparks, which only add light. Discs blend from far to
+/// near, equally far ones in the order they were added, and solid things in front hide them.
+pub fn Scene.splat(mut s: Scene, at: Vec3, radius: f32, color: Color) {
+    s.splats.push(Splat { at, radius, color })
+}
+
+priv struct Tile { rgba: [u8; 16384], ids: [u32; 4096] }
+
+/// A finished picture: RGBA bytes, top row first.
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    /// Each pixel's place in `owners`, plus 1.
+    priv tiles: Vec<Tile>,
+    priv owners: Vec<Entity>,
+}
+
+/// The entity whose mesh shows at a pixel, seen through any discs, or `Entity.none()` for sky,
+/// scenery and places off the picture.
+pub fn Frame.entity_at(f: Frame, x: u32, y: u32) -> Entity {
+    if x >= f.width || y >= f.height { return Entity.none() }
+    let across = (f.width + 63) / 64
+    let id = f.tiles[(y / 64 * across + x / 64).to_u64()].ids[(y % 64 * 64 + x % 64).to_u64()]
+    if id == 0 { Entity.none() } else { f.owners[(id - 1).to_u64()] }
+}
+
+/// A fingerprint of the picture and its size.
+pub fn Frame.hash(f: Frame) -> u64 { std.hash.xxh64(f.rgba, (f.width.to_u64() << 32) | f.height.to_u64()) }
+
+/// The camera as the renderer uses it: a frame of three unit directions at the eye, and how many
+/// pixels something one unit wide covers one unit away.
+priv struct View { size: sanguine.raster.Size, eye: Vec3, right: Vec3, up: Vec3, ahead: Vec3, focal: f32 }
+
+/// Light that is never negative, endless or not a number, so no color can spoil its neighbours.
+priv fn Color.tame(c: Color) -> Color {
+    Color { r: c.r.max(0.0).min(1e6), g: c.g.max(0.0).min(1e6), b: c.b.max(0.0).min(1e6), a: c.a.max(0.0).min(1.0) }
+}
+
+/// `v` at unit length however large it is, or `fallback` if it has no direction.
+priv fn direction(v: Vec3, fallback: Vec3) -> Vec3 {
+    let most = v.abs().x.max(v.abs().y).max(v.abs().z)
+    if v.is_finite() && most > 1e-30 { v.scale(1.0 / most).unit_or(fallback) } else { fallback }
+}
+
+priv fn View.of(c: Camera, size: sanguine.raster.Size) -> View {
+    let ahead = direction(c.target.sub(c.eye), vec3(0.0, 0.0, -1.0))
+    // Looking straight along `up`, any other direction will do to say which way the picture turns.
+    let level = if ahead.y.abs() < 0.9 { vec3(0.0, 1.0, 0.0) } else { vec3(0.0, 0.0, -1.0) }
+    let side = ahead.cross(direction(c.up, level))
+    let right = direction(if side.len() > 1e-3 { side } else { ahead.cross(level) }, level)
+    let half = c.fov_deg.max(1.0).min(170.0) * 0.008726646
+    View { size, eye: c.eye, right, up: right.cross(ahead), ahead, focal: size.height.to_f32() * 0.5 / half.tan() }
+}
+
+/// A draw that may show: `x`, `y`, `w` and `at` turn a mesh point into a `Corner`, and `normal`
+/// turns its normal. Its triangles come `first` in the scene's count.
+priv struct Placed { draw: u32, model: u32, first: u64, mirrored: bool, x: Vec3, y: Vec3, w: Vec3, at: [f64; 3], normal: [Vec3; 3] }
+
+/// The dot product with no rounding to `f32`. Objects side by side then agree on where the corners
+/// they share land, and no hole shows between them.
+@inline
+priv fn Vec3.wide_dot(a: Vec3, b: Vec3) -> f64 { a.x.to_f64() * b.x.to_f64() + a.y.to_f64() * b.y.to_f64() + a.z.to_f64() * b.z.to_f64() }
+
+/// Where a draw lands, or `.None` if it cannot show. Coordinates that are not numbers cannot.
+priv fn View.place(v: View, s: Scene, draw: u64, first: u64) -> Option<Placed> {
+    let d = s.draws[draw]
+    let model = match d.mesh {
+        .Box => 0,
+        .Plane => 1,
+        .Sphere => 4,
+        .Custom(id) => FIRST_CUSTOM + id.to_u64(),
+    }
+    if model >= s.models.len() { return .None }
+    let x = v.right.scale(v.focal)
+    let y = v.up.scale(v.focal)
+    let at = [x.wide_dot(d.pose.at) - x.wide_dot(v.eye), y.wide_dot(d.pose.at) - y.wide_dot(v.eye), v.ahead.wide_dot(d.pose.at) - v.ahead.wide_dot(v.eye)]
+    let size = d.pose.scale.abs()
+    let radius = (s.models[model].radius * size.x.max(size.y).max(size.z)).to_f64()
+    let focal = v.focal.to_f64()
+    let half_w = v.size.width.to_f64() * 0.5
+    let half_h = v.size.height.to_f64() * 0.5
+    let near = at[2] + radius >= sanguine.raster.NEAR
+    let across = at[0].abs() - half_w * at[2] <= radius * (focal * focal + half_w * half_w).sqrt()
+    let upright = at[1].abs() - half_h * at[2] <= radius * (focal * focal + half_h * half_h).sqrt()
+    if !(near && across && upright) { return .None }
+    if d.mesh is .Sphere {
+        // A ball a few pixels wide needs few triangles to look round.
+        let pixels = focal * radius / at[2].max(sanguine.raster.NEAR)
+        model = if pixels < 10.0 { 2 } else if pixels < 60.0 { 3 } else { 4 }
+    }
+    let back = d.pose.turn.normalize().inverse()
+    let scale = d.pose.scale
+    let mirrored = scale.x * scale.y * scale.z < 0.0
+    // Normals scale by the area of the face across them, which also holds when a side is flat.
+    let faces = direction(vec3(scale.y * scale.z, scale.z * scale.x, scale.x * scale.y), vec3(1.0, 1.0, 1.0)).scale(if mirrored { -1.0 } else { 1.0 })
+    .Some(Placed {
+        draw: draw.to_u32(), model: model.to_u32(), first, mirrored, at,
+        x: back.rotate(x).mul(scale),
+        y: back.rotate(y).mul(scale),
+        w: back.rotate(v.ahead).mul(scale),
+        normal: [back.rotate(vec3(1.0, 0.0, 0.0)).mul(faces), back.rotate(vec3(0.0, 1.0, 0.0)).mul(faces), back.rotate(vec3(0.0, 0.0, 1.0)).mul(faces)],
+    })
+}
+
+@inline
+priv fn Placed.corner(p: Placed, m: MeshPoint) -> sanguine.raster.Corner {
+    sanguine.raster.Corner {
+        x: p.x.wide_dot(m.at) + p.at[0], y: p.y.wide_dot(m.at) + p.at[1], w: p.w.wide_dot(m.at) + p.at[2],
+        normal: vec3(p.normal[0].dot(m.normal), p.normal[1].dot(m.normal), p.normal[2].dot(m.normal)),
+    }
+}
+
+/// The most triangles in one picture.
+priv const MAX_TRIANGLES: u64 = 16_777_216
+
+/// Work handed to one thread at a time. The sizes are fixed, so the thread count changes nothing.
+priv const TRIANGLES_PER_JOB: u64 = 512
+priv const SPLATS_PER_JOB: u64 = 1024
+
+/// Triangles `from..to` of the scene's count, set up and sorted into tiles.
+priv fn set_up_triangles(mut out: sanguine.raster.Batch<sanguine.raster.Triangle>, s: Scene, placed: [Placed], size: sanguine.raster.Size, from: u64, to: u64) {
+    let p = placed.partition_point { p => p.first <= from } - 1
+    let at = from
+    while at < to && p < placed.len {
+        let here = placed[p]
+        let model = s.models[here.model.to_u64()]
+        let color = s.draws[here.draw.to_u64()].color.tame()
+        let end = std.num.min(here.first + model.triangles.len(), to)
+        for t in at..end {
+            let ids = model.triangles[t - here.first]
+            let a = here.corner(model.points[ids[0].to_u64()])
+            let b = here.corner(model.points[ids[1].to_u64()])
+            let c = here.corner(model.points[ids[2].to_u64()])
+            if here.mirrored {
+                sanguine.raster.add_triangle(mut out, size, here.draw, color, a, c, b)
+            } else {
+                sanguine.raster.add_triangle(mut out, size, here.draw, color, a, b, c)
+            }
+        }
+        at = end
+        p += 1
+    }
+    out.bin(size)
+}
+
+priv fn set_up_splats(mut out: sanguine.raster.Batch<sanguine.raster.Disc>, splats: [Splat], view: View) {
+    for p in splats {
+        let offset = p.at.sub(view.eye)
+        let w = view.ahead.dot(offset)
+        let depth = 1.0 / w
+        let k = view.focal * depth
+        // A disc smaller than a pixel would come and go between pixel centres: draw it fainter
+        // instead.
+        let true_radius = p.radius * k
+        let radius = true_radius.max(1.0)
+        let share = (true_radius / radius) * (true_radius / radius)
+        let c = p.color.tame()
+        let disc = sanguine.raster.Disc {
+            x: view.size.width.to_f32() * 0.5 + view.right.dot(offset) * k,
+            y: view.size.height.to_f32() * 0.5 - view.up.dot(offset) * k,
+            radius, depth, color: Color { r: c.r * share, g: c.g * share, b: c.b * share, a: c.a * share },
+        }
+        if w.to_f64() >= sanguine.raster.NEAR && p.radius > 0.0 { sanguine.raster.add_disc(mut out, view.size, disc) }
+    }
+    out.bin(view.size)
+}
+
+priv fn draw_tile(
+    mut out: Tile, k: u64, size: sanguine.raster.Size, light: sanguine.raster.Light,
+    solid: [sanguine.raster.Batch<sanguine.raster.Triangle>], soft: [sanguine.raster.Batch<sanguine.raster.Disc>],
+) {
+    let left = (k % size.across() * 64).to_i32()
+    let top = (k / size.across() * 64).to_i32()
+    let canvas = sanguine.raster.Canvas {}
+    for b in 0..solid.len {
+        let first = b.to_u32() * sanguine.raster.BATCH_SPAN + 1
+        for j in solid[b].starts[k]..solid[b].starts[k + 1] {
+            let i = solid[b].refs[j.to_u64()]
+            sanguine.raster.cover(mut canvas.depth, mut out.ids, solid[b].items[i.to_u64()], solid[b].bounds[i.to_u64()], first + i, left, top)
+        }
+    }
+    sanguine.raster.shade(mut canvas, out.ids, solid, light, size, left, top)
+    let order: Vec<u64> = []
+    for b in 0..soft.len {
+        for j in soft[b].starts[k]..soft[b].starts[k + 1] {
+            let i = soft[b].refs[j.to_u64()].to_u64()
+            order.push((soft[b].items[i].depth.to_bits().to_u64() << 32) | (b * SPLATS_PER_JOB + i))
+        }
+    }
+    order.sort_unstable()
+    for key in order {
+        let b = (key & 0xFFFF_FFFF) / SPLATS_PER_JOB
+        let i = (key & 0xFFFF_FFFF) % SPLATS_PER_JOB
+        sanguine.raster.blend(mut canvas, soft[b].items[i], soft[b].bounds[i], left, top)
+    }
+    sanguine.raster.finish(mut out.rgba, canvas)
+    for id in mut out.ids {
+        if id != 0 { id = solid[((id - 1) / sanguine.raster.BATCH_SPAN).to_u64()].items[((id - 1) % sanguine.raster.BATCH_SPAN).to_u64()].draw + 1 }
+    }
+}
+
+/// Takes the picture, `width` by `height` pixels. Sizes outside 1 to `MAX_SIDE` are brought into
+/// range; the frame says what it is. A mesh that would bring the triangles in view past 16 million
+/// is left out.
+///
+/// Time grows with the pixels every mesh and disc covers, hidden or not: a thousand discs as large as
+/// the picture take seconds at `MAX_SIDE`. Limit what outsiders may draw.
+pub fn Scene.render(s: Scene, width: u32, height: u32) -> Frame needs { std.tasks.Tasks } {
+    let size = sanguine.raster.Size { width: std.num.clamp(width, 1, MAX_SIDE).to_u64(), height: std.num.clamp(height, 1, MAX_SIDE).to_u64() }
+    let view = View.of(s.camera, size)
+
+    let placed: Vec<Placed> = []
+    let count: u64 = 0
+    for d in 0..s.draws.len() {
+        let .Some(p) = view.place(s, d, count) else { continue }
+        let more = s.models[p.model.to_u64()].triangles.len()
+        if more > MAX_TRIANGLES - count { continue }
+        placed.push(p)
+        count += more
+    }
+    let solid = [sanguine.raster.Batch<sanguine.raster.Triangle> {} for _ in 0..(count + TRIANGLES_PER_JOB - 1) / TRIANGLES_PER_JOB]
+    std.tasks.par_for_chunks_mut(mut solid.view_of_mut(), 1, { job: u64, mut part: [sanguine.raster.Batch<sanguine.raster.Triangle>] =>
+        let from = job * TRIANGLES_PER_JOB
+        set_up_triangles(mut part[0], s, placed, size, from, std.num.min(from + TRIANGLES_PER_JOB, count))
+    })
+    let splats = s.splats.len()
+    let soft = [sanguine.raster.Batch<sanguine.raster.Disc> {} for _ in 0..(splats + SPLATS_PER_JOB - 1) / SPLATS_PER_JOB]
+    std.tasks.par_for_chunks_mut(mut soft.view_of_mut(), 1, { job: u64, mut part: [sanguine.raster.Batch<sanguine.raster.Disc>] =>
+        let from = job * SPLATS_PER_JOB
+        set_up_splats(mut part[0], s.splats[from..std.num.min(from + SPLATS_PER_JOB, splats)], view)
+    })
+
+    let light = sanguine.raster.Light {
+        sun: Sun { from: direction(s.sun.from, vec3(0.0, 1.0, 0.0)), color: s.sun.color.tame() },
+        sky: Sky { above: s.sky.above.tame(), below: s.sky.below.tame() },
+        ahead: view.ahead.scale(view.focal), right: view.right, up: view.up,
+    }
+    let tiles = [Tile { rgba: [0; 16384], ids: [0; 4096] } for _ in 0..size.tiles()]
+    std.tasks.par_for_chunks_mut(mut tiles.view_of_mut(), 1, { k: u64, mut part: [Tile] => draw_tile(mut part[0], k, size, light, solid, soft) })
+
+    let rgba = Vec.filled(size.width * size.height * 4, 0u8)
+    std.tasks.par_for_chunks_mut(mut rgba.view_of_mut(), size.width * 4 * 64, { row: u64, mut part: [u8] => join_tiles(mut part, tiles[row * size.across()..(row + 1) * size.across()], size.width) })
+    Frame { width: size.width.to_u32(), height: size.height.to_u32(), rgba, tiles, owners: [d.who for d in s.draws] }
+}
+
+/// Writes one row of tiles as rows of pixels.
+priv fn join_tiles(mut out: [u8], tiles: [Tile], width: u64) {
+    let stride = width * 4
+    for y in 0..out.len / stride {
+        for x in 0..tiles.len {
+            let to = y * stride + x * 256
+            std.slice.copy_from(mut out[to..std.num.min(to + 256, (y + 1) * stride)], tiles[x].rgba[y * 256..(y + 1) * 256])
+        }
+    }
+}

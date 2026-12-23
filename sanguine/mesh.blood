@@ -1,0 +1,102 @@
+namespace sanguine
+
+/// The shape of something solid. The built-in ones fill the cube from -1 to 1, so a pose's `scale`
+/// is a box's half size and a sphere's radius. `Custom` comes from `Scene.add_mesh`, and a scene
+/// that has no such mesh draws nothing for it.
+@derive(Copy, Component)
+pub enum Mesh {
+    Box
+    Sphere
+    /// A square on the ground, seen from above only.
+    Plane
+    Custom { id: u32 }
+}
+
+/// Where something is, how it is turned and how big it is. A negative scale mirrors.
+@derive(Copy, Component)
+pub struct Pose { pub at: Vec3 = Vec3 {}, pub turn: Quat = Quat {}, pub scale: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+/// Why a mesh was refused: its first triangle that is not three points of the mesh, all finite.
+@derive(Copy, Eq, Show)
+pub struct BadMesh { pub triangle: u64 }
+
+@derive(Copy)
+priv struct MeshPoint { at: Vec3, normal: Vec3 }
+
+/// A mesh in its own space, ready to be drawn any number of times.
+priv struct Model { points: Vec<MeshPoint>, triangles: Vec<[u32; 3]>, radius: f32 }
+
+/// Works out normals: `smooth` ones shared by the triangles around a point, or one per face.
+priv fn build_model(points: [Vec3], corners: [u32], smooth: bool) -> Model fails { BadMesh } {
+    let m = Model { points: [], triangles: [], radius: 0.0 }
+    if smooth { for p in points { m.points.push(MeshPoint { at: p, normal: Vec3 {} }) } }
+    for t in 0..(corners.len() + 2) / 3 {
+        let first = t * 3
+        if first + 3 > corners.len() { fail BadMesh { triangle: t } }
+        let ids = [corners[first], corners[first + 1], corners[first + 2]]
+        for id in ids { if id.to_u64() >= points.len() || !points[id.to_u64()].is_finite() { fail BadMesh { triangle: t } } }
+        let at = [points[ids[0].to_u64()], points[ids[1].to_u64()], points[ids[2].to_u64()]]
+        // As long as twice the triangle's area, so large faces weigh more in a shared normal.
+        let normal = at[1].sub(at[0]).cross(at[2].sub(at[0]))
+        for k in 0..3 {
+            m.radius = m.radius.max(at[k].len())
+            if smooth {
+                m.points[ids[k].to_u64()].normal = m.points[ids[k].to_u64()].normal.add(normal)
+            } else {
+                ids[k] = m.points.len().to_u32()
+                m.points.push(MeshPoint { at: at[k], normal })
+            }
+        }
+        m.triangles.push(ids)
+    }
+    for p in mut m.points { p.normal = p.normal.unit_or(p.normal) }
+    m
+}
+
+/// A ball of radius 1: a cube with `n` by `n` squares on each side, blown up round.
+priv fn ball(n: u32) -> Model {
+    let m = tiled_cube(n)
+    for p in mut m.points {
+        p.at = p.at.unit_or(p.at)
+        p.normal = p.at
+    }
+    m.radius = 1.0
+    m
+}
+
+/// The cube from -1 to 1 with each side cut into `n` by `n` squares.
+priv fn tiled_cube(n: u32) -> Model {
+    let m = Model { points: [], triangles: [], radius: 1.7320509 }
+    // Each side's outward direction, then two along it that turn counterclockwise.
+    let sides = [
+        [vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0)],
+        [vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0)],
+        [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)],
+        [vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0)],
+        [vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0)],
+        [vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0)],
+    ]
+    for side in sides {
+        let base = m.points.len().to_u32()
+        for i in 0..(n + 1) * (n + 1) {
+            let u = (i % (n + 1)).to_f32() / n.to_f32() * 2.0 - 1.0
+            let v = (i / (n + 1)).to_f32() / n.to_f32() * 2.0 - 1.0
+            m.points.push(MeshPoint { at: side[0].add_scaled(side[1], u).add_scaled(side[2], v), normal: side[0] })
+        }
+        for i in 0..n * n {
+            let a = base + i / n * (n + 1) + i % n
+            m.triangles.push([a, a + 1, a + n + 2])
+            m.triangles.push([a, a + n + 2, a + n + 1])
+        }
+    }
+    m
+}
+
+priv fn flat_square() -> Model {
+    let up = vec3(0.0, 1.0, 0.0)
+    Model {
+        points: [MeshPoint { at, normal: up } for at in [vec3(-1.0, 0.0, -1.0), vec3(-1.0, 0.0, 1.0), vec3(1.0, 0.0, 1.0), vec3(1.0, 0.0, -1.0)]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+        radius: 1.4142136,
+    }
+}

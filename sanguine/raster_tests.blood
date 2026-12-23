@@ -1,0 +1,78 @@
+namespace sanguine.raster_tests
+
+/// How many triangles light each pixel when each is drawn alone.
+priv fn count_cover(b: sanguine.raster.Batch<sanguine.raster.Triangle>, size: sanguine.raster.Size) -> Vec<u32> {
+    let counts = Vec.filled(size.width * size.height, 0u32)
+    for i in 0..b.items.len() {
+        for k in 0..size.tiles() {
+            let left = k % size.across() * 64
+            let top = k / size.across() * 64
+            let depth = [0.0f32; 4096]
+            let ids = [0u32; 4096]
+            sanguine.raster.cover(mut depth, mut ids, b.items[i], b.bounds[i], 1, left.to_i32(), top.to_i32())
+            for p in 0..4096u64 {
+                let x = left + p % 64
+                if ids[p] != 0 && x < size.width { counts[(top + p / 64) * size.width + x] += 1 }
+            }
+        }
+    }
+    counts
+}
+
+/// Splits each square of a grid of `n + 1` by `n + 1` corners into two triangles.
+priv fn add_grid(mut b: sanguine.raster.Batch<sanguine.raster.Triangle>, size: sanguine.raster.Size, grid: [sanguine.raster.Corner], n: u64, turned: bool) {
+    for i in 0..n * n {
+        let a = i / n * (n + 1) + i % n
+        for t in [[a, a + 1, a + n + 2], [a, a + n + 2, a + n + 1]] {
+            let (p, q) = if turned { (t[2], t[1]) } else { (t[1], t[2]) }
+            sanguine.raster.add_triangle(mut b, size, 0, sanguine.Color {}, grid[t[0]], grid[p], grid[q])
+        }
+    }
+}
+
+test "a pixel centre on an edge or corner goes to exactly one triangle" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let size = sanguine.raster.Size { width: 90, height: 70 }
+    let b = sanguine.raster.Batch<sanguine.raster.Triangle> {}
+    let grid: Vec<sanguine.raster.Corner> = []
+    // Ten squares of ten pixels each way. Every corner sits on a pixel centre or between two.
+    for i in 0..121 {
+        let inner = i % 11 != 0 && i % 11 != 10 && i / 11 != 0 && i / 11 != 10
+        let x = (i % 11).to_f64() * 10.0 - 50.0 + (if inner { r.range_i32(-4, 5).to_f64() * 0.5 } else { 0.0 })
+        let y = (i / 11).to_f64() * 10.0 - 50.0 + (if inner { r.range_i32(-4, 5).to_f64() * 0.5 } else { 0.0 })
+        grid.push(sanguine.raster.Corner { x, y, w: 1.0, normal: sanguine.Vec3 {} })
+    }
+    add_grid(mut b, size, grid, 10, false)
+    for n in count_cover(b, size) { assert n == 1 }
+}
+
+test "a room seen from inside has no hole and no pixel drawn twice" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let size = sanguine.raster.Size { width: 100, height: 75 }
+    // The walls are 20 away and reach behind the eye, so they are clipped near it and far to the
+    // sides.
+    let eye = sanguine.vec3(r.range_f32(-19.8, 19.8), r.range_f32(-19.8, 19.8), r.range_f32(-19.8, 19.8))
+    let axis = sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), 0.3).unit_or(sanguine.vec3(1.0, 0.0, 0.0))
+    let turn = sanguine.Quat.about(axis, r.range_f32(0.0, 6.2))
+    let b = sanguine.raster.Batch<sanguine.raster.Triangle> {}
+    for wall in 0..6u64 {
+        let grid: Vec<sanguine.raster.Corner> = []
+        for i in 0..25u64 {
+            let u = (i % 5).to_f32() * 10.0 - 20.0
+            let v = (i / 5).to_f32() * 10.0 - 20.0
+            if u.abs() < 20.0 && v.abs() < 20.0 {
+                u += r.range_f32(-2.0, 2.0)
+                v += r.range_f32(-2.0, 2.0)
+            }
+            let p = [0.0f32; 3]
+            p[wall / 2] = if wall % 2 == 0 { -20.0 } else { 20.0 }
+            p[(wall / 2 + 1) % 3] = u
+            p[(wall / 2 + 2) % 3] = v
+            let q = turn.rotate(sanguine.vec3(p[0], p[1], p[2]).sub(eye))
+            grid.push(sanguine.raster.Corner { x: q.x.to_f64() * 60.0, y: q.y.to_f64() * 60.0, w: -q.z.to_f64(), normal: sanguine.Vec3 {} })
+        }
+        add_grid(mut b, size, grid, 4, wall % 2 == 1)
+    }
+    assert b.items.len() < 192
+    for n in count_cover(b, size) { assert n == 1 }
+}

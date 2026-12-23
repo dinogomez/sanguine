@@ -1,0 +1,31 @@
+namespace sanguine
+
+/// The picture as a PNG file, without its alpha, which is always full.
+pub fn Frame.png(f: Frame) -> Vec<u8> {
+    // Each row is stored as differences from the row above, which are mostly zeros.
+    let stride = f.width.to_u64() * 4
+    let rows: Vec<u8> = Vec.with_capacity(f.height.to_u64() * (f.width.to_u64() * 3 + 1))
+    for i in 0..f.rgba.len() {
+        if i % stride == 0 { rows.push(2) }
+        if i % 4 != 3 { rows.push(f.rgba[i].wrapping_sub(if i < stride { 0 } else { f.rgba[i - stride] })) }
+    }
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(f.width)
+    header.push_u32_be(f.height)
+    // 8 bits a channel, RGB, deflate, filtered rows, not interlaced.
+    header.push_bytes([8, 2, 0, 0, 0])
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'])
+    push_chunk(mut out, "IHDR", header)
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(rows, 3))
+    push_chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_chunk(mut out: std.bytes.Bytes, kind: str, body: [u8]) {
+    out.push_u32_be(body.len.to_u32())
+    let start = out.len()
+    out.push_str(kind)
+    out.push_bytes(body)
+    out.push_u32_be(std.hash.crc32(out.view_of()[start..]))
+}
