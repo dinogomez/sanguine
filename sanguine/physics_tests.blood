@@ -534,12 +534,6 @@ priv fn forged(c: sanguine.Contact, push: str, drag: str) -> sanguine.Contact fa
     std.json.decode("{$who,$how}")?
 }
 
-priv fn changed(c: sanguine.Contact, f: (mut sanguine.Contact) -> ()) -> sanguine.Contact {
-    let d = c
-    f(mut d)
-    d
-}
-
 test "a damaged save is refused or harmless" {
     provide { std.tasks.PoolTasks } {
         let s = heap(3, 60, 4)
@@ -559,25 +553,6 @@ test "a damaged save is refused or harmless" {
             } catch { Malformed { .. } | bind.TooLarge { .. } => refused += 1 }
         }
         assert refused > 200 && refused < 1900
-        // Numbers no solve leaves behind are refused one by one.
-        let c = s.physics.contacts[0]
-        let negative = forged(c, "-1", "[0,0,0]")?
-        let fine: sanguine.Physics = unpacked(packed(sanguine.Physics { contacts: [forged(c, "1", "[0,0,0]")?] }))?
-        assert fine.contacts.len() == 1
-        for bad in [
-            sanguine.Physics { contacts: [negative] },
-            sanguine.Physics { contacts: [c, c] },
-            sanguine.Physics { contacts: [changed(c) { mut c => c.b = c.a }] },
-            sanguine.Physics { contacts: [changed(c) { mut c => c.normal = UP.scale(2.0) }] },
-            sanguine.Physics { contacts: [changed(c) { mut c => c.impulse = std.f32.INFINITY }] },
-            sanguine.Physics { contacts: [changed(c) { mut c => c.at.y = std.f32.NAN }] },
-        ] {
-            let refused = try {
-                let _ = unpacked<sanguine.Physics>(packed(bad))?
-                false
-            } catch { Malformed { .. } | bind.TooLarge { .. } => true }
-            assert refused
-        }
         // Settings a game can run with load again, odd ones too.
         for substeps in [0u64, 33] {
             let t = Scene { physics: sanguine.Physics { substeps }, ..s.clone() }
@@ -585,11 +560,13 @@ test "a damaged save is refused or harmless" {
             let back: Scene = unpacked(packed(t))?
             assert back == t
         }
-        // JSON does not pass that gate, so the solver itself takes anything.
+        // So do contacts that no solve would leave but JSON can set, and the solver takes them.
         let odd = sanguine.Physics { gravity: v(0.0, -1e30, 0.0), substeps: 0 }
         for c in s.physics.contacts { odd.contacts.push(forged(c, "1e38", std.json.encode(some_vec(mut r, 1e30)))?) }
         for _ in 0..50 { odd.contacts.push(odd.contacts[r.below(odd.contacts.len())]) }
         let t = Scene { physics: move odd, ..s.clone() }
+        let back: Scene = unpacked(packed(t))?
+        assert back == t
         t.tick(1)
         for i in 0..t.pos.len() {
             assert t.pos[i].is_finite() && t.body[i].vel.is_finite()

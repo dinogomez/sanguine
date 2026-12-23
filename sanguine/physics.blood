@@ -105,8 +105,9 @@ pub struct Contact {
 @inline
 priv fn comes_before(c: Contact, p: Entity, q: Entity) -> bool { c.a < p || (c.a == p && c.b < q) }
 
-/// The settings, and who touches whom.
-@derive(Default, Eq, Show, std.Json, Inspect)
+/// The settings, and who touches whom. All of it may be anything, from a save or an agent: `solve`
+/// brings the settings into range and starts afresh where the contacts make no sense.
+@derive(Default, Component)
 pub struct Physics {
     /// Metres per second squared, up to 10,000.
     pub gravity: Vec3 = vec3(0.0, -10.0, 0.0),
@@ -115,36 +116,6 @@ pub struct Physics {
     pub substeps: u64 = 4,
     /// The contacts of the last `solve`, sorted by `a`, then `b`.
     pub contacts: Vec<Contact> = [],
-}
-
-/// Whether the contacts are ones a `solve` could have left. The settings may be anything: `solve`
-/// brings them into range, so a game that runs with them can also be loaded with them.
-priv fn Physics.is_sound(p: Physics) -> bool {
-    for i in 0..p.contacts.len() {
-        let c = p.contacts[i]
-        if !(c.a < c.b) || (i > 0 && !comes_before(p.contacts[i - 1], c.a, c.b)) { return false }
-        if !c.at.is_finite() || !c.drag.is_finite() || (c.normal.len() - 1.0).abs() > 1e-3 { return false }
-        if !(c.push >= 0.0 && c.push.is_finite() && c.impulse >= 0.0 && c.impulse.is_finite()) { return false }
-    }
-    true
-}
-
-/// The save format: the fields in order. Contacts that no `solve` could have left are refused.
-impl bind.Pack for Physics {
-    fn pack(p: Physics, mut out: buf<u8>) {
-        bind.Pack.pack(p.gravity, mut out)
-        bind.Pack.pack(p.substeps, mut out)
-        bind.Pack.pack(p.contacts, mut out)
-    }
-    fn unpack(bytes: [u8], mut r: bind.Reader) -> Physics fails { Malformed } {
-        let start = r.at
-        let gravity: Vec3 = bind.Pack.unpack(bytes, mut r)?
-        let substeps: u64 = bind.Pack.unpack(bytes, mut r)?
-        let contacts: Vec<Contact> = bind.Pack.unpack(bytes, mut r)?
-        let p = Physics { gravity, substeps, contacts: move contacts }
-        if !p.is_sound() { fail Malformed { at: start } }
-        p
-    }
 }
 
 /// Where a ray first meets a body.
