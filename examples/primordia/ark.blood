@@ -20,7 +20,7 @@ pub fn ark(s: sanguine.Sim<Parts, Cube, Input>) -> Vec<u8> {
 }
 
 /// Goes up when what is in an ark changes.
-priv const ARK: u64 = 1001
+priv const ARK: u64 = 1002
 
 /// A world made of those bytes. An error if they are not what `ark` writes.
 pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Malformed } {
@@ -43,7 +43,7 @@ pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Mal
     s.res.water.motes = a.motes
     let kinds = Map.new<u32, u32>()
     for k in 0..a.lives.len() {
-        let (l, g) = (a.lives[k], Genome { gene: [0; 216] })
+        let (l, g) = (a.lives[k], Genome { gene: [0; 238] })
         for n in 0..GENES { g.gene[n] = a.genes[k * GENES + n] }
         let was = l.kind
         l.kind = kinds.get(was) ?? s.res.kinds.len().to_u32()
@@ -53,7 +53,8 @@ pub fn from_ark(bytes: [u8]) -> sanguine.Sim<Parts, Cube, Input> fails { std.Mal
             for v in g.gene { s.res.founders.push(v) }
         }
         l.push = sanguine.Vec3 {}
-        l.twist = sanguine.Vec3 {}
+        l.mind = Mind {}
+        l.tired = 0.0
         if !join(mut s, g, l) { fail std.Malformed { at: 0 } }
     }
     s.res.water.came = energy(s)

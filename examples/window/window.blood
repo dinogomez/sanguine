@@ -10,8 +10,9 @@ pub struct World {
 
 pub fn World.of(move sim: sanguine.Sim<primordia.Parts, primordia.Cube, primordia.Input>) -> World { World { sim } }
 
-/// Someone as they were shown last. Their pieces are only put into numbers again when some have come or gone.
-priv struct Seen { id: sanguine.Entity, has: primordia.Bits, at: sanguine.Vec3, turn: sanguine.Quat, phase: f32, shapes: Vec<u8>, words: Vec<u32> }
+/// Someone as they were shown last. The pieces of who does not swim are only put into numbers again when some
+/// have come or gone.
+priv struct Seen { id: sanguine.Entity, has: primordia.Bits, at: sanguine.Vec3, turn: sanguine.Quat, phase: f32, mind: primordia.Mind, shapes: Vec<u8>, words: Vec<u32> }
 
 @export("world_new")
 pub fn create(seed: u64) -> u64 { std.hot.box_new<World>(World.of(move primordia.world(seed))) }
@@ -36,17 +37,20 @@ pub fn run(world: u64, ticks: u32) {
 pub fn print(world: u64) -> u64 { std.hot.with_box<World, u64>(world) { w => sanguine.fingerprint(w.sim) } }
 
 /// How many numbers each body, piece and mote takes in a look, and those before the first of them.
-pub const HEAD: u64 = 8
+pub const HEAD: u64 = 12
 pub const BODY: u64 = 20
-pub const PIECE: u64 = 14
+pub const PIECE: u64 = 13
+pub const MOVED: u64 = 25
 pub const MOTE: u64 = 4
 
 /// Everything there is to see, and how many numbers that takes. If there is no room for all of them nothing
 /// is written, and whoever asks comes back with more. First the tick, how many bodies and motes there are,
-/// and how many pieces of each shape. Then for each body where it was in the look before and where it is now
-/// (place, moment of its beat, turn; what is new was where it is), its entity index, when it was born, what
-/// it lives on and its kind; then all pieces, sorted by shape, see `words_of`; then the motes: place, and
-/// colour with size on top.
+/// and how many pieces of each shape, first of those who keep still, then of those who swim. Then for each body
+/// where it was in the look before and where it is now (place, moment of its beat, turn; what is new was where
+/// it is), its entity index, when it was born, what it lives on and its kind; then all pieces, sorted like that.
+/// A piece is 12 numbers from `words_of` and which body it is of, with what `code_of` says in the 8 bits on top.
+/// One of a swimmer has these 12 for the look before and then for now, as it holds itself differently by now.
+/// Then the motes: place, and their size below what `code_of` says.
 @export("world_look")
 pub fn look(world: u64, mut out: [u32]) -> u32 {
     let all = std.hot.with_box_mut<World, Vec<u32>>(world) { mut w => w.look() }
@@ -57,61 +61,70 @@ pub fn look(world: u64, mut out: [u32]) -> u32 {
 pub fn World.look(mut w: World) -> Vec<u32> {
     let seen = std.mem.take(mut w.seen)
     let (bodies, motes): (Vec<u32>, Vec<u32>) = ([], [])
-    let pieces: Vec<Vec<u32>> = [[], [], [], []]
+    let pieces: Vec<Vec<u32>> = [[], [], [], [], [], [], [], []]
     w.sim.world.scan(primordia.Parts.bits().life) { t, ids =>
         for k in 0..ids.len() {
             let (l, i) = (t.life[k], ids[k].index.to_u64())
             if !w.sim.res.knows(ids[k]) { continue }
-            while seen.len() <= i { seen.push(Seen { id: sanguine.Entity.none(), has: primordia.Bits {}, at: l.at, turn: l.turn, phase: 0.0, shapes: [], words: [] }) }
-            if seen[i].id != ids[k] { seen[i].id = ids[k]; seen[i].has = primordia.Bits {}; seen[i].at = l.at; seen[i].turn = l.turn; seen[i].phase = l.phase }
-            if seen[i].has != l.has {
-                let (shapes, words) = words_of(w.sim.res.genome(i), l.has)
+            while seen.len() <= i { seen.push(Seen { id: sanguine.Entity.none(), has: primordia.Bits {}, at: l.at, turn: l.turn, phase: 0.0, mind: l.mind, shapes: [], words: [] }) }
+            if seen[i].id != ids[k] { seen[i].id = ids[k]; seen[i].has = primordia.Bits {}; seen[i].at = l.at; seen[i].turn = l.turn; seen[i].phase = l.phase; seen[i].mind = l.mind }
+            let swims = l.swims()
+            if seen[i].has != l.has || swims {
+                let (shapes, words) = words_of(w.sim.res.held(i, l), w.sim.res.genome(i), l.has)
                 seen[i].has = l.has
                 seen[i].shapes = shapes
                 seen[i].words = words
             }
-            // Between two looks at most two beats are shown, or limbs would only flicker.
+            // Between two looks less than one beat is shown, or limbs would only flicker.
             let ahead = l.phase - seen[i].phase
             ahead = ahead - ahead.floor()
             let body = (bodies.len() / BODY).to_u32()
             let (a, q) = (seen[i].at, seen[i].turn)
             // The shorter way round.
             let z = if q.x * l.turn.x + q.y * l.turn.y + q.z * l.turn.z + q.w * l.turn.w < 0.0 { -1.0f32 } else { 1.0 }
-            let beat = if l.stroke.work > 0.0 { seen[i].phase + ahead + 1.0 } else { seen[i].phase }
+            let beat = if swims { seen[i].phase + ahead } else { seen[i].phase }
             for v in [a.x, a.y, a.z, seen[i].phase, q.x, q.y, q.z, q.w, l.at.x, l.at.y, l.at.z, beat, l.turn.x * z, l.turn.y * z, l.turn.z * z, l.turn.w * z] { bodies.push(v.to_bits()) }
             for v in [ids[k].index, l.born, l.lives_on().to_u32(), l.kind] { bodies.push(v) }
             seen[i].at = l.at
             seen[i].turn = l.turn
             seen[i].phase = l.phase
+            let was: Vec<u32> = []
+            if swims { let old = l; old.mind = seen[i].mind; was = words_of(w.sim.res.held(i, old), w.sim.res.genome(i), l.has).1; seen[i].mind = l.mind }
             for n in 0..seen[i].shapes.len() {
-                let shape = seen[i].shapes[n].to_u64()
-                for v in 0..PIECE - 1 { pieces[shape].push(seen[i].words[n * (PIECE - 1) + v]) }
-                pieces[shape].push(body)
+                let shape = seen[i].shapes[n].to_u64() + if swims { 4 } else { 0 }
+                if swims { for v in 0..PIECE - 1 { pieces[shape].push(was[n * PIECE + v]) } }
+                for v in 0..PIECE - 1 { pieces[shape].push(seen[i].words[n * PIECE + v]) }
+                pieces[shape].push(body | seen[i].words[n * PIECE + PIECE - 1])
             }
         }
     }
     for m in w.sim.res.water.motes {
         for v in [m.at.x, m.at.y, m.at.z] { motes.push(v.to_bits()) }
-        motes.push(coded(primordia.paint((m.look & 7).to_u8(), (m.look >> 8 & 255).to_u8())) | (m.wide * 32.0).min(255.0).to_u32() << 24)
+        motes.push(code_of((m.look & 7).to_u8(), (m.look >> 8 & 255).to_u8()) | (m.wide * 32.0).min(255.0).to_u32())
     }
     w.seen = seen
-    let all: Vec<u32> = [w.sim.tick.to_u32(), (bodies.len() / BODY).to_u32(), (motes.len() / MOTE).to_u32(), 0, 0, 0, 0, 0]
-    for k in 0u64..4 { all[3 + k] = (pieces[k].len() / PIECE).to_u32() }
+    let all: Vec<u32> = [w.sim.tick.to_u32(), (bodies.len() / BODY).to_u32(), (motes.len() / MOTE).to_u32(), 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for k in 0u64..8 { all[3 + k] = (pieces[k].len() / if k < 4 { PIECE } else { MOVED }).to_u32() }
     for v in bodies { all.push(v) }
     for part in pieces { for v in part { all.push(v) } }
     for v in motes { all.push(v) }
     all
 }
 
-/// A colour as a screen wants it.
-priv fn coded(c: sanguine.Color) -> u32 { shade(c.r) | shade(c.g) << 8 | shade(c.b) << 16 }
-priv fn shade(v: f32) -> u32 { (v.max(0.0).min(1.0).sqrt() * 255.0).to_u32() }
-
 /// The pieces of a body: the shape of each, and 13 numbers. The first 12 are 24 small ones, two in each:
-/// `at` and girth, `a` and half, `b`, `ahead`, `turn_a`, `turn_b` and `flat` as in `Piece`; the last is the colour.
-priv fn words_of(g: primordia.Genome, has: primordia.Bits) -> (Vec<u8>, Vec<u32>) {
+/// `at` and girth, `a` and half, `b`, `ahead`, `turn_a`, `turn_b` and `flat` as in `Piece`, and how wide its two
+/// joints are; the last is `code_of`.
+priv fn words_of(b: primordia.Body, g: primordia.Genome, has: primordia.Bits) -> (Vec<u8>, Vec<u32>) {
     let (shapes, words): (Vec<u8>, Vec<u32>) = ([], [])
-    let b = primordia.Body.of(g)
+    // How wide the joint at the foot of each piece is, and the widest at its tip: 0 where there is none.
+    let (foot, tip) = ([0u32; 160], [0u32; 160])
+    for i in 1..std.num.max(b.len, 1) {
+        let (p, s) = (b.piece[i], b.piece[b.piece[i].stem.to_u64()])
+        if !has.has(i) || !has.has(p.stem.to_u64()) { continue }
+        let on_tip = p.at.sub(p.ahead.scale(p.half)).sub(s.at.add(s.ahead.scale(s.half))).len_sq() < 0.0005
+        foot[i] = 1 + ((if on_tip { p.girth.min(s.girth) * (if p.tissue == primordia.MUSCLE && s.tissue == primordia.MUSCLE { 0.88 } else { WAIST[p.shape.to_u64()] }) } else { 0.5 * p.girth }) * 180.0).min(126.0).to_u32()
+        if on_tip { tip[p.stem.to_u64()] = std.num.max(tip[p.stem.to_u64()], foot[i]) }
+    }
     for i in 0..b.len {
         if !has.has(i) { continue }
         let p = b.piece[i]
@@ -124,10 +137,18 @@ priv fn words_of(g: primordia.Genome, has: primordia.Bits) -> (Vec<u8>, Vec<u32>
             p.turn_a.z * near, p.turn_b.x * near, p.turn_b.y * near, p.turn_b.z * near, p.flat.x, p.flat.y, p.flat.z, 0.0,
         ]
         for k in 0u64..12 { words.push(small(all[k * 2]) | small(all[k * 2 + 1]) << 16) }
-        words.push(coded(primordia.paint(p.tissue, g.limb(p.limb.to_u64(), primordia.TINT))))
+        words[words.len() - 1] |= (foot[i] | tip[i] << 7) << 16
+        words.push(code_of(p.tissue, g.limb(p.limb.to_u64(), primordia.TINT)))
     }
     (shapes, words)
 }
+
+/// How narrow a joint is, as a part of the slimmer of the two that meet there, by the shape of the one that grows
+/// there: beads stay round, boxes hardly a waist, and cones are nearly pointed. Muscle on muscle is one smooth strand.
+priv const WAIST: [f32; 4] = [0.55, 0.85, 0.5, 0.6]
+
+/// In the 8 bits on top: the tissue, and which of 32 shades of its colour it has. Relatives share a shade.
+priv fn code_of(tissue: u8, tint: u8) -> u32 { (tissue.to_u32() | (tint / 8).to_u32() << 3) << 24 }
 
 /// A number from -1 to 1 in 16 bits.
 priv fn small(v: f32) -> u32 { (v.max(-1.0).min(1.0) * 32767.0 + 32768.0).round().to_u32() ^ 0x8000 }
@@ -135,57 +156,60 @@ priv fn small(v: f32) -> u32 { (v.max(-1.0).min(1.0) * 32767.0 + 32768.0).round(
 /// The world in numbers: its tick; how many live on light, plants, animals, remains and nothing yet; how many
 /// kinds there are; births, and lives begun by chance. Then of all who eat others or their remains, animals
 /// for short: how many of them get anywhere by themselves, how fast those are, how many pieces they have, and
-/// which part of those is muscle, shell, spine and feeler.
-pub const COUNT: u64 = 16
+/// which part of those is muscle, shell, spine and feeler. Last, how straight the swimmers go to what they want:
+/// 1 is straight there, 0 anywhere, -1 straight away from it.
+pub const COUNT: u64 = 17
 
 @export("world_count")
 pub fn count(world: u64, mut out: [f64]) requires out.len == COUNT {
-    let all = std.hot.with_box_mut<World, [f64; 16]>(world) { mut w => w.count() }
+    let all = std.hot.with_box_mut<World, [f64; 17]>(world) { mut w => w.count() }
     for i in 0..COUNT { out[i] = all[i] }
 }
 
-pub fn World.count(mut w: World) -> [f64; 16] {
+pub fn World.count(mut w: World) -> [f64; 17] {
     let c = primordia.census(mut w.sim)
     let g = c.guilds
-    let (many, pieces, movers, speed) = (0u64, 0.0f64, 0u64, 0.0f64)
+    let (many, pieces, movers, speed, want, aim) = (0u64, 0.0f64, 0u64, 0.0f64, 0u64, 0.0f64)
     let tissue = [0.0f64; 8]
     for k in 1u64..4 {
-        many += g[k].count; pieces += g[k].pieces; movers += g[k].movers; speed += g[k].speed
+        many += g[k].count; pieces += g[k].pieces; movers += g[k].movers; speed += g[k].speed; want += g[k].want; aim += g[k].aim
         for t in 0u64..8 { tissue[t] += g[k].tissue[t] }
     }
     let of = pieces.max(1.0)
     [
         c.tick.to_f64(), g[0].count.to_f64(), g[1].count.to_f64(), g[2].count.to_f64(), g[3].count.to_f64(), g[4].count.to_f64(),
         c.kinds.to_f64(), w.sim.res.births.to_f64(), w.sim.res.sparks.to_f64(), movers.to_f64(), speed / std.num.max(movers, 1).to_f64(),
-        pieces / std.num.max(many, 1).to_f64(), tissue[3] / of, tissue[4] / of, tissue[5] / of, tissue[6] / of,
+        pieces / std.num.max(many, 1).to_f64(), tissue[3] / of, tissue[4] / of, tissue[5] / of, tissue[6] / of, aim / std.num.max(want, 1).to_f64(),
     ]
 }
 
 /// What there is to know about the creature with that entity index that was born in that tick; `false` if it is
 /// no more. Its energy, what it got so far from light, plants, animals and remains, how fast it gets along,
-/// how many pieces it has and is to have, how many of these of each tissue, its gut, and how many of its kind live.
-pub const ONE: u64 = 18
+/// how many pieces it has and is to have, how many of these of each tissue, its gut, and how many of its kind live. Then which way it wants to go and how
+/// much, how straight it goes there, and how much it has learnt about steering since it was born, up to 6.
+pub const ONE: u64 = 23
 
 @export("world_one")
 pub fn one(world: u64, index: u32, born: u32, mut out: [f64]) -> bool requires out.len == ONE {
-    let .Some(all) = std.hot.with_box<World, Option<[f64; 18]>>(world) { w => w.one(index, born) } else { return false }
+    let .Some(all) = std.hot.with_box<World, Option<[f64; 23]>>(world) { w => w.one(index, born) } else { return false }
     for i in 0..ONE { out[i] = all[i] }
     true
 }
 
-pub fn World.one(w: World, index: u32, born: u32) -> Option<[f64; 18]> {
+pub fn World.one(w: World, index: u32, born: u32) -> Option<[f64; 23]> {
     let i = index.to_u64()
     if i >= w.sim.res.ids.len() { return .None }
     let .Some(l) = w.sim.world.get(w.sim.res.ids[i], primordia.Parts.bits().life) { t, row => t.life[row] } else { return .None }
     if l.born != born { return .None }
     let tissue = [0.0f64; 8]
-    for k in 0..l.sum.end.to_u64() { if l.has.has(k) { tissue[primordia.tissue_of(w.sim.res.info[i * primordia.PIECES + k]).to_u64()] += 1.0 } }
+    for k in 0..l.sum.end.to_u64() { if l.has.has(k) { tissue[primordia.tissue_of(w.sim.res.info[w.sim.res.first[i].to_u64() + k]).to_u64()] += 1.0 } }
     let g = w.sim.res.genome(i)
-    let d = l.diet
+    let (d, m) = (l.diet, l.mind)
     let all = [
         l.energy.to_f64(), d.light.to_f64(), d.plants.to_f64(), d.animals.to_f64(), d.remains.to_f64(), l.pace(g.gene[primordia.BEAT]).to_f64(),
         l.sum.pieces.to_f64(), w.sim.res.len[i].to_f64(), tissue[0], tissue[1], tissue[2], tissue[3], tissue[4], tissue[5], tissue[6], tissue[7],
         g.gene[primordia.GUT].to_f64(), w.sim.res.kinds[l.kind.to_u64()].alive.to_f64(),
+        m.wish.x.to_f64(), m.wish.y.to_f64(), m.wish.z.to_f64(), m.went.to_f64(), (m.side.len() + m.up.len()).to_f64(),
     ]
     .Some(all)
 }

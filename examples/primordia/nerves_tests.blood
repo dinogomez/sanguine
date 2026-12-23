@@ -1,0 +1,101 @@
+/// That muscles, and nothing else, take a creature to where it wants, and that it can learn to.
+namespace primordia
+
+/// Someone with that body, whole, in the middle of the cube.
+fn alone(g: primordia.Genome) -> primordia.Life {
+    let b = primordia.Body.of(g)
+    let l = primordia.Life { at: sanguine.Vec3.splat(104.0), has: whole(b) }
+    l.stroke = b.stroke(l.has)
+    l
+}
+
+/// How straight it swims to things far away, one after another, in the last quarter of 800 ticks: -1 to 1. What it
+/// feels jumps about where they are by as much as `noise`.
+fn aims(g: primordia.Genome, seed: u64, noise: f32) -> f32 {
+    let (l, r) = (alone(g), std.rand.seeded(seed))
+    let (sum, want) = (0.0f32, sanguine.Vec3 {})
+    for t in 0u64..800 {
+        if t % 80 == 0 { want = sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).unit_or(sanguine.vec3(0.0, 1.0, 0.0)) }
+        l.mind.wish = l.mind.wish.lerp(want.add(sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).scale(noise)), 0.3)
+        l.mind.decide(l.stroke, l.turn, g.gene[0..primordia.GENES], mut r)
+        l.at = sanguine.Vec3.splat(104.0)
+        l.swim(g.gene[primordia.BEAT], 128, 1.0)
+        if t >= 600 { sum += l.at.sub(sanguine.Vec3.splat(104.0)).unit_or(sanguine.Vec3 {}).dot(want) / 200.0 }
+    }
+    sum
+}
+
+test "who bends towards what it wants gets there, and who is wired the wrong way round can learn it" {
+    // Wired right, and the wrong way round. In a world full of others what it wants is somewhere else at every moment,
+    // and it must not take that for its own doing.
+    for (wire, learns, noise, low, high) in [(128u8, false, 0.0f32, 0.5f32, 1.0f32), (0, false, 0.0, -1.0, -0.5), (0, true, 0.0, 0.3, 1.0), (128, true, 0.0, 0.5, 1.0), (0, false, 1.0, -1.0, -0.4), (0, true, 1.0, 0.2, 1.0)] {
+        let g = eel(180)
+        for (what, v) in [(primordia.SHAPE, 64u8), (primordia.GIRTH, 20), (primordia.STEER, 192)] { g.gene[what] = v }
+        for (what, v) in [(primordia.BEAT, 100u8), (primordia.CALM, 255), (primordia.WIRE, wire), (primordia.TRY, if learns { 255 } else { 0 }), (primordia.KEEP, if learns { 255 } else { 0 })] { g.gene[what] = v }
+        let sum = 0.0f32
+        for seed in 1u64..21 { sum += aims(g, seed, noise) / 20.0 }
+        assert sum > low && sum < high
+    }
+}
+
+test "wishing alone moves nobody" {
+    let g = frond(3)
+    let l = alone(g)
+    let r = std.rand.seeded(1)
+    let (at, turn) = (l.at, l.turn)
+    l.mind.wish = sanguine.vec3(1.0, 0.0, 0.0)
+    for _ in 0..50 { l.mind.decide(l.stroke, l.turn, g.gene[0..primordia.GENES], mut r); let was = l.at; l.swim(255, 128, 1.0); l.at = l.at.sub(primordia.stream(was)) }
+    assert !l.swims() && l.at.sub(at).len() < 0.001 && l.turn == turn
+}
+
+test "every piece is where its body, bent and in the middle of a beat, has it" {
+    let s = eden(4)
+    // Until many have grown the muscles they bend with.
+    for _ in 0..150 { s.step { mut s => primordia.tick_alone(mut s) } }
+    let (all, lives) = everybody(mut s)
+    let (still, bent) = (0u64, 0u64)
+    let herds = herds_of(lives)
+    for h in 0..herds.len() { herds[h].move_all(s.res, all, lives, h, s.tick) }
+    for h in herds {
+        let k: u64 = 0
+        for n in 0..h.rows.len() {
+            let l = h.lives[n]
+            let i = all[h.rows[n].to_u64()].index.to_u64()
+            let (b, straight) = (s.res.held(i, l), s.res.body(i))
+            let (sin, cos) = (l.phase * 6.2831855).sin_cos()
+            for j in 0..l.sum.end.to_u64() {
+                // Whoever was thrown back by the glass has turned after its pieces were laid out.
+                let p = l.at.add(l.turn.rotate(b.piece[j].now(cos, sin)))
+                if l.at.x > 45.0 && l.at.x < 85.0 && l.at.y < 190.0 && l.at.z > 45.0 {
+                    assert p.sub(sanguine.vec3(h.x[k], h.y[k], h.z[k])).len() < 0.01
+                    if !l.swims() { still += 1 } else if b.piece[j].at.sub(straight.piece[j].at).len() > 0.05 { bent += 1 }
+                }
+                k += 1
+            }
+        }
+    }
+    assert still > 50 && bent > 10
+}
+
+test "who holds on to a wish longer changes its mind more slowly" {
+    let turned = [0.0f32; 2]
+    for k in 0u64..2 {
+        let s = eden(4)
+        for _ in 0..30 {
+            // Everybody alike, those born meanwhile too.
+            for i in 0..s.res.genes.len() / primordia.GENES { s.res.genes[i * primordia.GENES + primordia.HOLD] = if k == 0 { 0u8 } else { 255 } }
+            s.step { mut s => primordia.tick_alone(mut s) }
+        }
+        let (_, was) = everybody(mut s)
+        s.step { mut s => primordia.tick_alone(mut s) }
+        let (_, now) = everybody(mut s)
+        let (sum, all) = (0.0f32, 0.0f32)
+        for i in 0..std.num.min(was.len(), now.len()) {
+            if was[i].born != now[i].born || !was[i].swims() { continue }
+            sum += now[i].mind.wish.sub(was[i].mind.wish).len()
+            all += was[i].mind.wish.len()
+        }
+        turned[k] = sum / all.max(0.001)
+    }
+    assert turned[0] > 0.05 && turned[1] < turned[0] * 0.5 && turned[1] > 0.0
+}

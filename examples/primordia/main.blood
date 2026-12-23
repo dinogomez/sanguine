@@ -14,7 +14,7 @@
 namespace primordia
 
 /// Goes up when a type in a saved world changes.
-priv const VERSION: u64 = 2
+priv const VERSION: u64 = 3
 priv const EVERY: u64 = 1000
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -30,7 +30,7 @@ fn run(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } f
         let s = if number(args[1]) is .Some(seed) { world(seed) } else { sanguine.load(VERSION, std.sys.Fs.read(args[1])?)? }
         if film(mut s, args[2..])? { return 0 }
     }
-    let sense = args.len > 1 && (args[0] == "wild" || args[0].ends_with(".world") || number(args[0]).is_some())
+    let sense = args.len > 1 && (args[0] == "wild" || args[0].ends_with(".ark") || args[0].ends_with(".world") || number(args[0]).is_some())
     if args.len > 1 { for a in args[1..] { sense = sense && (a.ends_with(".world") || a.ends_with(".ark") || a.ends_with(".png") || number(a).is_some()) } }
     if !sense {
         std.sys.Stdio.eprintln("use: primordia SEED|FILE.world TICKS|FILE.world|FILE.png..")
@@ -51,7 +51,7 @@ fn run(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } f
         std.sys.Fs.write_atomic(args[args.len - 1], sheet(who, 6, 320))?
         return 0
     }
-    let s = if number(args[0]) is .Some(seed) { world(seed) } else { sanguine.load(VERSION, std.sys.Fs.read(args[0])?)? }
+    let s = if number(args[0]) is .Some(seed) { world(seed) } else if args[0].ends_with(".ark") { from_ark(std.sys.Fs.read(args[0])?)? } else { sanguine.load(VERSION, std.sys.Fs.read(args[0])?)? }
     for a in args[1..] {
         if a.ends_with(".ark") { std.sys.Fs.write_atomic(a, ark(s))?; continue }
         if a.ends_with(".world") { std.sys.Fs.write_atomic(a, sanguine.save(VERSION, s))?; continue }

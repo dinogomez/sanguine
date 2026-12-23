@@ -11,11 +11,11 @@ fn frond(n: u8) -> primordia.Genome {
     g
 }
 
-/// A grazer: `n` jaws, and behind them four rods that beat so that it swims.
+/// A grazer: `n` jaws, and behind them four rods that beat so that it swims, and bend to steer it.
 fn swimmer(n: u8) -> primordia.Genome {
     let g = plain()
     for (what, v) in [(primordia.TISSUE, 32 * primordia.MOUTH), (primordia.SHAPE, 64 * primordia.CONE), (primordia.COUNT, 16 * (n - 1)), (primordia.NEXT, 16)] { g.gene[what] = v }
-    for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.SHAPE, 64 * primordia.BOX), (primordia.COUNT, 48), (primordia.GIRTH, 10), (primordia.SWING, 140), (primordia.LAG, 180)] { g.gene[primordia.LIMB + what] = v }
+    for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.SHAPE, 64 * primordia.BOX), (primordia.COUNT, 48), (primordia.GIRTH, 10), (primordia.SWING, 140), (primordia.LAG, 180), (primordia.STEER, 220)] { g.gene[primordia.LIMB + what] = v }
     g.gene[primordia.GUT] = 64
     g.gene[primordia.BEAT] = 200
     g.gene[primordia.PULL + 8 * primordia.MOUTH.to_u64()] = 255
@@ -118,12 +118,12 @@ fn grazing(tissue: u8, mutates: bool) -> (u64, u64, u64) {
         let p = sanguine.vec3(20.0 + (k % 10).to_f32() * 17.0, 190.0, 20.0 + (k / 10).to_f32() * 17.0)
         assert primordia.place(mut s, plant, p, 60000, mut r)
     }
-    for _ in 0..60 { s.step { mut s => primordia.tick_alone(mut s) } }
+    for _ in 0..240 { s.step { mut s => primordia.tick_alone(mut s) } }
     let at: Vec<sanguine.Vec3> = []
     s.world.scan(primordia.Parts.bits().life) { t, _ => for l in t.life { if l.sum.pieces > 5 { at.push(l.at) } } }
     assert at.len() > 50
     for p in at { let _ = primordia.place(mut s, swimmer(2), p, 20000, mut r) }
-    for _ in 0..40 { s.step { mut s => primordia.tick_alone(mut s) } }
+    for _ in 0..160 { s.step { mut s => primordia.tick_alone(mut s) } }
     let got: u64 = 0
     s.world.scan(primordia.Parts.bits().life) { t, _ => for l in t.life { got += l.diet.plants.to_u64() } }
     (got, s.res.deaths.spine, s.res.kinds.len() - s.res.sparks)

@@ -64,16 +64,17 @@ priv fn sink(mut beam: [f32], mut shade: [f32]) requires beam.len == shade.len {
     }
 }
 
-/// Where the water goes, slowly: up in the middle of the cube and down at its walls.
+/// Where the water goes in a tick, slowly: up in the middle of the cube and down at its walls.
 @inline
 pub fn stream(p: sanguine.Vec3) -> sanguine.Vec3 {
     let (x, y, z) = (p.x / SIDE - 0.5, p.y / SIDE, p.z / SIDE - 0.5)
     let (up, out) = (y * (1.0 - y), (y - 0.5) * 2.0)
     let edge = (0.25 - x * x).max(0.0) * (0.25 - z * z).max(0.0) * 16.0
-    sanguine.vec3(x * edge * out * 0.5, up * (0.5 - 4.0 * (x * x + z * z)) * 0.6, z * edge * out * 0.5)
+    sanguine.vec3(x * edge * out * 0.125, up * (0.5 - 4.0 * (x * x + z * z)) * 0.15, z * edge * out * 0.125)
 }
 
-/// What is left of the dead sinks and drifts, loses its energy, and in the end comes apart into loose matter.
+/// What becomes in a turn of what is left of the dead: it sinks and drifts, loses its energy, and in the end comes
+/// apart into loose matter.
 pub fn Water.rot(mut w: Water, mut r: std.rand.Rng) {
     let i: u64 = 0
     while i < w.motes.len() {
@@ -90,7 +91,7 @@ pub fn Water.rot(mut w: Water, mut r: std.rand.Rng) {
             continue
         }
         let jolt = sanguine.vec3((luck >> 10 & 255).to_f32() - 127.5, (luck >> 20 & 255).to_f32() - 147.5, (luck >> 30 & 255).to_f32() - 127.5).scale(0.0012)
-        let to = m.at.add(stream(m.at)).add(jolt)
+        let to = m.at.add_scaled(stream(m.at), TURN.to_f32()).add(jolt)
         m.at = to.max(sanguine.Vec3.splat(0.0)).min(sanguine.Vec3.splat(SIDE - 0.01))
         w.motes[i] = m
         i += 1

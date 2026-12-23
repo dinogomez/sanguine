@@ -3,7 +3,7 @@ namespace primordia
 
 /// Limbs all alike and joined to nothing.
 fn plain() -> primordia.Genome {
-    let g = primordia.Genome { gene: [128; 216] }
+    let g = primordia.Genome { gene: [128; 238] }
     for l in 0..primordia.LIMBS {
         for (what, v) in [(primordia.COUNT, 0u8), (primordia.NEXT, 255), (primordia.FORK, 255), (primordia.GAP, 0), (primordia.SWING, 0)] { g.gene[l * primordia.LIMB + what] = v }
     }
@@ -88,4 +88,51 @@ test "a body goes and turns just so that no force of the water is left over" {
         assert force.len() < 0.002 * size + 1.0e-4 && torque.len() < 0.002 * size + 1.0e-3
     }
     assert moved > 10
+}
+
+/// Whether two bodies are the same but for rounding.
+fn alike(a: primordia.Body, b: primordia.Body) -> bool {
+    let ok = a.len == b.len
+    for i in 0..a.len {
+        let (p, q) = (a.piece[i], b.piece[i])
+        for (v, w) in [(p.at, q.at), (p.ahead, q.ahead), (p.flat, q.flat), (p.a, q.a), (p.b, q.b), (p.turn_a, q.turn_a), (p.turn_b, q.turn_b)] { ok = ok && v.sub(w).len() < 0.001 }
+    }
+    ok
+}
+
+test "a body that bends stays in one piece, and one that wants nothing does not bend" {
+    let r = std.rand.seeded(12)
+    let bends: u64 = 0
+    for _ in 0..300 {
+        let g = primordia.Genome.chance(mut r)
+        for _ in 0..30 { g = g.copied(mut r) }
+        let b = primordia.Body.of(g)
+        let out = b
+        primordia.bent(b.piece[0..b.len], sanguine.Vec3 {}, mut out.piece[0..b.len])
+        assert alike(b, out)
+        let to = sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).unit_or(sanguine.vec3(1.0, 0.0, 0.0))
+        primordia.bent(b.piece[0..b.len], to, mut out.piece[0..b.len])
+        if !alike(b, out) { bends += 1 }
+        for i in 1..std.num.max(b.len, 1) {
+            // Where a piece meets its stem is as far from the middle of either as it was.
+            let k = b.piece[i].stem.to_u64()
+            let (was, now) = (b.piece[i].at.sub(b.piece[i].ahead.scale(b.piece[i].half)), out.piece[i].at.sub(out.piece[i].ahead.scale(out.piece[i].half)))
+            assert (was.sub(b.piece[k].at).len() - now.sub(out.piece[k].at).len()).abs() < 0.001 && (out.piece[i].ahead.len() - 1.0).abs() < 0.001
+        }
+    }
+    assert bends > 30
+}
+
+test "limbs that come in pairs are each other's mirror image, and beat like it" {
+    let g = plain()
+    for (what, v) in [(primordia.FORK, 16u8), (primordia.PAIR, 255), (primordia.FAN, 96), (primordia.LEAN, 90)] { g.gene[what] = v }
+    for (what, v) in [(primordia.TISSUE, 32 * primordia.MUSCLE), (primordia.COUNT, 64u8), (primordia.CURL, 170), (primordia.TWIST, 190), (primordia.SWING, 200), (primordia.LAG, 170), (primordia.SHAPE, 64)] { g.gene[primordia.LIMB + what] = v }
+    let b = primordia.Body.of(g)
+    assert b.len == 21
+    // The heart points along z and bends about x, so that x is the way from hand to hand.
+    for i in 0u64..10 {
+        let (p, q) = (b.piece[1 + 2 * i], b.piece[2 + 2 * i])
+        for (v, w) in [(p.at, q.at), (p.ahead, q.ahead), (p.a, q.a), (p.b, q.b)] { assert v.sub(sanguine.vec3(-w.x, w.y, w.z)).len() < 0.001 }
+        assert p.at.x.abs() > 0.1 && p.a.len() + p.b.len() > 0.01
+    }
 }

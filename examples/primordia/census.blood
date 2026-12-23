@@ -3,7 +3,10 @@ namespace primordia
 
 /// One way of making a living, and the averages of all who do.
 @derive(Copy)
-pub struct Guild { pub count: u64 = 0, pub pieces: f64 = 0.0, pub limbs: f64 = 0.0, pub largest: u32 = 0, pub speed: f64 = 0.0, pub movers: u64 = 0, pub force: f64 = 0.0, pub tissue: [f64; 8] = [0.0; 8] }
+pub struct Guild {
+    pub count: u64 = 0, pub pieces: f64 = 0.0, pub limbs: f64 = 0.0, pub largest: u32 = 0, pub speed: f64 = 0.0, pub movers: u64 = 0,
+    /// How many swimmers want something just now, and how straight they go there, all added up: -1 to 1 for each.
+    pub want: u64 = 0, pub aim: f64 = 0.0, pub force: f64 = 0.0, pub tissue: [f64; 8] = [0.0; 8] }
 
 pub struct Census {
     pub tick: u64, pub living: u64, pub kinds: u64,
@@ -13,9 +16,10 @@ pub struct Census {
     pub loose: u64, pub alive: u64, pub dead: u64,
 }
 
-/// How far a creature swims by itself in a tick, in a straight line.
+/// How far a creature swims by itself in a tick, in a straight line and with all its might.
 pub fn Life.pace(l: Life, beat: u8) -> f32 {
-    let still = Life { stroke: Stroke { go: l.stroke.go, turn: l.stroke.turn }, at: sanguine.Vec3.splat(SIDE * 0.5) }
+    let hard = sanguine.vec3(0.0, 0.0, 1.0)
+    let still = Life { stroke: Stroke { go: l.stroke.go, turn: l.stroke.turn, work: l.stroke.work, ..Stroke {} }, mind: Mind { will: hard, next: hard, ..Mind {} }, at: sanguine.Vec3.splat(SIDE * 0.5) }
     let at = still.at
     still.swim(beat, 128, 1.0)
     still.at.sub(at).sub(stream(at)).len()
@@ -34,15 +38,16 @@ pub fn census(mut s: sanguine.Sim<Parts, Cube, Input>) -> Census {
             g.largest = std.num.max(g.largest, l.sum.pieces)
             let pace = l.pace(s.res.genes[i * GENES + BEAT])
             g.speed += pace.to_f64()
-            if pace > 0.2 { g.movers += 1 }
-            let (limbs, before) = (0u32, 255u64)
+            if pace > 0.05 { g.movers += 1; if l.mind.wish.len() > 0.05 { g.want += 1; g.aim += l.mind.went.to_f64() } }
+            let limbs = 0u32
+            let first = s.res.first[i].to_u64()
             for k in 0..s.res.len[i].to_u64() {
                 if !l.has.has(k) { continue }
-                let info = s.res.info[i * PIECES + k]
+                let info = s.res.info[first + k]
                 g.tissue[tissue_of(info).to_u64()] += 1.0
                 if tissue_of(info) == MOUTH { g.force += bulk_of(info).to_f64() }
                 // A limb begins where the kind of limb is not that of the bead before.
-                if k == 0 || limb_of(info) != limb_of(s.res.info[i * PIECES + stem_of(info)]) { limbs |= 1u32 << limb_of(info).to_u32() }
+                if k == 0 || limb_of(info) != limb_of(s.res.info[first + stem_of(info)]) { limbs |= 1u32 << limb_of(info).to_u32() }
             }
             g.limbs += limbs.popcount().to_f64()
             c.guilds[l.lives_on()] = g
@@ -62,7 +67,7 @@ pub fn Census.line(c: Census, s: sanguine.Sim<Parts, Cube, Input>) -> str {
         let g = c.guilds[k]
         if g.count == 0 { continue }
         let n = g.count.to_f64()
-        out = "${out} | ${GUILDS[k]} ${g.count} pieces ${few(g.pieces / n, 10.0)} most ${g.largest} limbs ${few(g.limbs / n, 10.0)} pace ${few(g.speed / n, 1000.0)} movers ${g.movers} bite ${few(g.force / n, 10.0)} of"
+        out = "${out} | ${GUILDS[k]} ${g.count} pieces ${few(g.pieces / n, 10.0)} most ${g.largest} limbs ${few(g.limbs / n, 10.0)} pace ${few(g.speed / n, 1000.0)} movers ${g.movers} aim ${few(g.aim / std.num.max(g.want, 1).to_f64(), 100.0)} bite ${few(g.force / n, 10.0)} of"
         for t in 0u64..8 { out = "${out} ${few(100.0 * g.tissue[t] / g.pieces, 1.0)}" }
     }
     out
@@ -84,7 +89,7 @@ pub fn commonest(mut s: sanguine.Sim<Parts, Cube, Input>, most: u64) -> (Vec<(Bo
             for row in 0..ids.len() { let l = t.life[row]; if l.kind.to_u64() == kind && l.sum.pieces > life.sum.pieces { i = ids[row].index.to_u64(); life = l } }
         }
         let g = s.res.genome(i)
-        let b = Body.of(g)
+        let b = s.res.body(i)
         lines.push("${n}: ${life.sum.pieces} of ${b.len} pieces, ${-best[n].0} alive, on ${GUILDS[life.lives_on()]}, gut ${g.gene[GUT]}, pace ${few(life.pace(g.gene[BEAT]).to_f64(), 1000.0)}, since ${s.res.kinds[kind].born}")
         who.push((b, life.has, g))
     }
@@ -119,12 +124,12 @@ priv fn sound(s: sanguine.Sim<Parts, Cube, Input>) -> bool {
         for k in 0..ids.len() {
             let (l, i) = (t.life[k], ids[k].index.to_u64())
             let sum = Sum {}
-            for j in 0..PIECES {
+            for j in 0..s.res.len[i].to_u64() {
                 if !l.has.has(j) { continue }
-                let info = s.res.info[i * PIECES + j]
+                let info = s.res.info[s.res.first[i].to_u64() + j]
                 sum.add(tissue_of(info), bulk_of(info), true)
                 sum.end = j.to_u32() + 1
-                if j > 0 && !l.has.has(stem_of(info)) || j >= s.res.len[i].to_u64() { ok = false }
+                if j > 0 && !l.has.has(stem_of(info)) { ok = false }
             }
             alive[l.kind.to_u64()] += 1
             if !s.res.knows(ids[k]) || !l.has.has(0) || sum != l.sum || !inside(l.at) { ok = false }

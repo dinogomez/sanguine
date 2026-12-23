@@ -1,5 +1,5 @@
-/// The living half: how a body lives on light, bites, grows, swims, is drawn and driven, breeds and comes
-/// apart. The laws speak of leaves, mouths and muscles, never of plants, grazers or hunters: who becomes
+/// The living half: how a body lives on light, bites, grows, breeds and comes apart; for how it moves see
+/// nerves.blood. The laws speak of leaves, mouths and muscles, never of plants, grazers or hunters: who becomes
 /// what is for nobody here to say, and `diet` only records what each one lived on.
 namespace primordia
 
@@ -14,10 +14,12 @@ pub struct Life {
     pub stroke: Stroke = Stroke {},
     /// Whether its body has changed since its stroke was worked out.
     pub stale: bool = false,
-    /// What all it is drawn to and driven from does to it: a push and a twist.
+    /// How whoever it touches pushes it.
     pub push: sanguine.Vec3 = sanguine.Vec3 {},
-    pub twist: sanguine.Vec3 = sanguine.Vec3 {},
-    /// Light its leaves caught in the last tick.
+    pub mind: Mind = Mind {},
+    /// Energy its muscles have used that it has not paid for yet.
+    pub tired: f32 = 0.0,
+    /// Light its leaves caught the last time.
     pub lit: f32 = 0.0,
     pub energy: u32 = 0,
     /// Matter taken in and not yet built with.
@@ -38,7 +40,7 @@ pub struct Sum {
     /// No piece from this one on is there.
     pub end: u32 = 0,
     pub bulk: u32 = 0, pub mouths: u32 = 0, pub fat: u32 = 0,
-    /// Energy they need in a tick, in quarters.
+    /// Energy they need in a turn (see `TURN`), in quarters.
     pub upkeep: u32 = 0,
 }
 
@@ -49,25 +51,26 @@ pub struct Parts { pub life: Vec<Life> = [] }
 @derive(Copy, sanguine.Component)
 pub struct Kind { pub parent: u32, pub born: u32, pub alive: u32 = 0, pub peak: u32 = 0, pub gone: u32 = 0 }
 
-/// Three columns of numbers: points.
-@derive(Default, sanguine.Component)
-pub struct Points { pub x: Vec<f32> = [], pub y: Vec<f32> = [], pub z: Vec<f32> = [] }
-priv fn Points.push(mut p: Points) { p.x.push(0.0); p.y.push(0.0); p.z.push(0.0) }
-priv fn Points.put(mut p: Points, i: u64, v: sanguine.Vec3) { p.x[i] = v.x; p.y[i] = v.y; p.z[i] = v.z }
-
 @derive(Default, sanguine.Component)
 pub struct Cube {
     pub water: Water = Water {},
-    /// By entity index: who that is, its genes (GENES bytes each) and its body (PIECES of each number, see
-    /// `Body`).
+    /// By entity index: who that is, its genes (GENES bytes each), and where the pieces of its body are in the
+    /// columns after that: `len` of them from `first` on, those that it does not have among them.
     pub ids: Vec<sanguine.Entity> = [],
     pub genes: Vec<u8> = [],
     pub len: Vec<u32> = [],
-    pub c: Points = Points {}, pub a: Points = Points {}, pub b: Points = Points {},
-    /// How far from its middle each piece touches, how much of it shows, and the rest: see `stem_of` and on.
+    pub first: Vec<u32> = [],
+    pub piece: Vec<Piece> = [],
+    /// Where each piece is, in which cell (NOBODY: in none) and whose it is; how far from its middle it touches,
+    /// how much of it shows, and the rest: see `stem_of` and on.
+    pub x: Vec<f32> = [], pub y: Vec<f32> = [], pub z: Vec<f32> = [],
+    pub cell: Vec<u32> = [],
+    pub owner: Vec<u32> = [],
     pub wide: Vec<f32> = [],
     pub shows: Vec<f32> = [],
     pub info: Vec<u32> = [],
+    /// Room in these columns that the dead have left: places with room for 8 pieces, for 16, and so on.
+    pub free: Vec<Vec<u32>> = [],
     pub kinds: Vec<Kind> = [],
     /// The genes of the first of each kind.
     pub founders: Vec<u8> = [],
@@ -90,17 +93,23 @@ pub struct Input { pub genes: Vec<u8> = [], pub at: sanguine.Vec3 = sanguine.Vec
 
 priv const NOBODY: u32 = 0xFFFF_FFFF
 
-/// By tissue: leaf, root, mouth, muscle, shell, spine, feeler, fat. Quarters of energy per tick that keep a
+/// Every so many ticks each creature has its turn to live on light, pay, wear, grow and breed. Only who swims
+/// moves, looks about and bites in every tick: nothing much changes for the others.
+pub const TURN: u64 = 4
+@inline
+priv fn has_turn(i: u64, now: u64) -> bool { (i + now) % TURN == 0 }
+
+/// By tissue: leaf, root, mouth, muscle, shell, spine, feeler, fat. Quarters of energy per turn that keep a
 /// unit of matter in it alive,
 priv const UPKEEP: [u32; 8] = [3, 3, 8, 4, 1, 1, 6, 1]
 /// and how hard it is to bite off.
 priv const TOUGH: [u32; 8] = [6, 6, 10, 10, 60, 12, 4, 4]
-/// Energy per tick that keeps a heart beating, however large the body.
+/// Energy per turn that keeps a heart beating, however large the body.
 priv const HEART: u32 = 35
-/// What a surface of 1 gets in a tick out of full light, if it is a leaf.
+/// What a surface of 1 gets in a turn out of full light, if it is a leaf.
 priv const FEAST: f32 = 300.0
 /// Energy per tick that muscles need for each unit of work.
-priv const EFFORT: f32 = 0.02
+priv const EFFORT: f32 = 0.25
 
 /// What is known of a piece in one number: the piece it grows on (8 bits), its tissue (3), its kind of limb
 /// (3), its shape (2) and its matter (from bit 16 up).
@@ -135,13 +144,10 @@ pub fn world(seed: u64) -> sanguine.Sim<Parts, Cube, Input> {
     s
 }
 
-/// Everything there is to touch as this tick finds it. Creatures go by their row here: `who` is each one's
-/// entity index, and its pieces are at `from[row]..from[row] + end`, those it lacks among them.
+/// Everybody as this tick finds them. Creatures go by their row here: `who` is each one's entity index, and `row`
+/// the way back.
 priv struct Crowd {
-    who: Vec<u32>, from: Vec<u32>,
-    x: Vec<f32>, y: Vec<f32>, z: Vec<f32>,
-    /// The row each piece belongs to.
-    owner: Vec<u32>,
+    who: Vec<u32>, row: Vec<u32>,
     light: Vec<f32>,
     /// What is in cell v of the grid: `items[start[v]..start[v + 1]]`. From MOTES up a mote, below that a piece.
     start: Vec<u32>, items: Vec<u32>,
@@ -149,8 +155,26 @@ priv struct Crowd {
 
 priv const MOTES: u32 = 0x8000_0000
 
+/// Where piece `n` of all is.
 @inline
-priv fn Crowd.at(c: Crowd, i: u64) -> sanguine.Vec3 { sanguine.vec3(c.x[i], c.y[i], c.z[i]) }
+fn Cube.at(s: Cube, n: u64) -> sanguine.Vec3 { sanguine.vec3(s.x[n], s.y[n], s.z[n]) }
+
+/// The body that creature `i` is to have, as it holds itself when it wants nothing.
+pub fn Cube.body(s: Cube, i: u64) -> Body {
+    let b = Body { len: s.len[i].to_u64(), piece: [Piece {}; 160] }
+    for k in 0..b.len { b.piece[k] = s.piece[s.first[i].to_u64() + k] }
+    b
+}
+
+/// The same as it holds itself now.
+pub fn Cube.held(s: Cube, i: u64, l: Life) -> Body {
+    let b = s.body(i)
+    if !l.swims() { return b }
+    let out = b
+    bent(b.piece[0..b.len], l.mind.bend(l.stroke), mut out.piece[0..b.len])
+    for p in mut out.piece { p.a = p.a.scale(l.mind.will.z); p.b = p.b.scale(l.mind.will.z); p.turn_a = p.turn_a.scale(l.mind.will.z); p.turn_b = p.turn_b.scale(l.mind.will.z) }
+    out
+}
 
 /// A child on its way into the world.
 priv struct Child { genome: Genome, at: sanguine.Vec3, energy: u32, matter: u32, parent: u32 }
@@ -161,10 +185,10 @@ priv const HERD: u64 = 128
 /// One tick. First everybody moves, then everybody notices what is around, both on all threads there are;
 /// then they act on each other, one after another.
 pub fn tick(mut s: sanguine.Sim<Parts, Cube, Input>) needs { std.tasks.Tasks } {
-    let (all, lives) = everybody(s)
+    let (all, lives) = everybody(mut s)
     let herds = herds_of(lives)
-    std.tasks.par_for_chunks_mut(mut herds.view_of_mut(), 1) { h: u64, mut part: [Moved] => part[0].move_all(s.res, all, lives, h) }
-    let crowd = gather(s.res, all, herds, mut lives)
+    std.tasks.par_for_chunks_mut(mut herds.view_of_mut(), 1) { h: u64, mut part: [Moved] => part[0].move_all(s.res, all, lives, h, s.tick) }
+    let crowd = gather(mut s.res, all, herds, mut lives)
     let (seed, now) = (s.seed, s.tick)
     let cube = std.mem.take(mut s.res)
     std.tasks.par_for_chunks_mut(mut lives.view_of_mut(), HERD) { h: u64, mut part: [Life] => cube.sense_all(crowd, h, mut part, seed, now) }
@@ -174,20 +198,23 @@ pub fn tick(mut s: sanguine.Sim<Parts, Cube, Input>) needs { std.tasks.Tasks } {
 
 /// The same on this thread alone, for WebAssembly, where what Blood has for threads does not link.
 pub fn tick_alone(mut s: sanguine.Sim<Parts, Cube, Input>) {
-    let (all, lives) = everybody(s)
+    let (all, lives) = everybody(mut s)
     let herds = herds_of(lives)
-    for h in 0..herds.len() { herds[h].move_all(s.res, all, lives, h) }
-    let crowd = gather(s.res, all, herds, mut lives)
+    for h in 0..herds.len() { herds[h].move_all(s.res, all, lives, h, s.tick) }
+    let crowd = gather(mut s.res, all, herds, mut lives)
     for h in 0..herds.len() { s.res.sense_all(crowd, h, mut lives[h * HERD..std.num.min((h + 1) * HERD, lives.len())], s.seed, s.tick) }
     act(mut s, all, crowd, mut lives)
 }
 
-priv fn everybody(s: sanguine.Sim<Parts, Cube, Input>) -> (Vec<sanguine.Entity>, Vec<Life>) {
-    let all: Vec<sanguine.Entity> = []
-    let lives: Vec<Life> = []
-    s.world.scan(Parts.bits().life) { t, ids =>
-        for k in 0..ids.len() { if s.res.knows(ids[k]) { all.push(ids[k]); lives.push(t.life[k]) } }
-    }
+/// Who lives here, and a copy of their lives, which `act` puts in the place of the old ones.
+priv fn everybody(mut s: sanguine.Sim<Parts, Cube, Input>) -> (Vec<sanguine.Entity>, Vec<Life>) {
+    let (all, lives, strange): (Vec<sanguine.Entity>, Vec<Life>, Vec<sanguine.Entity>) = ([], [], [])
+    s.world.scan(Parts.bits().life) { _, ids => for id in ids { if !s.res.knows(id) { strange.push(id) } } }
+    // An agent can make creatures with `spawn` that never appeared here. They have no body, and do not stay.
+    for id in strange { let _ = s.world.despawn(id) }
+    all.reserve(s.world.len())
+    lives.reserve(s.world.len())
+    s.world.scan(Parts.bits().life) { t, ids => for k in 0..ids.len() { all.push(ids[k]); lives.push(t.life[k]) } }
     (all, lives)
 }
 
@@ -196,63 +223,60 @@ priv fn herds_of(lives: Vec<Life>) -> Vec<Moved> { [Moved {} for _ in 0..(lives.
 priv fn act(mut s: sanguine.Sim<Parts, Cube, Input>, all: Vec<sanguine.Entity>, crowd: Crowd, mut lives: Vec<Life>) {
     let r = s.random(1)
     let (n, now) = (all.len(), s.tick)
-    // First come, first served, so the order turns round every tick.
-    for k in 0..n { feed(mut s.res, crowd, mut lives, if now % 2 == 0 { k } else { n - 1 - k }, mut r) }
+    // First come, first served, so the order turns round every turn.
+    for k in 0..n { feed(mut s.res, crowd, mut lives, if now / TURN % 2 == 0 { k } else { n - 1 - k }, now, mut r) }
     let children: Vec<Child> = []
-    for row in 0..n { s.res.spend(crowd, row, mut lives[row], now.to_u32(), mut children, mut r) }
-    let row: u64 = 0
-    s.world.each(Parts.bits().life) { mut t, ids =>
-        // The same creatures in the same order as above.
-        for k in 0..ids.len() { if row < n && all[row] == ids[k] { t.life[k] = lives[row]; row += 1 } }
-    }
+    for row in 0..n { if has_turn(crowd.who[row].to_u64(), now) { s.res.spend(crowd, row, mut lives[row], now.to_u32(), mut children, mut r) } }
+    let dead: Vec<sanguine.Entity> = []
     for k in 0..n {
         if lives[k].has.has(0) { continue }
-        s.res.ids[crowd.who[k].to_u64()] = sanguine.Entity.none()
-        let _ = s.world.despawn(all[k])
+        s.res.vacate(crowd.who[k].to_u64())
+        dead.push(all[k])
         let kind = lives[k].kind.to_u64()
         if s.res.kinds[kind].alive == 0 { s.res.kinds[kind].gone = now.to_u32() }
     }
+    let row: u64 = 0
+    // The same creatures in the same order as when they were copied.
+    s.world.each(Parts.bits().life) { mut t, ids => for k in 0..ids.len() { t.life[k] = lives[row]; row += 1 } }
+    for id in dead { let _ = s.world.despawn(id) }
     for c in children { appear(mut s, c.genome, c.at, c.energy, c.matter, c.parent, mut r) }
     if s.input.genes.len() == GENES {
-        let g = Genome { gene: [0; 216] }
+        let g = Genome { gene: [0; 238] }
         for i in 0..GENES { g.gene[i] = s.input.genes[i] }
         let p = s.input.at.max(sanguine.Vec3.splat(0.0)).min(sanguine.Vec3.splat(SIDE - 0.01))
         let _ = place(mut s, g, p, 20000, mut r)
     }
-    s.res.water.rot(mut r)
-    s.res.water.spread(mut r, now)
-    for _ in 0..4 { spark(mut s, mut r) }
+    if now % TURN == 0 { s.res.water.rot(mut r); s.res.water.spread(mut r, now / TURN) }
+    spark(mut s, mut r)
 }
 
-/// An agent can make creatures with `spawn` that never appeared here. They have no body, and nothing happens to them.
+/// Whether that is somebody with a body here.
 pub fn Cube.knows(c: Cube, id: sanguine.Entity) -> bool { let i = id.index.to_u64(); i < c.ids.len() && c.ids[i] == id }
 
-/// One herd after it has moved, and the cell each piece is in.
-priv struct Moved { lives: Vec<Life> = [], x: Vec<f32> = [], y: Vec<f32> = [], z: Vec<f32> = [], cells: Vec<u32> = [] }
+/// Those of a herd who moved, and where their pieces are.
+struct Moved { rows: Vec<u32> = [], held: Vec<Piece> = [], lives: Vec<Life> = [], x: Vec<f32> = [], y: Vec<f32> = [], z: Vec<f32> = [], cells: Vec<u32> = [] }
 
-/// Finds out where all pieces of everybody are, now that they have moved.
-priv fn gather(s: Cube, all: Vec<sanguine.Entity>, herds: Vec<Moved>, mut lives: Vec<Life>) -> Crowd {
-    let c = Crowd { who: [id.index for id in all], from: [], x: [], y: [], z: [], owner: [], light: [0.0f32 for _ in 0..GRID * GRID * GRID], start: [0u32 for _ in 0..GRID * GRID * GRID + 1], items: [] }
-    let cells: Vec<u32> = []
-    lives.clear()
+/// Finds out who is in which cell and how much light there is, now that they have moved.
+priv fn gather(mut s: Cube, all: Vec<sanguine.Entity>, herds: Vec<Moved>, mut lives: Vec<Life>) -> Crowd {
     for h in herds {
         let k: u64 = 0
-        for l in h.lives {
-            let row = lives.len()
-            c.from.push(c.x.len().to_u32())
-            let at = c.who[row].to_u64() * PIECES
-            for j in 0..l.sum.end.to_u64() {
-                c.x.push(h.x[k]); c.y.push(h.y[k]); c.z.push(h.z[k])
-                c.owner.push(row.to_u32())
-                cells.push(h.cells[k])
-                if h.cells[k] != NOBODY {
-                    let v = h.cells[k].to_u64()
-                    c.start[v] += 1
-                    if tissue_of(s.info[at + j]) == LEAF { c.light[v] += s.shows[at + j] * 0.3 }
-                }
-                k += 1
-            }
-            lives.push(l)
+        for n in 0..h.rows.len() {
+            let row = h.rows[n].to_u64()
+            lives[row] = h.lives[n]
+            let first = s.first[all[row].index.to_u64()].to_u64()
+            for j in first..first + h.lives[n].sum.end.to_u64() { s.x[j] = h.x[k]; s.y[j] = h.y[k]; s.z[j] = h.z[k]; s.cell[j] = h.cells[k]; k += 1 }
+        }
+    }
+    let c = Crowd { who: [id.index for id in all], row: [NOBODY for _ in s.ids], light: [0.0f32 for _ in 0..GRID * GRID * GRID], start: [0u32 for _ in 0..GRID * GRID * GRID + 1], items: [] }
+    for row in 0..all.len() {
+        let i = c.who[row].to_u64()
+        c.row[i] = row.to_u32()
+        let first = s.first[i].to_u64()
+        for n in first..first + lives[row].sum.end.to_u64() {
+            if s.cell[n] == NOBODY { continue }
+            let v = s.cell[n].to_u64()
+            c.start[v] += 1
+            if tissue_of(s.info[n]) == LEAF { c.light[v] += s.shows[n] * 0.3 }
         }
     }
     fall(mut c.light)
@@ -260,25 +284,34 @@ priv fn gather(s: Cube, all: Vec<sanguine.Entity>, herds: Vec<Moved>, mut lives:
     let sum: u32 = 0
     for n in mut c.start { sum += n; n = sum }
     c.items = [0u32 for _ in 0..sum.to_u64()]
-    for k in 0..cells.len() { if cells[k] != NOBODY { let v = cells[k].to_u64(); c.start[v] -= 1; c.items[c.start[v].to_u64()] = k.to_u32() } }
+    for row in 0..all.len() {
+        let first = s.first[c.who[row].to_u64()].to_u64()
+        for n in first..first + lives[row].sum.end.to_u64() { if s.cell[n] != NOBODY { let v = s.cell[n].to_u64(); c.start[v] -= 1; c.items[c.start[v].to_u64()] = n.to_u32() } }
+    }
     for k in 0..s.water.motes.len() { let v = cell_of(s.water.motes[k].at); c.start[v] -= 1; c.items[c.start[v].to_u64()] = MOTES | k.to_u32() }
     c
 }
 
-priv fn Moved.move_all(mut m: Moved, s: Cube, all: Vec<sanguine.Entity>, lives: Vec<Life>, herd: u64) {
-    for row in herd * HERD..std.num.min((herd + 1) * HERD, lives.len()) { m.move_one(s, all[row].index.to_u64(), lives[row]) }
+fn Moved.move_all(mut m: Moved, s: Cube, all: Vec<sanguine.Entity>, lives: Vec<Life>, herd: u64, now: u64) {
+    m.held = [Piece {} for _ in 0..PIECES]
+    for row in herd * HERD..std.num.min((herd + 1) * HERD, lives.len()) {
+        let i = all[row].index.to_u64()
+        if lives[row].swims() { m.move_one(s, i, row, lives[row], 1.0) } else if has_turn(i, now) { m.move_one(s, i, row, lives[row], TURN.to_f32()) }
+    }
 }
 
-/// Moves the creature with entity index `i` and adds it.
-priv fn Moved.move_one(mut m: Moved, s: Cube, i: u64, life: Life) {
+/// Moves the creature with entity index `i` for so many ticks and adds it.
+priv fn Moved.move_one(mut m: Moved, s: Cube, i: u64, row: u64, life: Life, ticks: f32) {
     let l = life
-    l.swim(s.genes[i * GENES + BEAT], s.genes[i * GENES + FLOAT], 1.0)
-    let (from, n, at) = (m.x.len(), l.sum.end.to_u64(), i * PIECES)
-    for _ in 0..n { m.x.push(0.0); m.y.push(0.0); m.z.push(0.0) }
-    let (sin, cos) = (l.phase * 6.2831855).sin_cos()
-    pose(mut m.x[from..from + n], mut m.y[from..from + n], mut m.z[from..from + n],
-        s.c.x[at..at + n], s.c.y[at..at + n], s.c.z[at..at + n], s.a.x[at..at + n], s.a.y[at..at + n], s.a.z[at..at + n],
-        s.b.x[at..at + n], s.b.y[at..at + n], s.b.z[at..at + n], cos, sin, l.at, l.turn)
+    l.swim(s.genes[i * GENES + BEAT], s.genes[i * GENES + FLOAT], ticks)
+    let (from, n) = (m.x.len(), l.sum.end.to_u64())
+    let first = s.first[i].to_u64()
+    let (e, f, g) = (l.turn.rotate(sanguine.vec3(1.0, 0.0, 0.0)), l.turn.rotate(sanguine.vec3(0.0, 1.0, 0.0)), l.turn.rotate(sanguine.vec3(0.0, 0.0, 1.0)))
+    if l.swims() {
+        let (sin, cos) = (l.phase * 6.2831855).sin_cos()
+        bent(s.piece[first..first + n], l.mind.bend(l.stroke), mut m.held[0..n])
+        for k in 0..n { m.put(m.held[k].now(cos * l.mind.will.z, sin * l.mind.will.z), l.at, e, f, g) }
+    } else { for k in first..first + n { m.put(s.piece[k].at, l.at, e, f, g) } }
     // The glass: whoever sticks out is pushed back in, and whoever swam into it is thrown back like light
     // from a mirror from the next tick on. Else the fastest would soon all press against it for good.
     let (low, high) = (sanguine.Vec3.splat(0.0), sanguine.Vec3.splat(0.0))
@@ -300,175 +333,39 @@ priv fn Moved.move_one(mut m: Moved, s: Cube, i: u64, life: Life) {
         m.x[from + k] -= back.x; m.y[from + k] -= back.y; m.z[from + k] -= back.z
         m.cells.push(if l.has.has(k) { cell_of(sanguine.vec3(m.x[from + k], m.y[from + k], m.z[from + k])).to_u32() } else { NOBODY })
     }
+    m.rows.push(row.to_u32())
     m.lives.push(l)
 }
 
-/// Puts all pieces of a body where they are at this moment of its beat.
-@inline(never)
-priv fn pose(
-    mut x: [f32], mut y: [f32], mut z: [f32], cx: [f32], cy: [f32], cz: [f32], ax: [f32], ay: [f32], az: [f32], bx: [f32], by: [f32], bz: [f32],
-    cos: f32, sin: f32, at: sanguine.Vec3, turn: sanguine.Quat,
-) requires x.len == y.len && y.len == z.len && z.len == cx.len && cx.len == cy.len && cy.len == cz.len && cz.len == ax.len && ax.len == ay.len && ay.len == az.len
-    && az.len == bx.len && bx.len == by.len && by.len == bz.len {
-    let (e, f, g) = (turn.rotate(sanguine.vec3(1.0, 0.0, 0.0)), turn.rotate(sanguine.vec3(0.0, 1.0, 0.0)), turn.rotate(sanguine.vec3(0.0, 0.0, 1.0)))
-    for i in 0..x.len {
-        let (u, v, w) = (cx[i] + ax[i] * cos + bx[i] * sin, cy[i] + ay[i] * cos + by[i] * sin, cz[i] + az[i] * cos + bz[i] * sin)
-        x[i] = at.x + e.x * u + f.x * v + g.x * w
-        y[i] = at.y + e.y * u + f.y * v + g.y * w
-        z[i] = at.z + e.z * u + f.z * v + g.z * w
-    }
-}
-
-/// Beats in a tick.
+/// Adds a piece that is at `p` seen from a heart at `at`, whose own three directions are `e`, `f` and `g`.
 @inline
-pub fn beats(beat: u8) -> f32 { 0.1 + beat.to_f32() / 32.0 }
-
-/// Moves a creature by `part` of a tick, all of it (1) but for films: its stroke, the water, and what pulls at it.
-pub fn Life.swim(mut l: Life, beat: u8, float: u8, part: f32) {
-    let b = beats(beat) * part
-    l.phase += b
-    l.phase -= l.phase.floor()
-    // Whoever turns with every beat swims along a screw: what it goes along the axis adds up, and across
-    // it only the chord of the bend is left.
-    let half = rotation(l.stroke.turn.scale(b * 0.5))
-    let axis = l.stroke.turn.unit_or(sanguine.Vec3 {})
-    let along = axis.scale(axis.dot(l.stroke.go))
-    let bend = l.stroke.turn.len() * b * 0.5
-    let across = l.stroke.go.sub(along).scale(if bend > 0.001 { bend.sin() / bend } else { 1.0 })
-    let go = l.turn.rotate(along.add(half.rotate(across))).scale(b).add(short(l.push.scale(1.0 / l.stroke.drag), 0.09).scale(part)).add(stream(l.at).scale(part))
-    go.y += (float.to_f32() - 128.0) * 0.0006 * part
-    l.at = l.at.add(go)
-    l.turn = rotation(short(l.twist.scale(1.0 / l.stroke.hold), 0.5).scale(part)).then_after(l.turn).then_after(half).then_after(half).normalize()
-}
-
-/// The way a body gets in the long run, seen from itself: along the screw it swims on if it turns, else straight on.
-pub fn Stroke.course(s: Stroke) -> sanguine.Vec3 {
-    if s.turn.len() < 0.01 { return s.go }
-    let axis = s.turn.unit_or(sanguine.Vec3 {})
-    axis.scale(axis.dot(s.go))
-}
-
-/// The turn that takes direction `a` to `b`, both of the same length.
-priv fn between(a: sanguine.Vec3, b: sanguine.Vec3) -> sanguine.Quat {
-    let axis = a.cross(b)
-    let n = axis.len()
-    // Straight back: any way round does.
-    if n < 1.0e-6 { return sanguine.Quat.about(a.cross(sanguine.vec3(b.y, b.z, -b.x)).unit_or(sanguine.vec3(0.0, 1.0, 0.0)), 3.1415927) }
-    sanguine.Quat.about(axis.scale(1.0 / n), n.atan2(a.dot(b)))
-}
-
-/// An arrow no longer than `most`.
-priv fn short(v: sanguine.Vec3, most: f32) -> sanguine.Vec3 { let n = v.len(); if n > most { v.scale(most / n) } else { v } }
-
-priv fn Cube.sense_all(s: Cube, c: Crowd, herd: u64, mut lives: [Life], seed: u64, now: u64) {
-    let r = sanguine.random(seed, now, 16 + herd)
-    for k in 0..lives.len { s.sense(c, herd * HERD + k, mut lives[k], now, mut r) }
-}
-
-/// What a creature notices, and nobody else does: the light on it, what is around it, and how its own body moves.
-priv fn Cube.sense(s: Cube, c: Crowd, row: u64, mut life: Life, now: u64, mut r: std.rand.Rng) {
-    let i = c.who[row].to_u64()
-    life.lit = 0.0
-    for k in 0..life.sum.end.to_u64() {
-        if life.has.has(k) && tissue_of(s.info[i * PIECES + k]) == LEAF { life.lit += c.light[cell_of(c.at(c.from[row].to_u64() + k))] * s.shows[i * PIECES + k] }
-    }
-    s.feel(c, row, mut life, mut r)
-    if life.stale && (life.sum.pieces < 6 || (now + i) % 8 == 0) { life.stroke = Body.of(s.genome(i)).stroke(life.has); life.stale = false }
-}
-
-/// Every piece of a body is drawn to some pieces of others and driven from some, as its genes say, and that
-/// pushes and twists the whole body. It would take long to ask all of them, so a few drawn by lot stand for the rest.
-priv fn Cube.feel(s: Cube, c: Crowd, row: u64, mut life: Life, mut r: std.rand.Rng) {
-    let i = c.who[row].to_u64()
-    let end = life.sum.end.to_u64()
-    let asked = 1 + end / 32
-    let (push, twist) = (sanguine.Vec3 {}, sanguine.Vec3 {})
-    let answered = 0.01f32
-    for _ in 0..asked * 3 {
-        let k = r.below(end)
-        if !life.has.has(k) { continue }
-        let mine = tissue_of(s.info[i * PIECES + k])
-        let p = c.at(c.from[row].to_u64() + k)
-        // A feeler feels for things in the direction it happens to stretch.
-        let out = if mine == FEELER { sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).scale(FAR) } else { sanguine.Vec3 {} }
-        let f = c.pull_at(s, row, k, p, p.add(out), if mine == FEELER { 2.0 * FAR } else { REACHED })
-        push = push.add(f)
-        twist = twist.add(p.sub(life.at).cross(f))
-        answered += 1.0
-        if answered > asked.to_f32() { break }
-    }
-    let many = life.sum.pieces.to_f32() / answered
-    life.push = life.push.scale(0.75).add(push.scale(PUSHED * many))
-    life.twist = life.twist.scale(0.75).add(twist.scale(TURNED * many))
-}
-
-/// How far a piece feels others, and how far away a feeler looks around itself.
-priv const REACHED: f32 = 6.0
-priv const FAR: f32 = 12.0
-/// How strong all that is: it is good for turning a body, but to get somewhere takes muscles.
-priv const PUSHED: f32 = 0.03
-priv const TURNED: f32 = 0.15
-
-/// What all the pieces of others in the cells around `around` do to piece `k` of the creature in row `mine`, which is at `p`.
-priv fn Crowd.pull_at(c: Crowd, s: Cube, mine: u64, k: u64, p: sanguine.Vec3, around: sanguine.Vec3, reach: f32) -> sanguine.Vec3 {
-    let sum = sanguine.Vec3 {}
-    if !inside(around) { return sum }
-    let i = c.who[mine].to_u64()
-    let likes = i * GENES + PULL + tissue_of(s.info[i * PIECES + k]).to_u64() * 8
-    let (x, y, z) = (along(around.x), along(around.y), along(around.z))
-    let (x0, x1) = (std.num.max(x, 1) - 1, std.num.min(x + 1, GRID - 1))
-    for v in std.num.max(y, 1) - 1..std.num.min(y + 2, GRID) {
-        for w in std.num.max(z, 1) - 1..std.num.min(z + 2, GRID) {
-            let line = (v * GRID + w) * GRID
-            // Where it is crowded some stand for all.
-            let (from, to) = (c.start[line + x0], std.num.min(c.start[line + x1 + 1], c.start[line + x0] + 12))
-            for n in from..to {
-                let item = c.items[n.to_u64()]
-                let (way, far) = (sanguine.Vec3 {}, 0.0f32)
-                let kind = 0u64
-                let touches = false
-                if item >= MOTES {
-                    // The dead pull like the living, but let anyone through.
-                    let m = s.water.motes[(item - MOTES).to_u64()]
-                    way = m.at.sub(p)
-                    kind = (m.look & 7).to_u64()
-                    far = way.len()
-                } else {
-                    let row = c.owner[item.to_u64()].to_u64()
-                    if row == mine { continue }
-                    way = c.at(item.to_u64()).sub(p)
-                    far = way.len()
-                    let piece = c.who[row].to_u64() * PIECES + (item - c.from[row]).to_u64()
-                    kind = tissue_of(s.info[piece]).to_u64()
-                    touches = far < s.wide[i * PIECES + k] + s.wide[piece]
-                }
-                if far >= reach { continue }
-                let pull = if touches { -1.0 } else { (s.genes[likes + kind].to_f32() - 128.0) / 128.0 * (1.0 - far / reach) }
-                sum = sum.add_scaled(way, pull / (far + 0.01))
-            }
-        }
-    }
-    sum
+priv fn Moved.put(mut m: Moved, p: sanguine.Vec3, at: sanguine.Vec3, e: sanguine.Vec3, f: sanguine.Vec3, g: sanguine.Vec3) {
+    m.x.push(at.x + e.x * p.x + f.x * p.y + g.x * p.z)
+    m.y.push(at.y + e.y * p.x + f.y * p.y + g.y * p.z)
+    m.z.push(at.z + e.z * p.x + f.z * p.y + g.z * p.z)
 }
 
 /// Energy a body can hold, and more in its fat.
 priv fn Life.hold(l: Life) -> u32 { 12000 + 2400 * l.sum.bulk + 3000 * l.sum.fat }
 
 /// Takes in light, food and loose matter, one creature after the other.
-priv fn feed(mut s: Cube, c: Crowd, mut lives: Vec<Life>, row: u64, mut r: std.rand.Rng) {
-    let life = lives[row]
+priv fn feed(mut s: Cube, c: Crowd, mut lives: Vec<Life>, row: u64, now: u64, mut r: std.rand.Rng) {
+    let i = c.who[row].to_u64()
+    let turn = has_turn(i, now)
     // Someone may have eaten it in this very tick.
-    if !life.has.has(0) { return }
-    let (i, end) = (c.who[row].to_u64(), life.sum.end.to_u64())
+    if !lives[row].has.has(0) || !turn && !(lives[row].swims() && lives[row].sum.mouths > 0) { return }
+    let life = lives[row]
+    let (first, end) = (s.first[i].to_u64(), life.sum.end.to_u64())
     if life.energy < life.hold() {
-        let got = (life.lit * digests(s.genes[i * GENES + GUT], -STEP).to_f32() * FEAST / 256.0).to_u32()
+        let got = if turn { (life.lit * digests(s.genes[i * GENES + GUT], -STEP).to_f32() * FEAST / 256.0).to_u32() } else { 0 }
         life.energy += got
         life.diet.light += got
         s.water.came += got.to_u64()
         // Only so many can chew at once.
         let chew: u32 = 12
         for k in 0..if life.sum.mouths > 0 { end } else { 0 } {
-            if tissue_of(s.info[i * PIECES + k]) != MOUTH || !life.has.has(k) { continue }
+            // A mouth opens once in a turn, whether or not its owner swims.
+            if tissue_of(s.info[first + k]) != MOUTH || !life.has.has(k) || life.swims() && !has_turn(i + k, now) { continue }
             bite(mut s, c, mut lives, mut life, row, k, mut r)
             chew -= 1
             if chew == 0 || !life.has.has(0) { break }
@@ -476,14 +373,14 @@ priv fn feed(mut s: Cube, c: Crowd, mut lives: Vec<Life>, row: u64, mut r: std.r
     }
     // Leaves draw in a little loose matter, roots much, each by its surface. A few stand for the rest.
     let asked = 1 + end / 16
-    for _ in 0..asked {
+    for _ in 0..if turn { asked } else { 0 } {
         let k = r.below(end)
         if !life.has.has(k) || life.matter >= 8 + life.sum.pieces / 4 { continue }
-        let t = tissue_of(s.info[i * PIECES + k])
+        let t = tissue_of(s.info[first + k])
         if t > ROOT { continue }
-        let v = soil_of(c.at(c.from[row].to_u64() + k))
+        let v = soil_of(s.at(first + k))
         let there = s.water.soil[v]
-        let much = there.to_f32() * s.shows[i * PIECES + k] * (if t == ROOT { 0.1 } else { 0.02 }) * end.to_f32() / asked.to_f32() + r.range_f32(0.0, 1.0)
+        let much = there.to_f32() * s.shows[first + k] * (if t == ROOT { 0.1 } else { 0.02 }) * end.to_f32() / asked.to_f32() + r.range_f32(0.0, 1.0)
         let got = std.num.min(much.to_u32(), there)
         s.water.soil[v] -= got
         life.matter += got
@@ -495,9 +392,9 @@ priv fn feed(mut s: Cube, c: Crowd, mut lives: Vec<Life>, row: u64, mut r: std.r
 priv fn bite(mut s: Cube, c: Crowd, mut lives: Vec<Life>, mut life: Life, row: u64, k: u64, mut r: std.rand.Rng) {
     let i = c.who[row].to_u64()
     let gut = s.genes[i * GENES + GUT]
-    let jaw = s.info[i * PIECES + k]
-    let mine = s.wide[i * PIECES + k] + 1.0
-    let p = c.at(c.from[row].to_u64() + k)
+    let jaw = s.info[s.first[i].to_u64() + k]
+    let mine = s.wide[s.first[i].to_u64() + k] + 1.0
+    let p = s.at(s.first[i].to_u64() + k)
     // One of the eight cells around the nearest corner of its cell after the other: nothing it touches is farther.
     let corner = r.below(8)
     let first = r.below(64).to_u32()
@@ -510,8 +407,9 @@ priv fn bite(mut s: Cube, c: Crowd, mut lives: Vec<Life>, mut life: Life, row: u
             let item = c.items[(c.start[v] + (first + cell * 24 + n) % much).to_u64()]
             if item >= MOTES {
                 let m = s.water.motes[(item - MOTES).to_u64()]
+                if m.bulk == 0 || m.at.sub(p).len_sq() > (mine + m.wide) * (mine + m.wide) { continue }
                 let good = digests(gut, m.gut.to_i32())
-                if m.bulk == 0 || good < WORTH || m.at.sub(p).len_sq() > (mine + m.wide) * (mine + m.wide) { continue }
+                if good < WORTH { continue }
                 life.diet.remains += life.digest(mut s.water, m.fuel, good)
                 life.matter += m.bulk
                 m.fuel = 0
@@ -519,24 +417,27 @@ priv fn bite(mut s: Cube, c: Crowd, mut lives: Vec<Life>, mut life: Life, row: u
                 s.water.motes[(item - MOTES).to_u64()] = m
                 return
             }
-            let other = c.owner[item.to_u64()].to_u64()
-            if other == row { continue }
-            let o = c.who[other].to_u64()
+            // Most of what is in these cells it does not touch, so that is asked first.
+            let q = s.at(item.to_u64())
+            let near = mine + s.wide[item.to_u64()]
+            if q.sub(p).len_sq() > near * near { continue }
+            let o = s.owner[item.to_u64()].to_u64()
+            if o == i { continue }
             let good = digests(gut, s.genes[o * GENES + GUT].to_i32())
             if good < WORTH { continue }
-            let piece = (item - c.from[other]).to_u64()
-            let (theirs, target) = (s.wide[o * PIECES + piece], s.info[o * PIECES + piece])
-            let q = c.at(item.to_u64())
-            if q.sub(p).len_sq() > (mine + theirs) * (mine + theirs) { continue }
+            let first = s.first[o].to_u64()
+            let piece = item.to_u64() - first
+            let target = s.info[item.to_u64()]
+            let other = c.row[o].to_u64()
             let prey = lives[other]
             // It may be gone since this tick began.
             if !prey.has.has(piece) { continue }
             // Shells and spines only guard what is near them.
             let (shells, spines) = (0u32, 0u32)
             for j in 0..prey.sum.end.to_u64() {
-                let t = tissue_of(s.info[o * PIECES + j])
-                if (t == SHELL || t == SPINE) && prey.has.has(j) && c.at(c.from[other].to_u64() + j).sub(q).len_sq() < 9.0 {
-                    if t == SHELL { shells += 1 } else { spines += edge_of(s.info[o * PIECES + j]) }
+                let t = tissue_of(s.info[first + j])
+                if (t == SHELL || t == SPINE) && prey.has.has(j) && s.at(first + j).sub(q).len_sq() < 9.0 {
+                    if t == SHELL { shells += 1 } else { spines += edge_of(s.info[first + j]) }
                 }
             }
             if r.below(spines.to_u64() + 3) < spines.to_u64() {
@@ -583,8 +484,8 @@ priv fn Life.digest(mut life: Life, mut w: Water, amount: u32, good: u32) -> u32
 priv fn Cube.spend(mut s: Cube, c: Crowd, row: u64, mut life: Life, now: u32, mut children: Vec<Child>, mut r: std.rand.Rng) {
     if !life.has.has(0) { return }
     let i = c.who[row].to_u64()
-    let b = beats(s.genes[i * GENES + BEAT])
-    let cost = HEART + (life.sum.upkeep.to_f32() * 0.6 / life.sum.pieces.to_f32().sqrt() + life.stroke.work * b * b * EFFORT + life.push.len_sq() / life.stroke.drag * 8.0).to_u32()
+    let cost = HEART + (life.sum.upkeep.to_f32() * 0.6 / life.sum.pieces.to_f32().sqrt() + life.tired).to_u32()
+    life.tired = 0.0
     if life.energy < cost { s.deaths.hunger += 1; s.come_apart(c, row, mut life, 0); return }
     life.energy -= cost
     s.water.left += cost.to_u64()
@@ -606,15 +507,17 @@ priv fn Cube.shed(mut s: Cube, c: Crowd, row: u64, mut life: Life, k: u64, whole
     let i = c.who[row].to_u64()
     let share = life.energy / std.num.max(life.sum.pieces, 1)
     let gone = Bits {}
+    let first = s.first[i].to_u64()
     for j in k..life.sum.end.to_u64() {
-        let info = s.info[i * PIECES + j]
+        let info = s.info[first + j]
         if !life.has.has(j) || (j != k && !gone.has(stem_of(info))) { continue }
         gone.flip(j)
         life.has.flip(j)
+        s.cell[first + j] = NOBODY
         life.sum.add(tissue_of(info), bulk_of(info), false)
         if j == k && !whole { continue }
         life.energy -= share
-        s.leave(i, j, c.at(c.from[row].to_u64() + j), share)
+        s.leave(i, j, share)
     }
     while life.sum.end > 0 && !life.has.has(life.sum.end.to_u64() - 1) { life.sum.end -= 1 }
     life.stale = true
@@ -632,11 +535,12 @@ pub fn Sum.add(mut a: Sum, tissue: u8, bulk: u32, more: bool) {
 }
 
 /// What was piece `j` of the creature with entity index `i` floats as a mote.
-priv fn Cube.leave(mut c: Cube, i: u64, j: u64, p: sanguine.Vec3, extra: u32) {
-    let info = c.info[i * PIECES + j]
+priv fn Cube.leave(mut c: Cube, i: u64, j: u64, extra: u32) {
+    let n = c.first[i].to_u64() + j
+    let info = c.info[n]
     let bulk = bulk_of(info)
     let look = tissue_of(info).to_u32() | c.genes[i * GENES + limb_of(info) * LIMB + TINT].to_u32() << 8
-    c.water.motes.push(Mote { at: p, wide: c.wide[i * PIECES + j], fuel: bulk * BOUND + extra, bulk, gut: c.genes[i * GENES + GUT], look })
+    c.water.motes.push(Mote { at: c.at(n), wide: c.wide[n], fuel: bulk * BOUND + extra, bulk, gut: c.genes[i * GENES + GUT], look })
 }
 
 /// The end of a creature: what is left of it from piece `first` on floats away. `tick` takes it out of the world.
@@ -647,7 +551,7 @@ priv fn Cube.come_apart(mut s: Cube, c: Crowd, row: u64, mut life: Life, first: 
     let over = life.energy % n
     for j in first..life.sum.end.to_u64() {
         if !life.has.has(j) { continue }
-        s.leave(i, j, c.at(c.from[row].to_u64() + j), share + over)
+        s.leave(i, j, share + over)
         life.energy -= share + over
         over = 0
     }
@@ -663,7 +567,8 @@ priv fn Cube.come_apart(mut s: Cube, c: Crowd, row: u64, mut life: Life, first: 
 priv fn Cube.grow(mut c: Cube, i: u64, mut life: Life, spare: u32) -> bool {
     if life.sum.pieces == c.len[i] { return false }
     for k in 1..c.len[i].to_u64() {
-        let info = c.info[i * PIECES + k]
+        let n = c.first[i].to_u64() + k
+        let info = c.info[n]
         if life.has.has(k) || !life.has.has(stem_of(info)) { continue }
         let bulk = bulk_of(info)
         // It waits until it can pay for this one.
@@ -675,6 +580,8 @@ priv fn Cube.grow(mut c: Cube, i: u64, mut life: Life, spare: u32) -> bool {
         life.sum.add(tissue_of(info), bulk, true)
         life.sum.end = std.num.max(life.sum.end, k.to_u32() + 1)
         life.stale = true
+        // Until it moves next, it is nowhere to be bitten.
+        c.x[n] = life.at.x; c.y[n] = life.at.y; c.z[n] = life.at.z
         return true
     }
     false
@@ -757,14 +664,21 @@ priv fn join(mut s: sanguine.Sim<Parts, Cube, Input>, g: Genome, l: Life) -> boo
     s.res.kinds[kind].peak = std.num.max(s.res.kinds[kind].peak, s.res.kinds[kind].alive)
     let id = s.world.spawn(Parts { life: [life] })
     let i = id.index.to_u64()
-    while s.res.ids.len() <= i { s.res.widen() }
+    while s.res.ids.len() <= i {
+        s.res.ids.push(sanguine.Entity.none()); s.res.len.push(0); s.res.first.push(0)
+        for _ in 0..GENES { s.res.genes.push(0) }
+    }
     s.res.ids[i] = id
     s.res.len[i] = b.len.to_u32()
     for n in 0..GENES { s.res.genes[i * GENES + n] = g.gene[n] }
-    let at = i * PIECES
+    let at = s.res.room(b.len)
+    s.res.first[i] = at.to_u32()
     for n in 0..b.len {
         let p = b.piece[n]
-        s.res.c.put(at + n, p.at); s.res.a.put(at + n, p.a); s.res.b.put(at + n, p.b)
+        s.res.piece[at + n] = p
+        s.res.x[at + n] = l.at.x; s.res.y[at + n] = l.at.y; s.res.z[at + n] = l.at.z
+        s.res.cell[at + n] = NOBODY
+        s.res.owner[at + n] = i.to_u32()
         s.res.wide[at + n] = p.wide()
         s.res.shows[at + n] = p.solid().1
         s.res.info[at + n] = p.stem.to_u32() | p.tissue.to_u32() << 8 | p.limb.to_u32() << 11 | p.shape.to_u32() << 14 | p.bulk() << 16
@@ -774,23 +688,35 @@ priv fn join(mut s: sanguine.Sim<Parts, Cube, Input>, g: Genome, l: Life) -> boo
 
 /// The genes of the creature with entity index `i`.
 pub fn Cube.genome(c: Cube, i: u64) -> Genome {
-    let g = Genome { gene: [0; 216] }
+    let g = Genome { gene: [0; 238] }
     for k in 0..GENES { g.gene[k] = c.genes[i * GENES + k] }
     g
 }
 
-/// Room for one more entity index.
-priv fn Cube.widen(mut c: Cube) {
-    c.ids.push(sanguine.Entity.none())
-    c.len.push(0)
-    for _ in 0..GENES { c.genes.push(0) }
-    for _ in 0..PIECES {
-        c.c.push(); c.a.push(); c.b.push(); c.wide.push(0.0); c.shows.push(0.0); c.info.push(0)
+/// A place in the columns with room for `n` pieces: one that was left, or else a new one.
+priv fn Cube.room(mut c: Cube, n: u64) -> u64 {
+    let size = room_size(n)
+    while c.free.len() <= size { c.free.push([]) }
+    if (try c.free[size].pop()).ok() is .Some(v) { return v.to_u64() }
+    let at = c.x.len()
+    for _ in 0..8u64 << size.to_u32() {
+        c.piece.push(Piece {}); c.x.push(0.0); c.y.push(0.0); c.z.push(0.0)
+        c.cell.push(NOBODY); c.owner.push(0); c.wide.push(0.0); c.shows.push(0.0); c.info.push(0)
     }
+    at
+}
+
+/// 0 for up to 8 pieces, 1 for up to 16, and so on.
+priv fn room_size(n: u64) -> u64 { let size: u64 = 0; while 8u64 << size.to_u32() < n { size += 1 }; size }
+
+/// The end of an entity index, until someone else gets it.
+priv fn Cube.vacate(mut c: Cube, i: u64) {
+    c.ids[i] = sanguine.Entity.none()
+    c.free[room_size(c.len[i].to_u64())].push(c.first[i])
 }
 
 pub fn Cube.founder(c: Cube, kind: u64) -> Genome {
-    let g = Genome { gene: [0; 216] }
+    let g = Genome { gene: [0; 238] }
     for k in 0..GENES { g.gene[k] = c.founders[kind * GENES + k] }
     g
 }

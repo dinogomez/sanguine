@@ -1,0 +1,203 @@
+/// How a body moves: what it feels, what it wants, how that bends it, and how it finds out in its own life
+/// what bending does. Nothing here moves or turns a creature because it wishes so. Only its muscles do, by
+/// what the water does to a body that beats and holds itself bent.
+namespace primordia
+
+/// What goes on in a swimmer.
+@derive(Copy, sanguine.Component)
+pub struct Mind {
+    /// Where it is drawn, at most 1 long: its genes say to what, see PULL.
+    pub wish: sanguine.Vec3 = sanguine.Vec3 {},
+    /// How it holds itself: how far bent along the two ways across its course (see `Stroke`), and how hard it
+    /// beats, from 0 to 1. And how it is about to.
+    pub will: sanguine.Vec3 = sanguine.Vec3 {},
+    pub next: sanguine.Vec3 = sanguine.Vec3 {},
+    /// What it has learnt since it was born: how much more to bend along either way for each part of what it
+    /// feels: that what it wants is off to the one side, or to the other, and at all times.
+    pub side: sanguine.Vec3 = sanguine.Vec3 {}, pub up: sanguine.Vec3 = sanguine.Vec3 {},
+    /// What it has just tried, for which it felt what.
+    pub tried_side: sanguine.Vec3 = sanguine.Vec3 {}, pub tried_up: sanguine.Vec3 = sanguine.Vec3 {},
+    /// Where it was going when it tried that, and how straight, from -1 to 1.
+    pub goal: sanguine.Vec3 = sanguine.Vec3 {}, pub went: f32 = 0.0,
+    /// How much that changes from tick to tick as a rule.
+    pub usual: f32 = 0.1,
+}
+
+/// Which way it bends, seen from its heart.
+pub fn Mind.bend(m: Mind, s: Stroke) -> sanguine.Vec3 { s.side.scale(m.will.x).add_scaled(s.up(), m.will.y) }
+
+/// Whether a creature has muscles that move it.
+@inline
+pub fn Life.swims(l: Life) -> bool { l.stroke.work > 0.0 }
+
+/// Beats in a tick.
+@inline
+pub fn beats(beat: u8) -> f32 { 0.025 + beat.to_f32() / 128.0 }
+
+/// Moves a creature for so many ticks, or a part of one for films: its stroke, the water, and who pushes it.
+pub fn Life.swim(mut l: Life, beat: u8, float: u8, ticks: f32) {
+    l.at = l.at.add_scaled(stream(l.at), ticks).add(short(l.push.scale(1.0 / l.stroke.drag), 0.02).scale(ticks))
+    l.at.y += (float.to_f32() - 128.0) * 0.00015 * ticks
+    if !l.swims() { return }
+    // A muscle takes a moment to do as it is told.
+    let was = l.mind.will
+    l.mind.will = was.lerp(l.mind.next, 0.5 * ticks.min(1.0))
+    let b = beats(beat) * ticks
+    l.phase += b
+    l.phase -= l.phase.floor()
+    // Half the swing gets a body a quarter as far, and costs a quarter.
+    b *= l.mind.will.z * l.mind.will.z
+    let (x, y) = (l.mind.will.x - was.x, l.mind.will.y - was.y)
+    l.tired += (l.stroke.work * b * beats(beat) + l.stroke.bend * (x * x + y * y)) * EFFORT
+    // Whoever turns with every beat swims along a screw: what it goes along the axis adds up, and across
+    // it only the chord of the bend is left.
+    let turn = l.stroke.turn.add_scaled(l.stroke.by_side, l.mind.will.x).add_scaled(l.stroke.by_up, l.mind.will.y)
+    let half = rotation(turn.scale(b * 0.5))
+    let axis = turn.unit_or(sanguine.Vec3 {})
+    let along = axis.scale(axis.dot(l.stroke.go))
+    let bend = turn.len() * b * 0.5
+    let across = l.stroke.go.sub(along).scale(if bend > 0.001 { bend.sin() / bend } else { 1.0 })
+    l.at = l.at.add(l.turn.rotate(along.add(half.rotate(across))).scale(b))
+    l.turn = l.turn.then_after(half).then_after(half).normalize()
+}
+
+/// The turn that takes direction `a` to `b`, both of the same length.
+priv fn between(a: sanguine.Vec3, b: sanguine.Vec3) -> sanguine.Quat {
+    let axis = a.cross(b)
+    let n = axis.len()
+    // Straight back: any way round does.
+    if n < 1.0e-6 { return sanguine.Quat.about(a.cross(sanguine.vec3(b.y, b.z, -b.x)).unit_or(sanguine.vec3(0.0, 1.0, 0.0)), 3.1415927) }
+    sanguine.Quat.about(axis.scale(1.0 / n), n.atan2(a.dot(b)))
+}
+
+/// An arrow no longer than `most`.
+priv fn short(v: sanguine.Vec3, most: f32) -> sanguine.Vec3 { let n = v.len(); if n > most { v.scale(most / n) } else { v } }
+
+fn Cube.sense_all(s: Cube, c: Crowd, herd: u64, mut lives: [Life], seed: u64, now: u64) {
+    let r = sanguine.random(seed, now, 16 + herd)
+    for k in 0..lives.len {
+        let i = c.who[herd * HERD + k].to_u64()
+        let turn = has_turn(i, now)
+        if turn || lives[k].swims() { s.sense(c, i, mut lives[k], turn, now, mut r) }
+    }
+}
+
+/// What a creature notices, and nobody else does: the light on it, what is around it, and how its own body moves.
+priv fn Cube.sense(s: Cube, c: Crowd, i: u64, mut life: Life, turn: bool, now: u64, mut r: std.rand.Rng) {
+    let first = s.first[i].to_u64()
+    if turn {
+        life.lit = 0.0
+        for k in 0..life.sum.end.to_u64() {
+            if life.has.has(k) && tissue_of(s.info[first + k]) == LEAF { life.lit += c.light[cell_of(s.at(first + k))] * s.shows[first + k] }
+        }
+        if life.stale && (life.sum.pieces < 6 || (now + i) / TURN % 8 == 0) {
+            life.stroke = s.body(i).stroke(life.has)
+            life.stale = false
+        }
+    }
+    // Who keeps still only has to notice who leans on it, and that can wait a turn.
+    if life.swims() || (now + i) / TURN % 2 == 0 { s.feel(c, i, mut life, mut r) }
+    if life.swims() { life.mind.decide(life.stroke, life.turn, s.genes[i * GENES..(i + 1) * GENES], mut r) }
+}
+
+/// Every piece of a body is drawn to some pieces of others and driven from some, as its genes say, and is pushed
+/// by all that touch it. It would take long to ask all of them, so a few drawn by lot stand for the rest.
+priv fn Cube.feel(s: Cube, c: Crowd, i: u64, mut life: Life, mut r: std.rand.Rng) {
+    let end = life.sum.end.to_u64()
+    let asked = if life.swims() { 2 } else { 1 } + end / 32
+    let (push, wish) = (sanguine.Vec3 {}, sanguine.Vec3 {})
+    let answered = 0.01f32
+    for _ in 0..asked * 3 {
+        let k = r.below(end)
+        if !life.has.has(k) { continue }
+        let n = s.first[i].to_u64() + k
+        // A feeler feels for things in the direction it happens to stretch.
+        let feeler = tissue_of(s.info[n]) == FEELER
+        let out = if feeler { sanguine.vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).scale(FAR) } else { sanguine.Vec3 {} }
+        let (pushed, drawn) = s.around(c, i, n, s.at(n), s.at(n).add(out), if feeler { 2.0 * FAR } else if life.swims() { REACHED } else { TOUCHED })
+        push = push.add(pushed)
+        wish = wish.add(drawn)
+        answered += 1.0
+        if answered > asked.to_f32() { break }
+    }
+    life.push = life.push.scale(0.75).add(push.scale(PUSHED * life.sum.pieces.to_f32() / answered))
+    // Around it something else is nearest at every moment, and it takes many beats to turn: whoever runs after
+    // each of them gets nowhere, and whoever holds on to one for too long misses the rest.
+    let fresh = 0.3 / (1.0 + s.genes[i * GENES + HOLD].to_f32() / 16.0)
+    life.mind.wish = life.mind.wish.lerp(short(wish.scale(1.0 / answered), 1.0), fresh)
+}
+
+/// How far a piece feels others, and how far away a feeler looks around itself.
+priv const REACHED: f32 = 6.0
+/// Farther apart than this no two pieces touch: all that somebody notices who cannot swim.
+priv const TOUCHED: f32 = 2.0
+priv const FAR: f32 = 12.0
+/// How strongly whoever touches pushes.
+priv const PUSHED: f32 = 0.03
+
+/// How all pieces of others in the cells around `about` push piece `n` of creature `i`, which is at `p`, and where they draw it.
+priv fn Cube.around(s: Cube, c: Crowd, i: u64, n: u64, p: sanguine.Vec3, about: sanguine.Vec3, reach: f32) -> (sanguine.Vec3, sanguine.Vec3) {
+    let (push, drawn) = (sanguine.Vec3 {}, sanguine.Vec3 {})
+    if !inside(about) { return (push, drawn) }
+    let likes = i * GENES + PULL + tissue_of(s.info[n]).to_u64() * 8
+    let near = reach.min(REACHED)
+    let (x0, x1) = (along(about.x - near), along(about.x + near))
+    for v in along(about.y - near)..along(about.y + near) + 1 {
+        for w in along(about.z - near)..along(about.z + near) + 1 {
+            let line = (v * GRID + w) * GRID
+            // Where it is crowded some stand for all.
+            let (from, to) = (c.start[line + x0], std.num.min(c.start[line + x1 + 1], c.start[line + x0] + 12))
+            for k in from..to {
+                let item = c.items[k.to_u64()]
+                let (way, far, kind) = (sanguine.Vec3 {}, 0.0f32, 0u64)
+                if item >= MOTES {
+                    // The dead draw like the living, but let anyone through.
+                    let m = s.water.motes[(item - MOTES).to_u64()]
+                    way = m.at.sub(p)
+                    kind = (m.look & 7).to_u64()
+                    far = way.len()
+                } else {
+                    let other = item.to_u64()
+                    if s.owner[other].to_u64() == i { continue }
+                    way = s.at(other).sub(p)
+                    far = way.len()
+                    kind = tissue_of(s.info[other]).to_u64()
+                    if far < s.wide[n] + s.wide[other] { push = push.add_scaled(way, -1.0 / (far + 0.01)) }
+                }
+                if far < reach { drawn = drawn.add_scaled(way, (s.genes[likes + kind].to_f32() - 128.0) / 128.0 * (1.0 - far / reach) / (far + 0.01)) }
+            }
+        }
+    }
+    (push, drawn)
+}
+
+/// From what it wants to how it holds itself. It is born bending one way or another when what it wants is off to a
+/// side, as WIRE says; whether that turns its body there is another matter: most bodies swim along a screw, and
+/// have to bend to one side to turn to another. So it always tries a little of something else too, and if things
+/// got better right after that, it does more of it when it feels the same again. If they got worse, less.
+pub fn Mind.decide(mut m: Mind, s: Stroke, turn: sanguine.Quat, genes: [u8], mut r: std.rand.Rng) requires genes.len == GENES {
+    let calm = genes[CALM].to_f32() / 255.0
+    let hard = (calm + m.wish.len() * (genes[ROUSE].to_f32() - 128.0) / 32.0).max(0.0).min(1.0)
+    let way = turn.inverse().rotate(m.wish).unit_or(sanguine.Vec3 {})
+    let (side, up, goes) = (way.dot(s.side), way.dot(s.up()), way.dot(s.course().unit_or(sanguine.Vec3 {})))
+    // What is behind it is as far off to the side as can be.
+    if goes < 0.0 { let n = (side * side + up * up).sqrt() + 0.001; side /= n; up /= n }
+    let felt = sanguine.vec3(side, up, 0.5)
+    // It judges what it tried by the turn it made itself, so by the goal it had then: what it wants now may be
+    // somewhere else, and that is neither its merit nor its fault.
+    let better = turn.inverse().rotate(m.goal).dot(s.course().unit_or(sanguine.Vec3 {})) - m.went
+    m.went = goes
+    m.goal = m.wish.unit_or(sanguine.Vec3 {})
+    m.usual = m.usual * 0.95 + better.abs() * 0.05
+    better = (better / m.usual.max(0.001)).max(-3.0).min(3.0) * genes[KEEP].to_f32() / 512.0
+    m.side = short(m.side.add_scaled(m.tried_side, better), 3.0)
+    m.up = short(m.up.add_scaled(m.tried_up, better), 3.0)
+    let bold = genes[TRY].to_f32() / 512.0
+    let (a, b) = (r.range_f32(-bold, bold), r.range_f32(-bold, bold))
+    // What it tried a moment ago still has some part in how it goes now.
+    m.tried_side = m.tried_side.scale(0.3).add_scaled(felt, a)
+    m.tried_up = m.tried_up.scale(0.3).add_scaled(felt, b)
+    let (sin, cos) = ((genes[WIRE].to_f32() - 128.0) / 128.0 * 3.1415927).sin_cos()
+    let bend = short(sanguine.vec3(side * cos - up * sin + m.side.dot(felt) + a, side * sin + up * cos + m.up.dot(felt) + b, 0.0), 1.0)
+    m.next = sanguine.vec3(bend.x, bend.y, hard)
+}

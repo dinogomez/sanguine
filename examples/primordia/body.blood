@@ -8,7 +8,7 @@ priv const TAU: f32 = 6.2831855
 
 /// One basic shape of a body, seen from the heart. `ahead` is the way it points and `flat` the way its
 /// flat side faces, if it is a plate.
-@derive(Copy)
+@derive(Copy, sanguine.Component)
 pub struct Piece {
     pub at: sanguine.Vec3 = sanguine.Vec3 {}, pub ahead: sanguine.Vec3 = sanguine.Vec3 {}, pub flat: sanguine.Vec3 = sanguine.Vec3 {},
     /// While the muscles beat, its middle is at `at + a cos t + b sin t`, and it is turned by the arrow
@@ -17,6 +17,8 @@ pub struct Piece {
     pub turn_a: sanguine.Vec3 = sanguine.Vec3 {}, pub turn_b: sanguine.Vec3 = sanguine.Vec3 {},
     /// Half its width and half its length.
     pub girth: f32 = 0.0, pub half: f32 = 0.0,
+    /// How far it bends towards where the body wants to go, if it is a muscle: away from there below 0.
+    pub steer: f32 = 0.0,
     pub shape: u8 = 0, pub tissue: u8 = 0, pub limb: u8 = 0,
     /// The piece it grows on.
     pub stem: u8 = 0,
@@ -55,15 +57,16 @@ pub struct Body { pub len: u64, pub piece: [Piece; 160] }
 /// What a piece takes over of how its stem turns: 0.94 of it, 0.45 of a radian later.
 priv const TRAIL: sanguine.Vec2 = sanguine.vec2(0.846, 0.409)
 
-/// The tip of a limb that still grows: `left` more pieces, along `ahead`. It bends about `axis`.
+/// The tip of a limb that still grows: `left` more pieces, along `ahead`. It bends about `axis`, and in a limb
+/// that is the mirror image of another everything turns the other way round: `hand` is -1 there.
 @derive(Copy)
-priv struct Tip { limb: u64, left: u64, stem: u64, side: bool, ahead: sanguine.Vec3, axis: sanguine.Vec3, size: f32, phase: f32, depth: u32 }
+priv struct Tip { limb: u64, left: u64, stem: u64, side: bool, hand: f32, ahead: sanguine.Vec3, axis: sanguine.Vec3, size: f32, phase: f32, depth: u32 }
 
 /// Grows a body in thought: all tips take turns, one piece each.
 pub fn Body.of(g: Genome) -> Body {
     let b = Body { len: 0, piece: [Piece {}; 160] }
     let full = std.num.min(1 + g.gene[FULL].to_u64(), PIECES)
-    let tips: Vec<Tip> = [Tip { limb: 0, left: count(g, 0), stem: 0, side: false, ahead: sanguine.vec3(0.0, 0.0, 1.0), axis: sanguine.vec3(1.0, 0.0, 0.0), size: 1.0, phase: 0.0, depth: 0 }]
+    let tips: Vec<Tip> = [Tip { limb: 0, left: count(g, 0), stem: 0, side: false, hand: 1.0, ahead: sanguine.vec3(0.0, 0.0, 1.0), axis: sanguine.vec3(1.0, 0.0, 0.0), size: 1.0, phase: 0.0, depth: 0 }]
     let next: u64 = 0
     while next < tips.len() && b.len < full {
         let p = tips[next]
@@ -72,8 +75,8 @@ pub fn Body.of(g: Genome) -> Body {
         let i = b.len
         let done = (count(g, l) - p.left).to_f32()
         if i > 0 {
-            p.ahead = sanguine.Quat.about(p.axis, g.lean(l, CURL) * 0.8).rotate(p.ahead)
-            p.axis = sanguine.Quat.about(p.ahead, g.lean(l, TWIST) * 0.8).rotate(p.axis)
+            p.ahead = sanguine.Quat.about(p.axis, p.hand * g.lean(l, CURL) * 0.8).rotate(p.ahead)
+            p.axis = sanguine.Quat.about(p.ahead, p.hand * g.lean(l, TWIST) * 0.8).rotate(p.axis)
         }
         let q = Piece { shape: g.limb(l, SHAPE) / 64, tissue: g.limb(l, TISSUE) / 32, limb: l.to_u8(), stem: p.stem.to_u8(), ahead: p.ahead, flat: p.ahead.cross(p.axis) }
         let slim = p.size * (1.0 + (0.2 + 0.9 * g.part(l, TAPER) - 1.0) * done / count(g, l).to_f32())
@@ -84,16 +87,15 @@ pub fn Body.of(g: Genome) -> Body {
             // It is stuck to the tip of its stem or, a side limb, to its side. Its own end is there.
             let joint = if p.side { p.ahead.scale(0.7 * s.girth) } else { s.ahead.scale(s.half) }
             let arm = p.ahead.scale(q.half)
-            let swing = if q.tissue == MUSCLE { g.part(l, SWING) * 0.8 } else { 0.0 }
+            let swing = if q.tissue == MUSCLE { p.hand * g.part(l, SWING) * 0.8 } else { 0.0 }
+            if q.tissue == MUSCLE { q.steer = g.lean(l, STEER) * 0.6 }
             // Joints are not stiff: what a muscle moves drags the rest behind it, each piece a little later and
             // less than the one before. Small angles, so turns add up like arrows.
             let late = s.turn_a.scale(TRAIL.x).add_scaled(s.turn_b, -TRAIL.y)
             let later = s.turn_b.scale(TRAIL.x).add_scaled(s.turn_a, TRAIL.y)
             q.turn_a = bounded(late.add_scaled(p.axis, swing * p.phase.cos()))
             q.turn_b = bounded(later.add_scaled(p.axis, -swing * p.phase.sin()))
-            q.at = s.at.add(joint).add(arm)
-            q.a = s.a.add(s.turn_a.cross(joint)).add(q.turn_a.cross(arm))
-            q.b = s.b.add(s.turn_b.cross(joint)).add(q.turn_b.cross(arm))
+            q.hang(s, joint, arm)
         }
         b.piece[i] = q
         b.len += 1
@@ -112,12 +114,18 @@ pub fn Body.of(g: Genome) -> Body {
         if g.limb(l, FORK) < 128 && (if gap == 0 { p.left == 0 } else { (done.to_u64() + 1) % gap == 0 }) {
             let n = (g.limb(l, FORK) / 16).to_u64()
             let fan = (1 + g.limb(l, FAN) / 32).to_u64()
-            for k in 0..fan {
-                let part = k.to_f32() / fan.to_f32()
-                let axis = sanguine.Quat.about(p.ahead, part * TAU).rotate(p.axis)
+            let pairs = g.limb(l, PAIR) >= 128
+            for k in 0..if pairs { (fan + 1) / 2 * 2 } else { fan } {
+                // In a ring all around, or half of them on one side and the mirror image of each on the other.
+                let part = if pairs { ((k / 2).to_f32() + 0.5) / ((fan + 1) / 2).to_f32() } else { k.to_f32() / fan.to_f32() }
+                let hand = if pairs && k % 2 == 1 { -1.0f32 } else { 1.0 }
+                let axis = sanguine.Quat.about(p.ahead, p.hand * part * (if pairs { 0.5 } else { 1.0 }) * TAU).rotate(p.axis)
+                if hand < 0.0 { axis = axis.sub(p.axis.scale(2.0 * axis.dot(p.axis))) }
+                hand *= p.hand
                 tips.push(Tip {
-                    limb: n, left: count(g, n), size: small, depth: p.depth + 1, axis, side: p.left > 0,
-                    ahead: sanguine.Quat.about(axis, g.part(l, LEAN) * 3.0).rotate(p.ahead), phase: p.phase + part * g.lean(l, WAVE) * TAU, stem: i,
+                    limb: n, left: count(g, n), size: small, depth: p.depth + 1, axis, hand, side: p.left > 0,
+                    ahead: sanguine.Quat.about(axis, hand * g.part(l, LEAN) * 3.0).rotate(p.ahead),
+                    phase: p.phase + (if pairs { (k % 2).to_f32() * 0.5 } else { part }) * g.lean(l, WAVE) * TAU, stem: i,
                 })
             }
         }
@@ -128,8 +136,39 @@ pub fn Body.of(g: Genome) -> Body {
 @inline
 priv fn count(g: Genome, limb: u64) -> u64 { 1 + (g.limb(limb, COUNT) / 16).to_u64() }
 
+/// Hangs a piece on its stem: from the middle of the stem along `joint` to where they meet, and from there along `arm`.
+@inline
+priv fn Piece.hang(mut q: Piece, s: Piece, joint: sanguine.Vec3, arm: sanguine.Vec3) {
+    q.at = s.at.add(joint).add(arm)
+    q.a = s.a.add(s.turn_a.cross(joint)).add(q.turn_a.cross(arm))
+    q.b = s.b.add(s.turn_b.cross(joint)).add(q.turn_b.cross(arm))
+}
+
 /// No joint turns by more than this however many muscles pull at it.
 priv fn bounded(v: sanguine.Vec3) -> sanguine.Vec3 { let n = v.len(); if n > 0.7 { v.scale(0.7 / n) } else { v } }
+
+/// How a body holds itself that wants to go along `to`, an arrow of at most 1 seen from its heart: every muscle
+/// bends its joint that way or the other, as far as its limb's genes say, and turns all that hangs on it.
+pub fn bent(body: [Piece], to: sanguine.Vec3, mut out: [Piece]) requires out.len == body.len && body.len <= PIECES {
+    let turned = [sanguine.Quat {}; 160]
+    for i in 0..body.len {
+        let q = body[i]
+        if i > 0 {
+            let k = q.stem.to_u64() % i
+            let arm = q.ahead.scale(q.half)
+            let joint = turned[k].rotate(q.at.sub(body[k].at).sub(arm))
+            let t = turned[k]
+            if q.steer != 0.0 {
+                let v = t.rotate(q.ahead).cross(to).scale(0.5 * q.steer)
+                t = sanguine.Quat { x: v.x, y: v.y, z: v.z, w: 1.0 }.then_after(t).normalize()
+            }
+            turned[i] = t
+            q.ahead = t.rotate(q.ahead); q.flat = t.rotate(q.flat); q.turn_a = t.rotate(q.turn_a); q.turn_b = t.rotate(q.turn_b)
+            q.hang(out[k], joint, t.rotate(arm))
+        }
+        out[i] = q
+    }
+}
 
 /// Which pieces of a body are there, one bit each.
 @derive(Copy, Eq, sanguine.Component)
@@ -149,6 +188,12 @@ pub fn Bits.flip(mut s: Bits, i: u64) {
 pub struct Stroke {
     pub go: sanguine.Vec3 = sanguine.Vec3 {}, pub turn: sanguine.Vec3 = sanguine.Vec3 {}, pub work: f32 = 0.0,
     pub drag: f32 = 1.0, pub hold: f32 = 1.0,
+    /// The work of bending as far as it can within one beat.
+    pub bend: f32 = 0.0,
+    /// A way across its course (the other is `up`), and how much more it turns when it bends as far as it can
+    /// along each of these two.
+    pub side: sanguine.Vec3 = sanguine.Vec3 {},
+    pub by_side: sanguine.Vec3 = sanguine.Vec3 {}, pub by_up: sanguine.Vec3 = sanguine.Vec3 {},
 }
 
 /// Moments of a beat at which the forces are worked out.
@@ -157,8 +202,39 @@ priv const MOMENTS: u64 = 12
 /// How a body swims. Nothing here says that it can: water resists a rod moving sideways up to seven times as
 /// much as one moving along itself, and a plate five times as much flat on as edge on, and at every moment
 /// the body goes and turns just so that all these forces cancel. A limb that only flaps to and fro gets
-/// nowhere; a wave running along it does.
+/// nowhere; a wave running along it does. Nor does anything say that it can steer: one that holds itself bent
+/// while it beats is turned by the same forces.
 pub fn Body.stroke(b: Body, has: Bits) -> Stroke {
+    let s = b.beat(has)
+    let course = s.course()
+    if s.work == 0.0 || course.len() < 0.001 { return s }
+    let ahead = course.unit_or(sanguine.Vec3 {})
+    let x = if ahead.x.abs() < 0.9 { sanguine.vec3(1.0, 0.0, 0.0) } else { sanguine.vec3(0.0, 0.0, 1.0) }
+    s.side = x.sub(ahead.scale(x.dot(ahead))).unit_or(x)
+    let held = b
+    for up in [false, true] {
+        let to = if up { s.up() } else { s.side }
+        bent(b.piece[0..b.len], to, mut held.piece[0..b.len])
+        let one = held.beat(has).turn
+        for i in 0..b.len { if has.has(i) { s.bend += held.piece[i].at.sub(b.piece[i].at).len_sq() * s.drag / (b.len.to_f32() * 2.0 * TAU) } }
+        bent(b.piece[0..b.len], to.scale(-1.0), mut held.piece[0..b.len])
+        let by = one.sub(held.beat(has).turn).scale(0.5)
+        if up { s.by_up = by } else { s.by_side = by }
+    }
+    s
+}
+
+pub fn Stroke.up(s: Stroke) -> sanguine.Vec3 { s.course().unit_or(sanguine.Vec3 {}).cross(s.side) }
+
+/// The way a body gets in the long run, seen from itself: along the screw it swims on if it turns, else straight on.
+pub fn Stroke.course(s: Stroke) -> sanguine.Vec3 {
+    if s.turn.len() < 0.01 { return s.go }
+    let axis = s.turn.unit_or(sanguine.Vec3 {})
+    axis.scale(axis.dot(s.go))
+}
+
+/// One whole beat of a body that holds itself like this.
+priv fn Body.beat(b: Body, has: Bits) -> Stroke {
     let (at, facing) = (sanguine.Vec3 {}, sanguine.Quat {})
     let (work, drag, hold) = (0.0f32, 0.0f32, 0.0f32)
     let step = TAU / MOMENTS.to_f32()
@@ -175,7 +251,7 @@ pub fn Body.stroke(b: Body, has: Bits) -> Stroke {
         at = at.add(facing.rotate(go))
         facing = facing.then_after(half).normalize()
     }
-    Stroke { go: at, turn: arrow(facing), work, drag, hold }
+    Stroke { go: at, turn: arrow(facing), work, drag, hold, ..Stroke {} }
 }
 
 /// How fast a body goes and turns at one moment of its beat, per radian of it.

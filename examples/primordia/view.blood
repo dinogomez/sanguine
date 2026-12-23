@@ -100,8 +100,9 @@ pub fn view(s: sanguine.Sim<Parts, Cube, Input>, mut scene: sanguine.Scene) {
     s.world.scan(Parts.bits().life) { t, ids =>
         for k in 0..ids.len() {
             if !s.res.knows(ids[k]) { continue }
-            let (l, g) = (t.life[k], s.res.genome(ids[k].index.to_u64()))
-            studio.body(Body.of(g), l.has, g, l.at, l.turn, 1.0, l.phase, far_off(l.at, camera.eye, clear), ids[k])
+            let (l, i) = (t.life[k], ids[k].index.to_u64())
+            let g = s.res.genome(i)
+            studio.body(s.res.held(i, l), l.has, g, l.at, l.turn, 1.0, l.phase, far_off(l.at, camera.eye, clear), ids[k])
         }
     }
     scene = studio.scene

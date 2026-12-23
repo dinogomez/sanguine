@@ -14,12 +14,17 @@ test "a look holds everybody, with all their pieces, and where they are and were
     let was = w.look()
     w.sim.step { mut s => primordia.tick_alone(mut s) }
     let out = w.look()
-    let (bodies, motes, total) = (out[1].to_u64(), out[2].to_u64(), (out[3] + out[4] + out[5] + out[6]).to_u64())
-    assert out[0] == 901 && bodies > 100 && motes > 100
+    let moved: u64 = 0
+    let (bodies, motes, total) = (out[1].to_u64(), out[2].to_u64(), 0u64)
     let first = window.HEAD + bodies * window.BODY
-    assert out.len() == first + total * window.PIECE + motes * window.MOTE
     let of = [0u64 for _ in 0..bodies]
-    for k in 0..total { of[out[first + k * window.PIECE + 13].to_u64()] += 1 }
+    let at = first
+    for k in 0u64..8 {
+        let size = if k < 4 { window.PIECE } else { window.MOVED }
+        for _ in 0..out[3 + k] { at += size; of[(out[at - 1] & 0xFF_FFFF).to_u64()] += 1; total += 1; if k > 3 { moved += 1 } }
+    }
+    assert out[0] == 901 && bodies > 100 && motes > 100
+    assert out.len() == at + motes * window.MOTE && total > bodies && moved > 0
     let (row, went) = (0u64, 0u64)
     w.sim.world.scan(primordia.Parts.bits().life) { t, ids =>
         for k in 0..ids.len() {

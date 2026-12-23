@@ -50,17 +50,23 @@ pub const SHRINK: u64 = 13
 pub const SWING: u64 = 14
 pub const LAG: u64 = 15
 pub const WAVE: u64 = 16
+/// Whether what branches off comes in pairs, left and right like hands (from 128 up), instead of in a ring.
+pub const PAIR: u64 = 17
+/// How far, and which way, its muscles bend towards where the body wants to go.
+pub const STEER: u64 = 18
 /// How far its colour is from that of its tissue. Good for nothing but telling relatives apart.
-pub const TINT: u64 = 17
-pub const LIMB: u64 = 18
+pub const TINT: u64 = 19
+pub const LIMB: u64 = 20
 
 /// Then how strongly a piece of each tissue is drawn to those of each other in other bodies. Below 128 it
 /// is driven away.
 pub const PULL: u64 = LIMBS * LIMB
 /// Then, for the whole body: how many pieces it grows to; what its chemistry is good for (see `digests`);
 /// energy given to a child, and how far away it is dropped; how much energy it keeps for bad days before
-/// it grows or breeds; how fast its muscles beat; whether it rises (above 128) or sinks; and how often
-/// copying goes wrong.
+/// it grows or breeds; how fast its muscles beat; whether it rises (above 128) or sinks; how often
+/// copying goes wrong; how hard its muscles work when it wants nothing, and how little it takes to rouse
+/// them; which way round it is born to bend when it wants to turn (128: towards there); how much it
+/// tries out in its life, and how much it keeps of what went well; and how long it holds on to a wish.
 pub const FULL: u64 = PULL + 64
 pub const GUT: u64 = FULL + 1
 pub const GIFT: u64 = FULL + 2
@@ -69,10 +75,16 @@ pub const THRIFT: u64 = FULL + 4
 pub const BEAT: u64 = FULL + 5
 pub const FLOAT: u64 = FULL + 6
 pub const CHANGE: u64 = FULL + 7
-pub const GENES: u64 = FULL + 8
+pub const CALM: u64 = FULL + 8
+pub const ROUSE: u64 = FULL + 9
+pub const WIRE: u64 = FULL + 10
+pub const TRY: u64 = FULL + 11
+pub const KEEP: u64 = FULL + 12
+pub const HOLD: u64 = FULL + 13
+pub const GENES: u64 = FULL + 14
 
 @derive(Copy)
-pub struct Genome { pub gene: [u8; 216] }
+pub struct Genome { pub gene: [u8; 238] }
 
 /// Gene `what` of a kind of limb.
 @inline
@@ -88,7 +100,7 @@ priv fn some_byte(mut r: std.rand.Rng) -> u8 { r.below(256).to_u8() }
 
 /// Genes drawn at random, for what comes together by chance: a few pieces of one kind.
 pub fn Genome.chance(mut r: std.rand.Rng) -> Genome {
-    let g = Genome { gene: [0; 216] }
+    let g = Genome { gene: [0; 238] }
     for i in 0..GENES { g.gene[i] = some_byte(mut r) }
     for l in 0..LIMBS {
         g.gene[l * LIMB + COUNT] = r.below(48).to_u8()
@@ -113,7 +125,7 @@ pub fn Genome.copied(g: Genome, mut r: std.rand.Rng) -> Genome {
             }
             1 | 2 => c.gene[l + (if r.below(2) == 0 { NEXT } else { FORK })] = some_byte(mut r),
             3 | 4 | 5 => { let i = PULL + r.below(64); c.nudge(mut r, i) }
-            6 | 7 | 8 => { let i = FULL + r.below(8); c.nudge(mut r, i) }
+            6 | 7 | 8 => { let i = FULL + r.below(GENES - FULL); c.nudge(mut r, i) }
             _ => { let i = l + r.below(LIMB); c.nudge(mut r, i) }
         }
     }
