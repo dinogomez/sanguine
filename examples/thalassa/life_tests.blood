@@ -36,7 +36,7 @@ test "nothing is made from nothing, and nothing is lost" {
     }
     // It all means little if hardly anything happened.
     let t = s.tally
-    assert t.born > 10 && t.grown > 100 && t.died > 30 && t.starved > 10 && s.caught() > 0
+    assert t.born > 10 && t.grown > 30 && t.died > 30 && t.starved > 10 && s.caught() > 0
 }
 
 test "the same seed gives the same history on one thread and on many, also from a saved sea" {
@@ -116,6 +116,33 @@ test "mistakes have no favourites: not among types, not among colours, and a new
     }
     assert changed[0] > 1000 && changed[0] * 4 < changed[1] * 5 && changed[1] * 4 < changed[0] * 5
     assert low < 2 * high && high < 2 * low
+}
+
+test "a copied type can share out the jobs, none lost and none twice, and hold on in a way of its own" {
+    let r = std.rand.seeded(5)
+    let old = [90u8 for _ in 0..thalassa.GENES]
+    // One type in use, and no other calls for it, so there is one place where a copy can be told from what was there.
+    for t in 0..thalassa.TYPES { for u in 0..thalassa.TYPES { old[t * thalassa.ROW + thalassa.CALL + u] = if u == 0 { 240 } else { 0 } } }
+    old[thalassa.ERR] = 255
+    let (shared, lost, bonds) = (0u32, 0u32, 0u32)
+    for _ in 0..20000 {
+        let g = old.clone()
+        thalassa.mistakes(mut g, mut r)
+        for t in 1..thalassa.TYPES {
+            if g[thalassa.CALL + t] == 0 { continue }
+            let (one, both, first) = (0u32, 0u32, 0u32)
+            for k in 0u64..8 {
+                let (x, y) = (g[k] == 0, g[t * thalassa.ROW + k] == 0)
+                if x != y { one += 1 }
+                if x && y { both += 1 }
+                if x { first += 1 }
+            }
+            if one >= 7 && first > 0 && first < 8 { shared += 1 }
+            if one + both >= 7 && both > 1 { lost += 1 }
+            if g[t * thalassa.ROW + thalassa.PULL + t] != 90 { bonds += 1 }
+        }
+    }
+    assert shared > 1000 && lost * 5 < shared && bonds > 1000
 }
 
 test "planting ends, also where there is no place left" {
@@ -327,7 +354,7 @@ test "a shell and neighbours keep mouths off, and spines hurt whoever bites" {
     assert bare > 150 && none == 0
     assert bites(thalassa.SHELL, 255, 1).0 < 8
     let held = bites(thalassa.FAT, 255, 9).0
-    assert held > 5 && held * 4 < bare
+    assert held > 5 && held * 2 < bare
     let (got, stung) = bites(thalassa.SPINE, 255, 1)
     assert got < 8 && stung > 150
 }

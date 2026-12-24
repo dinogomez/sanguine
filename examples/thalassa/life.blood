@@ -42,9 +42,9 @@ priv const LIFE: u32 = 500
 priv const GRIP: f32 = 0.1
 priv const BITE: f32 = 0.64
 /// So many neighbours make it 2.7 times as hard to bite a cell off.
-priv const HOLD: f32 = 4.0
+priv const HOLD: f32 = 8.0
 /// How much of the energy in what it eats a body can use.
-priv const WHOLE: f32 = 0.4
+priv const WHOLE: f32 = 0.7
 /// How often a new cell begins a new lobe if the gene for that is at its most.
 priv const BUDS: f32 = 0.5
 /// How much darker it is at the bottom.

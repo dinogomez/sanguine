@@ -90,8 +90,8 @@ function work() {
   // are used again, so whoever was there at first is held on to by their number.
   const about = () => {
     if (!one) return null
-    if (!e.sea_one(sea, ...one, told, 44)) { const who = one; one = null; return who }
-    const v = new Float64Array(e.memory.buffer, told, 44); one[1] = v[0]; return [...one, ...v]
+    if (!e.sea_one(sea, ...one, told, 45)) { const who = one; one = null; return who }
+    const v = new Float64Array(e.memory.buffer, told, 45); one[1] = v[0]; return [...one, ...v]
   }
   const look = () => {
     let size = e.sea_look(sea, box, room)
@@ -459,7 +459,7 @@ function report() {
   const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT), origins = now.all[6]
   // The colour of a species is that of any one of its bodies.
   now.hue = new Map(); for (let b = 1; b < now.m; b++) now.hue.set(now.bodies[b * BODY + 2], now.bodies[b * BODY + 3] & 255)
-  $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies`)
+  $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies. ${number(now.all[7])} were born so far.`)
   share.forEach((b, k) => { b.textContent = number(does[k]) })
   // Every 256 ticks the sea counts its species and moves them up in the list, so what is drawn before that is over.
   if (performance.now() - drawn < 900 && now.tick >> 8 == epoch && !window.CLOCK) return
@@ -502,9 +502,9 @@ const TASTES = [...'orange yellow green teal blue violet purple pink'.split(' ')
 function about(told) {
   if (!one || told?.[0] != one.body) return
   if (told.length == 2) { one.body = -1; $('life').textContent = 'It has died, or lives on only in its pieces.'; return }
-  const [, , id, parent, born, cells, energy, room, lit, k, , , , , , , effort, muscle, ...rest] = told, want = rest.slice(0, 10), learnt = rest.slice(10, 20), types = rest.slice(20, 28)
+  const [, , id, parent, born, cells, energy, room, lit, k, , , , , , , effort, muscle, ...rest] = told, want = rest.slice(0, 10), learnt = rest.slice(10, 20), types = rest.slice(20, 28), children = rest[28]
   $('one').hidden = false; $('name').textContent = named(k)
-  $('life').textContent = `${number(cells)} cells, ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${number(kind(k).cells)} cells of its species live.`
+  $('life').textContent = `${number(cells)} cells, ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${children ? `${number(children)} of its children ${children > 1 ? 'live' : 'lives'}. ` : ''}${number(kind(k).cells)} cells of its species live.`
   // Types that do the same are one here. Who does two things well is both.
   const same = new Map(); types.forEach((n, t) => { const [a, b, much] = jobsOf(one.body, t), key = much > 1 ? a < b ? a * 8 + b : b * 8 + a : a * 9; if (n) same.set(key, (same.get(key) ?? 0) + n) })
   $('types').replaceChildren(...[...same].sort((a, b) => b[1] - a[1]).flatMap(([key, n]) => { const both = [...new Set([key >> 3, key & 7])]; return [mark(both[0], both.map((k, i) => i ? JOBS[k][0].toLowerCase() : JOBS[k][0]).join(' and ')), el('span', { textContent: both.length > 1 ? '' : JOBS[both[0]][1] }), el('b', { textContent: number(n) })] }))

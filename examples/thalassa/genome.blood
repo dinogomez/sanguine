@@ -56,14 +56,14 @@ pub fn chance(mut r: std.rand.Rng, mut g: [u8]) requires g.len == GENES {
     // The other types are copies of it that nobody calls for, until a mistake does.
     for t in 1..TYPES { for k in 0..ROW { g[t * ROW + k] = g[k] } }
     for t in 0..TYPES { g[t * ROW + CALL + t] = 255 }
-    g[ERR] = 160
+    g[ERR] = 226
 }
 
 /// Goes wrong here and there in genes that have just been copied for a new body. Whether it did.
 pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENES {
-    // From no copy to every other one, a fifth at the start, and half of those that go wrong go wrong again.
+    // From no copy to every one, four in five at the start, and half of those that go wrong go wrong again.
     let e = g[ERR].to_f32() / 255.0
-    let often = 0.5 * e * e
+    let often = e * e
     let any = false
     while r.unit_f32() < often {
         any = true
@@ -73,10 +73,15 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
         while (used >> a.to_u32()) & 1 == 0 { a = r.below(TYPES) }
         if r.below(8) == 0 {
             // A type is copied over another with all that others feel about it, and is free to become something else.
-            // There are few of the new one at first, so it can try things that a whole body could not.
+            // Most often there are few of the new one at first, so it can try things that a whole body could not.
             let b = (a + 1 + r.below(TYPES - 1)) % TYPES
+            let few = 1 + r.below(6).to_u8()
             for k in 0..ROW { g[b * ROW + k] = g[a * ROW + k] }
-            for u in 0..TYPES { g[u * ROW + PULL + b] = g[u * ROW + PULL + a]; g[u * ROW + CALL + b] = g[u * ROW + CALL + a] / 6 }
+            for u in 0..TYPES { g[u * ROW + PULL + b] = g[u * ROW + PULL + a]; g[u * ROW + CALL + b] = g[u * ROW + CALL + a] / few }
+            // It may hold on to its like and to the one it came from in another way. That is how layers begin.
+            if r.below(2) == 0 { for u in [a, b] { g[b * ROW + PULL + u] = (r.next() >> 56).to_u8() } }
+            // Or they share out what the one could do. That is how a cell that does all becomes two that each do a part.
+            if r.below(2) == 0 { for k in 0..PULL { g[(if r.below(2) == 0 { a } else { b }) * ROW + k] = 0 } }
             continue
         }
         if r.below(8) == 0 {
