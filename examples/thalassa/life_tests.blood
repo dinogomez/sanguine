@@ -1,0 +1,268 @@
+/// What stays true whatever evolves, and what the laws do to one body at a time.
+namespace thalassa
+
+/// A small sea with bodies that can live, so that no test has to wait for one.
+fn dish(seed: u64) -> thalassa.Sea {
+    let s = thalassa.sea(seed, thalassa.Space { bits: 5, tall: 4 }, 4000)
+    s.plant(120)
+    // Every third of them bites instead, and everybody has the same colour, so that there is something to bite.
+    for b in 1..s.bodies.len() {
+        s.genes[b * thalassa.GENES + thalassa.HUE] = s.hue[0]
+        s.genes[b * thalassa.GENES + thalassa.JAW] = s.hue[0]
+        if b % 3 == 0 { for t in 0..thalassa.TYPES { for k in 0u64..8 { s.genes[b * thalassa.GENES + t * thalassa.ROW + k] = if k == thalassa.MOUTH { 220 } else if k == thalassa.MUSCLE { 120 } else { 0 } } } }
+        s.express(b)
+    }
+    s
+}
+
+fn energy(s: thalassa.Sea) -> u64 {
+    let sum = 0u64
+    for v in s.held { sum += v.to_u64() }
+    for b in s.bodies { sum += b.energy.to_u64() }
+    sum
+}
+
+test "nothing is made from nothing, and nothing is lost" {
+    let s = dish(1)
+    for _ in 0..6 {
+        for _ in 0..100 { s.step_alone() }
+        assert s.cells.len() == 4000
+        assert energy(s) == s.tally.sun - s.tally.heat
+        // Each particle is still there once, and bodies have the cells that say so.
+        let (named, count) = ([false for _ in 0..4000], [0u32 for _ in 0..s.bodies.len()])
+        for n in s.names { assert !named[n.to_u64()]; named[n.to_u64()] = true }
+        for c in s.cells { count[c.body()] += 1 }
+        for b in 1..s.bodies.len() { assert s.bodies[b].cells == count[b] && (s.bodies[b].id != 0) == (count[b] > 0) }
+    }
+    // It all means little if hardly anything happened.
+    let t = s.tally
+    assert t.born > 30 && t.grown > 100 && t.died > 30 && t.starved > 10 && s.caught() > 0
+}
+
+test "the same seed gives the same history on one thread and on many, also from a saved sea" {
+    let (a, b) = (dish(5), dish(5))
+    for _ in 0..200 { a.step_alone() }
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..100 { b.step() }
+        let c = thalassa.open(b.save())?
+        for _ in 0..100 { b.step(); c.step() }
+        assert b.save() == c.save()
+    }
+    assert a.save() == b.save()
+    assert a.save() != dish(5).save()
+}
+
+test "a rounded sea goes on, and what is no sea is refused" {
+    let s = dish(2)
+    for _ in 0..60 { s.step_alone() }
+    let t = s.clone()
+    t.rough()
+    let u = thalassa.open(t.save())?
+    for _ in 0..60 { u.step_alone() }
+    assert u.living() > s.living() / 3
+    let bytes = s.save()
+    let r = std.rand.seeded(3)
+    for _ in 0..200 {
+        let bad = bytes.clone()
+        let i = r.below(bad.len())
+        bad[i] = bad[i] ^ (1u8 << r.below(8).to_u8())
+        assert (try thalassa.open(bad)).is_err()
+        assert (try thalassa.open(bytes[0..r.below(bytes.len())])).is_err()
+    }
+    // Whole, and saying what cannot be.
+    let lies: [fn(mut thalassa.Sea); 12] = [
+        { mut s => s.space.bits = 12 }, { mut s => s.space.tall = 0 }, { mut s => s.cells[7].tag = 1u32 << 30 }, { mut s => s.cells[7].z = 4000000000 },
+        { mut s => s.names[3] = s.names[4] }, { mut s => s.axes[9].stiff = 0.0 / 0.0 }, { mut s => s.held[2] = 4000000000 }, { mut s => s.bodies[1].cells += 1 },
+        { mut s => s.free.push(1) }, { mut s => s.genes.truncate(s.genes.len() - 1) }, { mut s => s.kinds[1].parent = 1 }, { mut s => s.smell[2][5] = 1.0e30 },
+    ]
+    for lie in lies { let l = s.clone(); lie(mut l); assert (try thalassa.open(l.save())).is_err() }
+}
+
+/// One body of so many cells of type 0, all in a thin layer, with those genes for holding on, for sheets and between lobes.
+fn alone(cells: u64, pull: u8, stiff: u8, link: u8) -> thalassa.Sea {
+    let s = thalassa.sea(3, thalassa.Space { bits: 4, tall: 3 }, cells)
+    let b = s.slot()
+    for t in 0..thalassa.TYPES { for u in 0..thalassa.TYPES { s.genes[b * thalassa.GENES + t * thalassa.ROW + thalassa.PULL + u] = pull }; s.genes[b * thalassa.GENES + t * thalassa.ROW + thalassa.STIFF] = stiff; s.genes[b * thalassa.GENES + t * thalassa.ROW + thalassa.BEND] = 128 }
+    s.genes[b * thalassa.GENES + thalassa.LINK] = link
+    s.express(b)
+    s.bodies[b].id = 1
+    let r = std.rand.seeded(4)
+    let mid = thalassa.Cell { x: 1u32 << 31, y: 1u32 << 31, z: 1u32 << 30 }
+    for i in 0..cells {
+        s.cells[i] = mid.moved(sanguine.vec3(2.0 * r.normal_f32(), 2.0 * r.normal_f32(), 0.1 * r.normal_f32()), s.space)
+        s.cells[i].tag = 128 | (if i % 2 == 0 { 0u32 } else { 8 })
+        s.axes[i] = thalassa.axis(s.genes[b * thalassa.GENES..(b + 1) * thalassa.GENES], 0, thalassa.Axis {})
+    }
+    s
+}
+
+/// Lets only the pushing go on, and measures the body: how far its cells are from the middle, along the axis in which
+/// that is least and in all.
+fn shape(mut s: thalassa.Sea) -> (f32, f32) {
+    for t in 0u64..600 {
+        thalassa.sort(mut s.cells, mut s.axes, mut s.held, mut s.names, mut s.bins, s.space)
+        thalassa.shove_alone(mut s.cells, mut s.axes, mut s.parts, s.bins, s.bonds, s.able, s.drive, s.adrift, s.space, 1, t)
+    }
+    let (sum, n) = (sanguine.Vec3 {}, s.cells.len().to_f32())
+    for c in s.cells { sum = sum.add(thalassa.way(s.cells[0], c, s.space.unit())) }
+    let (all, least) = (0.0f32, 1.0e9f32)
+    for c in s.cells { let d = thalassa.way(s.cells[0], c, s.space.unit()).sub(sum.scale(1.0 / n)); all += d.dot(d) / n }
+    let r = std.rand.seeded(5)
+    for _ in 0..2000 {
+        let (up, far) = (sanguine.vec3(r.normal_f32(), r.normal_f32(), r.normal_f32()).unit_or(sanguine.vec3(1.0, 0.0, 0.0)), 0.0f32)
+        for c in s.cells { let d = thalassa.way(s.cells[0], c, s.space.unit()).sub(sum.scale(1.0 / n)).dot(up); far += d * d / n }
+        least = std.num.min(least, far)
+    }
+    (least.sqrt(), all.sqrt())
+}
+
+test "genes decide on the form: the same cells are a ball, a sheet or nothing at all" {
+    let (ball, wide) = shape(mut alone(60, 255, 0, 255))
+    let (sheet, broad) = shape(mut alone(60, 255, 255, 255))
+    let (_, loose) = shape(mut alone(60, 0, 0, 255))
+    // Thick; no thicker than a cell but wider; and gone in all directions.
+    assert ball > 0.6 && sheet < 0.2
+    assert broad > 1.3 * wide && loose > 1.3 * broad
+}
+
+test "lobes that do not hold on to each other come apart, and others stay" {
+    let held = shape(mut alone(40, 255, 0, 255)).1
+    assert shape(mut alone(40, 255, 0, 0)).1 > held
+}
+
+test "pieces that no longer touch are found as by painting one after the other" {
+    let s = crowd(6)
+    for c in s.cells { s.bodies[c.body()].cells += 1 }
+    let at = thalassa.places(s.cells, mut s.parts)
+    for k in 0..s.parts.len() { s.parts[k].list(s.cells, at, s.bins, s.bonds, s.able, s.adrift, s.space, 1, k) }
+    let was = s.clone()
+    let r = std.rand.seeded(1)
+    s.part(mut r)
+    let (piece, pieces) = ([0u64 for _ in 0..s.cells.len()], 0u64)
+    for i in 0..s.cells.len() {
+        if piece[i] != 0 || was.cells[i].tag < 8 { continue }
+        pieces += 1
+        piece[i] = pieces
+        let todo: Vec<u64> = []
+        todo.push(i)
+        while !todo.is_empty() {
+            let a = todo.pop() ?? 0
+            for b in 0..s.cells.len() {
+                if piece[b] == 0 && was.cells[b].body() == was.cells[a].body() && thalassa.way(was.cells[a], was.cells[b], s.space.unit()).len() <= thalassa.REACH { piece[b] = pieces; todo.push(b) }
+            }
+        }
+    }
+    // Two cells are in one body now if they are in one piece, and the other way round.
+    let of = [0u64 for _ in 0..pieces + 1]
+    let bodies = 0u64
+    for i in 0..s.cells.len() { if piece[i] != 0 { if of[piece[i]] == 0 { of[piece[i]] = s.cells[i].body() }; assert of[piece[i]] == s.cells[i].body() } }
+    for b in 1..s.bodies.len() { if s.bodies[b].cells > 0 { bodies += 1 } }
+    assert bodies == pieces && pieces > 50
+}
+
+test "a meal makes a body want more of that colour, a wound less, and pieces keep what their genes say" {
+    let s = dish(7)
+    let (b, w) = (1u64, thalassa.WANTS)
+    s.genes[b * thalassa.GENES + thalassa.LEARN] = 128
+    s.genes[b * thalassa.GENES + thalassa.HAND] = 128
+    for k in 0..w { s.genes[b * thalassa.GENES + thalassa.WANT + k] = 128 }
+    s.wishes(b)
+    s.taught(b, 3, 1.0, 1.0)
+    s.taught(b, 5, -1.0, 1.0)
+    assert (s.want[b * w + 3] - 0.5).abs() < 0.01 && (s.want[b * w + 5] + 0.5).abs() < 0.01 && s.want[b * w + 4] == 0.0
+    s.genes[b * thalassa.GENES + thalassa.ERR] = 0
+    let r = std.rand.seeded(1)
+    let n = s.bud(b, s.cells[0], mut r)
+    assert (s.want[n * w + 3] - 0.25).abs() < 0.01 && (s.want[n * w + 5] + 0.25).abs() < 0.01
+    // And it is a gene whether anything is learnt at all.
+    s.genes[b * thalassa.GENES + thalassa.LEARN] = 0
+    let before = s.want[b * w + 3]
+    s.taught(b, 3, 1.0, 1.0)
+    assert s.want[b * w + 3] == before
+}
+
+test "a smell is stronger where it comes from, so whoever follows it gets there" {
+    let p = thalassa.Space { bits: 4, tall: 3 }
+    let a = [0.0f32 for _ in 0..p.bins()]
+    let at = 4u64 * 256 + 8 * 16 + 8
+    for _ in 0..20 { a[at] += 1.0; thalassa.spread(mut a, p) }
+    for n in 1u64..5 { assert a[at + n] < a[at + n - 1] && a[at - n] < a[at - n + 1] && a[at + 16 * n] < a[at + 16 * (n - 1)] }
+    // The other side is just as near across the edge.
+    for _ in 0..200 { thalassa.spread(mut a, p) }
+    for v in a { assert v == 0.0 || v > 1.0e-6 }
+}
+
+test "types that hold on to each other end up inside, and the others around them" {
+    let s = alone(80, 255, 0, 255)
+    for t in 0u64..2 { for u in 0u64..2 { s.genes[thalassa.GENES + t * thalassa.ROW + thalassa.PULL + u] = if t == 1 && u == 1 { 255 } else if t != u { 150 } else { 60 } } }
+    // First they become a ball, all of one type; then nobody moves any more, and they can only trade places.
+    let _ = shape(mut s)
+    s.express(1)
+    for i in 0..80 { s.cells[i].tag = 128 | (if i % 2 < 1 { 0u32 } else { 1 }) }
+    let r = std.rand.seeded(2)
+    for _ in 0..2000 { s.settle(mut r) }
+    let (mid, far) = (sanguine.Vec3 {}, [0.0f32, 0.0])
+    for c in s.cells { mid = mid.add_scaled(thalassa.way(s.cells[0], c, s.space.unit()), 1.0 / 80.0) }
+    for c in s.cells { far[c.kind()] += thalassa.way(s.cells[0], c, s.space.unit()).sub(mid).len() / 40.0 }
+    assert far[0] > 1.25 * far[1]
+}
+
+test "muscle takes a body to the light, and without it it stays where it is" {
+    let went: [f32; 2] = [0.0, 0.0]
+    for k in 0u64..2 {
+        let s = alone(30, 255, 0, 255)
+        s.genes[thalassa.GENES + thalassa.MUSCLE] = if k == 1 { 120 } else { 0 }
+        s.genes[thalassa.GENES + thalassa.WANT + thalassa.BRIGHT] = 255
+        s.express(1)
+        s.wishes(1)
+        // Ever brighter to the east, in the colour that it can see.
+        for g in 0..s.light.len() { s.light[g] = 0.1 + (g % 8).to_f32() / 10.0; s.hue[g] = s.genes[thalassa.GENES + thalassa.HUE] }
+        let (r, from) = (std.rand.seeded(6), thalassa.Cell { x: 1u32 << 30, y: 1u32 << 31, z: 1u32 << 30 })
+        for i in 0..s.cells.len() { s.cells[i].x -= 1u32 << 30 }
+        s.bodies[1].at = from
+        for t in 0u64..120 {
+            thalassa.sort(mut s.cells, mut s.axes, mut s.held, mut s.names, mut s.bins, s.space)
+            thalassa.shove_alone(mut s.cells, mut s.axes, mut s.parts, s.bins, s.bonds, s.able, s.drive, s.adrift, s.space, 1, t)
+            s.feed()
+            s.sense(mut r)
+        }
+        went[k] = thalassa.way(from, s.bodies[1].at, s.space.unit()).x
+    }
+    assert went[1] > 5.0 && went[0].abs() < 1.0
+}
+
+/// How often out of 400 times a mouth bites a cell that can do this and has so many neighbours, and how often it dies of it.
+fn bites(does: u64, much: u8, crowd: u8) -> (u32, u32) {
+    let (s, r, bitten, stung) = (thalassa.sea(3, thalassa.Space { bits: 4, tall: 3 }, 8), std.rand.seeded(8), 0u32, 0u32)
+    let (a, b) = (s.slot(), s.slot())
+    s.genes[a * thalassa.GENES + thalassa.MOUTH] = 255
+    s.genes[b * thalassa.GENES + does] = much
+    s.express(a)
+    s.express(b)
+    for _ in 0..400 {
+        for i in 0..8 { s.cells[i] = thalassa.Cell { x: (i * 1000).to_u32() << 16, y: 1u32 << 31, z: 1u32 << 30 }; s.held[i] = 100 }
+        s.cells[1] = s.cells[0].moved(sanguine.vec3(1.2, 0.0, 0.0), s.space)
+        s.cells[0].tag = a.to_u32() << 7
+        s.cells[1].tag = b.to_u32() << 7
+        s.bodies[a] = thalassa.Body { id: 1, cells: 1, energy: 100, room: 3000 }
+        s.bodies[b] = thalassa.Body { id: 2, cells: 1, energy: 100, room: 3000 }
+        thalassa.sort(mut s.cells, mut s.axes, mut s.held, mut s.names, mut s.bins, s.space)
+        let at = thalassa.places(s.cells, mut s.parts)
+        s.parts[0].list(s.cells, at, s.bins, s.bonds, s.able, s.adrift, s.space, 1, 0)
+        for i in 0..8 { s.parts[0].crowd[i] = crowd }
+        s.touch(mut r)
+        if s.bodies[b].cells == 0 { bitten += 1 }
+        if s.bodies[a].cells == 0 { stung += 1 }
+    }
+    (bitten, stung)
+}
+
+test "a shell and neighbours keep mouths off, and spines hurt whoever bites" {
+    let (bare, none) = bites(thalassa.FAT, 255, 1)
+    assert bare > 150 && none == 0
+    assert bites(thalassa.SHELL, 255, 1).0 < 8
+    let held = bites(thalassa.FAT, 255, 9).0
+    assert held > 5 && held * 4 < bare
+    let (got, stung) = bites(thalassa.SPINE, 255, 1)
+    assert got < 8 && stung > 150
+}

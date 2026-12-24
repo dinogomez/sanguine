@@ -1,0 +1,77 @@
+/// A sea in bytes, and back. What follows from the genes is left out and worked out again.
+namespace thalassa
+
+/// Goes up when anything in `Sea` changes.
+priv const VERSION: u64 = 2
+
+pub fn Sea.save(s: Sea) -> Vec<u8> {
+    let t = s.clone()
+    t.bins = []
+    t.parts = []
+    t.able = []
+    t.bonds = []
+    t.best = []
+    sanguine.save(VERSION, t)
+}
+
+/// Rounds what nobody will miss, so that a saved sea packs well. It then goes on alike, but not the same.
+pub fn Sea.rough(mut s: Sea) {
+    for i in 0..s.cells.len() {
+        s.names[i] = i.to_u32()
+        let c = s.cells[i]
+        s.cells[i] = Cell { x: c.x & 0xffff0000, y: c.y & 0xffff0000, z: c.z & 0xffff0000, tag: c.tag }
+        let a = s.axes[i]
+        if a.stiff > 0.0 {
+            let v = sanguine.vec3((a.x * 16.0).round(), (a.y * 16.0).round(), (a.z * 16.0).round()).unit_or(sanguine.vec3(0.0, 0.0, 1.0))
+            s.axes[i] = Axis { x: v.x, y: v.y, z: v.z, stiff: a.stiff, bend: a.bend }
+        } else { s.axes[i] = Axis {} }
+    }
+    for k in 0..FOODS { for g in 0..s.smell[k].len() { s.smell[k][g] = (s.smell[k][g] * 4.0).round() / 4.0 } }
+}
+
+/// The sea in those bytes. An error if they are not what `save` writes, or say what cannot be.
+pub fn open(bytes: [u8]) -> Sea fails { std.Malformed } {
+    let s: Sea = sanguine.load(VERSION, bytes)?
+    if !s.sound() { fail std.Malformed { at: 0 } }
+    for _ in 0..s.bodies.len() * 64 { s.able.push(0) }
+    for _ in 0..s.bodies.len() * 128 { s.bonds.push(0) }
+    for _ in 0..s.bodies.len() * 8 { s.best.push(0) }
+    for b in 1..s.bodies.len() { if s.bodies[b].id != 0 { s.express(b) } }
+    s
+}
+
+/// Whether everything in it is within its limits. Comparisons are false for whatever is not a number.
+pub fn Sea.sound(s: Sea) -> bool {
+    let (p, n, m, k) = (s.space, s.cells.len(), s.bodies.len(), s.kinds.len())
+    if p.bits > 9 || p.tall < 1 || p.tall >= p.bits || n >= 1 << 20 || m < 1 || m > 1 << 20 || k < 1 || s.tick >= 1 << 32 || s.bins.len() + s.parts.len() + s.able.len() + s.bonds.len() + s.best.len() > 0 { return false }
+    let regions = s.regions().bins()
+    if s.axes.len() != n || s.held.len() != n || s.names.len() != n || s.genes.len() != m * GENES || s.drive.len() != m || s.adrift.len() != m || s.want.len() != m * WANTS || s.learnt.len() != m * WANTS || s.eaten.len() != FOODS || s.did.len() != s.story.len() * 8 { return false }
+    if s.firsts.len() != k * GENES || s.light.len() != regions || s.hue.len() != regions || s.shade.len() != regions >> (p.tall - 1).to_u64() || s.smell.len() != FOODS { return false }
+    for v in s.smell { if v.len() != regions { return false }; for x in v { if !(x >= 0.0 && x < 1.0e6) { return false } } }
+    let ok = true
+    for x in s.light { ok = ok && x >= 0.0 && x <= 1.0 }
+    let (cells, named) = ([0u32 for _ in 0..m], [false for _ in 0..n])
+    for i in 0..n {
+        let (c, a, name) = (s.cells[i], s.axes[i], s.names[i].to_u64())
+        if c.z > p.deep().cast_unsigned() || c.body() >= m || name >= n || named[name] || s.held[i] > BUILD { return false }
+        named[name] = true
+        cells[c.body()] += 1
+        ok = ok && (a.x * a.x + a.y * a.y + a.z * a.z - 1.0).abs() < 0.01 && a.stiff >= 0.0 && a.stiff <= 1.0 && a.bend.abs() < 0.7
+    }
+    let spare = [false for _ in 0..m]
+    for f in s.free { let b = f.to_u64(); if b == 0 || b >= m || spare[b] || s.bodies[b].id != 0 { return false }; spare[b] = true }
+    for b in 0..m {
+        let l = s.bodies[b]
+        ok = ok && (b == 0 || l.cells == cells[b]) && (b == 0 || (l.id == 0) == (l.cells == 0)) && l.kind.to_u64() < k && l.energy < 1 << 28 && l.room < 1 << 28 && l.lit < 1 << 28
+        ok = ok && l.at.z <= p.deep().cast_unsigned() && l.head.len() < 1.01 && l.effort >= 0.0 && l.effort <= 1.0 && l.open >= 0.0 && l.muscle >= 0.0 && l.nose >= 0.0 && l.open + l.muscle + l.nose < 1.0e7
+        ok = ok && s.drive[b].len() < 0.51 && s.adrift[b] >= 0.0 && s.adrift[b] <= 1.0
+    }
+    for v in s.want { ok = ok && v.abs() <= 1.0 }
+    for v in s.learnt { ok = ok && v.abs() <= 2.0 }
+    // Every kind comes after the one it came from.
+    for i in 0..k { ok = ok && (s.kinds[i].parent.to_u64() < i || i == 0 && s.kinds[i].parent == 0) }
+    let t = s.tally
+    for v in [t.sun, t.heat, t.born, t.grown, t.died, t.starved, t.stung] { ok = ok && v < 1 << 62 }
+    for v in s.eaten { ok = ok && v < 1 << 62 }
+    ok
+}

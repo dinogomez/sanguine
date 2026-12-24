@@ -1,0 +1,169 @@
+/// What is inherited: 8 types of cells, how each holds on to each and which it calls for, and how the whole body buds,
+/// what colour it has and bites, what it wants and how fast it learns. All of it is bytes, and copying them goes wrong
+/// now and then.
+namespace thalassa
+
+/// What a cell can do. Every type of cell shares the same whole among these eight, so who is good at one thing is bad
+/// at the others.
+pub const LEAF: u64 = 0
+pub const ROOT: u64 = 1
+pub const MOUTH: u64 = 2
+pub const MUSCLE: u64 = 3
+pub const SHELL: u64 = 4
+pub const SPINE: u64 = 5
+pub const NOSE: u64 = 6
+pub const FAT: u64 = 7
+
+pub const TYPES: u64 = 8
+/// The genes of one type: what it can do, how it holds on to each type, which types it calls for, how much it minds
+/// lying in a sheet with others, and how far that sheet bends.
+pub const ROW: u64 = 26
+pub const PULL: u64 = 8
+pub const CALL: u64 = 16
+pub const STIFF: u64 = 24
+pub const BEND: u64 = 25
+/// The genes of the body as a whole. Its colour, by which its leaves catch light and others smell and bite it, and the
+/// colour that its own mouths fit. Colours go round in a circle.
+pub const HUE: u64 = 208
+pub const JAW: u64 = 209
+/// How often a new cell begins a new lobe, and how strongly lobes hold on to each other. If hardly, a lobe is a child
+/// that leaves; if well, it is a limb.
+pub const BUD: u64 = 210
+pub const LINK: u64 = 211
+/// What it is drawn to when it is born: the living by their colour, eight in a circle, the dead, and light.
+pub const WANT: u64 = 212
+pub const WANTS: u64 = 10
+/// How much a meal, or a wound, changes what it wants, and how much of what it has learnt a piece of it keeps.
+pub const LEARN: u64 = 222
+pub const HAND: u64 = 223
+/// How full of energy the body wants to be before it grows.
+pub const THRIFT: u64 = 224
+/// How often copying it goes wrong.
+pub const ERR: u64 = 225
+/// A shade of colour that nothing in the sea depends on. What becomes of it shows what chance alone does.
+pub const TINT: u64 = 226
+pub const GENES: u64 = 227
+
+/// Genes thrown together by chance, for a single type of cell that calls for its like.
+pub fn chance(mut r: std.rand.Rng, mut g: [u8]) requires g.len == GENES {
+    for i in 0..GENES { g[i] = (r.next() >> 56).to_u8() }
+    for k in 0u64..8 {
+        // Mostly little of an ability and seldom much, so that chance makes something of use now and then.
+        g[k] = (g[k].to_u32() * g[k].to_u32() / 255).to_u8()
+        g[PULL + k] = g[PULL]
+        g[CALL + k] = 0
+    }
+    // The other types are copies of it that nobody calls for, until a mistake does.
+    for t in 1..TYPES { for k in 0..ROW { g[t * ROW + k] = g[k] } }
+    for t in 0..TYPES { g[t * ROW + CALL + t] = 255 }
+    g[ERR] = 160
+}
+
+/// Goes wrong here and there in genes that have just been copied for a new body. Whether it did.
+pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENES {
+    // From no copy to every other one, a fifth at the start, and half of those that go wrong go wrong again.
+    let e = g[ERR].to_f32() / 255.0
+    let often = 0.5 * e * e
+    let any = false
+    while r.unit_f32() < often {
+        any = true
+        often = 0.5
+        // Genes of types that never come to be are not worth a mistake.
+        let (used, a) = (uses(g), r.below(TYPES))
+        while (used >> a.to_u32()) & 1 == 0 { a = (a + 1) % TYPES }
+        if r.below(8) == 0 {
+            // A type is copied over another with all that others feel about it, and is free to become something else.
+            let b = r.below(TYPES)
+            for k in 0..ROW { g[b * ROW + k] = g[a * ROW + k] }
+            for u in 0..TYPES { for of in [PULL, CALL] { g[u * ROW + of + b] = g[u * ROW + of + a] } }
+            continue
+        }
+        let i = if r.below(2) == 0 { a * ROW + r.below(ROW) } else { HUE + r.below(GENES - HUE) }
+        g[i] = match r.below(8) {
+            0 => 0,
+            1 => (r.next() >> 56).to_u8(),
+            _ => {
+                let v = g[i].to_f32() + r.normal_f32() * 24.0
+                if i == HUE || i == JAW { ((v + 1024.0).max(0.0).to_u32() & 255).to_u8() } else { v.clamp(0.0, 255.0).to_u8() }
+            }
+        }
+    }
+    any
+}
+
+/// What a type makes of its genes for abilities, 0 to 255: shares of one whole, and half a share does a quarter of the
+/// work, so two cells that each do one thing get more done than two that do both.
+pub fn abilities(g: [u8], t: u64) -> [u8; 8] requires g.len == GENES && t < TYPES {
+    let (sum, out) = (1.0f32, [0u8; 8])
+    for k in 0u64..8 { let v = g[t * ROW + k].to_f32(); sum += v * v }
+    for k in 0u64..8 { let v = g[t * ROW + k].to_f32(); out[k] = (255.0 * v * v * v * v / (sum * sum)).to_u8() }
+    out
+}
+
+/// How strongly two types hold on to each other, from 0, as far away as can be, to 63. They always agree about it, or
+/// a body could push itself along for nothing.
+pub fn bond(g: [u8], t: u64, u: u64) -> u32 requires g.len == GENES && t < TYPES && u < TYPES {
+    (g[t * ROW + PULL + u].to_u32() + g[u * ROW + PULL + t].to_u32()) / 8
+}
+
+/// The axis of a cell of type t that is up like that one.
+pub fn axis(g: [u8], t: u64, up: Axis) -> Axis requires g.len == GENES && t < TYPES {
+    let stiff = std.num.max(0.0, g[t * ROW + STIFF].to_f32() - 85.0) / 170.0
+    Axis { x: up.x, y: up.y, z: up.z, stiff: stiff, bend: (g[t * ROW + BEND].to_f32() - 128.0) / 200.0 }
+}
+
+/// Every lobe begins with a cell of type 0. The types it will come to have, a bit each.
+pub fn uses(g: [u8]) -> u32 requires g.len == GENES {
+    let (have, was) = (1u32, 0u32)
+    while have != was {
+        was = have
+        for a in 0..TYPES {
+            if (was >> a.to_u32()) & 1 == 0 { continue }
+            let sum = 0u32
+            for u in 0..TYPES { let v = g[a * ROW + CALL + u].to_u32(); sum += v * v }
+            // Those it calls for less than once in 32 times do not count.
+            for u in 0..TYPES { let v = g[a * ROW + CALL + u].to_u32(); if v * v * 32 > sum { have |= 1u32 << u.to_u32() } }
+        }
+    }
+    have
+}
+
+/// Which type a cell of type t calls for next, by a number from 0 to 1.
+pub fn calls(g: [u8], t: u64, r: f32) -> u64 requires g.len == GENES && t < TYPES {
+    let sum = 0u32
+    for u in 0..TYPES { let v = g[t * ROW + CALL + u].to_u32(); sum += v * v }
+    let left = (r * sum.to_f32()).to_u32()
+    for u in 0..TYPES {
+        let v = g[t * ROW + CALL + u].to_u32()
+        if left < v * v { return u }
+        left -= v * v
+    }
+    t
+}
+
+/// How well a colour fits another, 0 to 1: not at all if a quarter of the circle lies between them.
+@inline
+pub fn fits(a: u8, b: u8) -> f32 {
+    let way = a.wrapping_sub(b)
+    let d = std.num.min(way, 0u8.wrapping_sub(way)).to_f32()
+    if d < 64.0 { (1.0 - d / 64.0) * (1.0 - d / 64.0) } else { 0.0 }
+}
+
+@inline
+fn more(x: u8, y: u8) -> u32 { if x > y { (x - y).to_u32() } else { (y - x).to_u32() } }
+
+/// How far apart two genomes are, 0 to 1, in the types that either has in use (a bit each).
+pub fn apart(a: [u8], b: [u8], used: u32) -> f32 requires a.len == GENES && b.len == GENES {
+    let (sum, n) = (0u32, 0u32)
+    for t in 0..TYPES {
+        if (used >> t.to_u32()) & 1 == 0 { continue }
+        let (p, q) = (abilities(a, t), abilities(b, t))
+        for k in 0u64..8 { sum += more(p[k], q[k]); n += 1 }
+        for u in 0..TYPES { if (used >> u.to_u32()) & 1 == 1 { for of in [PULL, CALL] { sum += more(a[t * ROW + of + u], b[t * ROW + of + u]); n += 1 } } }
+        for k in [STIFF, BEND] { sum += more(a[t * ROW + k], b[t * ROW + k]); n += 1 }
+    }
+    // Half the circle is as far as a colour can be from another.
+    for k in [HUE, JAW] { let d = more(a[k], b[k]); sum += 2 * std.num.min(d, 256 - d); n += 1 }
+    for k in BUD..THRIFT { sum += more(a[k], b[k]); n += 1 }
+    (sum.to_f32() / (255.0 * n.to_f32())).min(1.0)
+}

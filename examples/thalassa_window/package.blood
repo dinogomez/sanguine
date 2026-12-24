@@ -1,0 +1,9 @@
+/// A window on Thalassa for the browser: the sea as numbers and pointers for JavaScript. What it may reach
+/// is only what the program in thalassa needs; nothing in here uses any of it.
+Package {
+    name: "thalassa_window"
+    src: "."
+    caps: [.Stdio, .Fs, .Env, .Scheduler]
+    ffi: Ffi { symbols: ["sea_*"] }
+    deps: [Dep { name: "sanguine", caps: [] }, Dep { name: "thalassa", caps: [.Stdio, .Fs, .Env, .Scheduler] }]
+}

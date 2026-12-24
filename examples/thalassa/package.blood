@@ -1,0 +1,9 @@
+/// A shallow sea of particles that hold together, and come to life.
+Package {
+    name: "thalassa"
+    entry: "thalassa.main"
+    src: "."
+    test_caps: [.Scheduler]
+    caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine", caps: [] }]
+}

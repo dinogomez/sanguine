@@ -1,0 +1,350 @@
+/// How cells push each other: who is near whom, what that does to them, and the small steps they take.
+namespace thalassa
+
+/// Cells are 1 wide, and feel others of their body this far away. Strangers keep a little more than touch between them.
+pub const REACH: f32 = 1.6
+priv const GAP: f32 = 1.5
+/// How far roots and mouths reach.
+pub const GRASP: f32 = 1.9
+/// How wide a bin is: what is nearer than that to anybody is in the bins around it.
+pub const WIDE: f32 = 2.0
+/// Cells handled together by one thread.
+pub const PART: u64 = 1024
+/// Small steps in a tick.
+pub const STEPS: u64 = 4
+priv const DT: f32 = 0.25
+
+/// How big the sea is: 2^bits bins from side to side, where it goes on at the other side, and 2^tall from top to bottom,
+/// where it ends.
+@derive(Copy, sanguine.Component)
+pub struct Space { pub bits: u32 = 6, pub tall: u32 = 4 }
+
+/// How long a unit of place is.
+@inline
+pub fn Space.unit(s: Space) -> f32 { WIDE * (1u32 << s.bits).to_f32() / 4294967296.0 }
+
+/// The bottom, in units of place.
+@inline
+pub fn Space.deep(s: Space) -> i32 { ((1u32 << (32 + s.tall - s.bits)) - 1).cast_signed() }
+
+@inline
+pub fn Space.bins(s: Space) -> u64 { 1u64 << (2 * s.bits + s.tall).to_u64() }
+
+@inline
+pub fn Space.bin(s: Space, c: Cell) -> u64 {
+    let n = 32 - s.bits
+    (((c.z >> n) << (2 * s.bits)) | ((c.y >> n) << s.bits) | (c.x >> n)).to_u64()
+}
+
+/// Where a cell is, in units of the sea's side over 2^32, so that it goes round by itself, and whose it is: the body in
+/// the upper 25 bits, 0 for nobody, then its lobe in 4 bits, and its type in 3.
+@derive(Copy, sanguine.Component)
+pub struct Cell { pub x: u32 = 0, pub y: u32 = 0, pub z: u32 = 0, pub tag: u32 = 0 }
+
+/// Which way is up for a cell, how much it minds, 0 to 1, and how far the sheet it makes with its like wants to bend.
+@derive(Copy, sanguine.Component)
+pub struct Axis { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 1.0, pub stiff: f32 = 0.0, pub bend: f32 = 0.0 }
+
+@inline
+pub fn Cell.body(c: Cell) -> u64 { (c.tag >> 7).to_u64() }
+
+/// The place of its type in a list of the types of all bodies.
+@inline
+pub fn Cell.row(c: Cell) -> u64 { (c.tag >> 7 << 3 | (c.tag & 7)).to_u64() }
+
+@inline
+pub fn Cell.kind(c: Cell) -> u64 { (c.tag & 7).to_u64() }
+
+/// Which way from it a cell puts a new one that comes from there: right beside it, and in its own sheet if it has one.
+pub fn beside(up: Axis, from: sanguine.Vec3) -> sanguine.Vec3 {
+    let n = sanguine.vec3(up.x, up.y, up.z)
+    let way = from.sub(n.scale(from.dot(n) * std.num.min(up.stiff * 4.0, 1.0)))
+    way.unit_or(n.cross(sanguine.vec3(1.0, 0.0, 0.0)).unit_or(sanguine.vec3(0.0, 1.0, 0.0)))
+}
+
+/// From a to b, the short way round.
+@inline
+pub fn way(a: Cell, b: Cell, unit: f32) -> sanguine.Vec3 {
+    sanguine.vec3(b.x.wrapping_sub(a.x).cast_signed().to_f32() * unit, b.y.wrapping_sub(a.y).cast_signed().to_f32() * unit, b.z.wrapping_sub(a.z).cast_signed().to_f32() * unit)
+}
+
+/// That far from there, but never above or below the sea.
+@inline
+pub fn Cell.moved(c: Cell, by: sanguine.Vec3, space: Space) -> Cell {
+    let unit = space.unit()
+    let z = c.z.to_i64() + (by.z / unit).clamp(-4.0e9, 4.0e9).to_i64()
+    Cell { x: c.x.wrapping_add(units(by.x, unit)), y: c.y.wrapping_add(units(by.y, unit)), z: std.num.min(std.num.max(z, 0), space.deep().to_i64()).to_u32(), tag: c.tag }
+}
+
+@inline
+fn units(v: f32, unit: f32) -> u32 { (v / unit).clamp(-2.0e9, 2.0e9).to_i32().cast_unsigned() }
+
+/// What one thread knows of its cells: who is near each, how crowded it is, what it could take hold of, where the
+/// water takes it and what pushes and turns it.
+@derive(sanguine.Component)
+pub struct Part { pub first: Vec<u32> = [], pub near: Vec<u32> = [], pub crowd: Vec<u8> = [], pub touch: Vec<u32> = [], pub flow: Vec<sanguine.Vec3> = [], pub push: Vec<sanguine.Vec3> = [], pub turn: Vec<sanguine.Vec3> = [] }
+
+/// Puts cells in the order of their bins, each with its axis, what it holds and its name, and says where each bin begins.
+pub fn sort(mut cells: Vec<Cell>, mut axes: Vec<Axis>, mut held: Vec<u32>, mut names: Vec<u32>, mut bins: Vec<u32>, space: Space) {
+    let n = space.bins()
+    bins.clear()
+    bins.reserve(n + 2)
+    for _ in 0..n + 2 { bins.push(0) }
+    for c in cells { bins[space.bin(c) + 2] += 1 }
+    for i in 2..n + 2 { bins[i] += bins[i - 1] }
+    let (to, up, with, who) = (cells.clone(), axes.clone(), held.clone(), names.clone())
+    for i in 0..cells.len() {
+        let c = cells[i]
+        let b = space.bin(c) + 1
+        to[bins[b].to_u64()] = c
+        up[bins[b].to_u64()] = axes[i]
+        with[bins[b].to_u64()] = held[i]
+        who[bins[b].to_u64()] = names[i]
+        bins[b] += 1
+    }
+    cells = to
+    axes = up
+    held = with
+    names = who
+}
+
+/// The places of cells once more, one column each, for the many that are only asked how far away they are.
+priv struct Places { pub x: Vec<i32> = [], pub y: Vec<i32> = [], pub z: Vec<i32> = [] }
+
+/// In a list of who is near, below the cell: how strongly the two hold on to each other (6 bits), and whether they are strangers.
+priv const NEAR: u32 = 8
+priv const STRANGER: u32 = 64
+
+/// For each living cell who is near.
+@inline(never)
+fn Part.list(mut p: Part, cells: [Cell], at: Places, bins: [u32], bonds: [u32], able: [u8], adrift: [f32], space: Space, tick: u64, k: u64) {
+    p.flow.clear()
+    p.first.clear()
+    p.near.clear()
+    p.crowd.clear()
+    p.touch.clear()
+    let (bits, last, layers) = (space.bits, (1u32 << space.bits) - 1, 1u32 << space.tall)
+    let s = 32 - bits
+    let end = std.num.min((k + 1) * PART, cells.len)
+    p.first.push(0)
+    for i in k * PART..end {
+        let c = cells[i]
+        let (row, crowd) = (c.row() * 8, 0u32)
+        let holds = bonds[row * 2..row * 2 + 16]
+        p.flow.push(current(c, space, tick).scale(adrift[c.body()]))
+        // What is loose is in nobody's way.
+        if c.tag < 8 { p.first.push(p.near.len().to_u32()); p.crowd.push(0); continue }
+        let (grabs, bites) = (able[row + ROOT] > 0, able[row + MOUTH] > 0)
+        let (bx, bz) = (c.x >> s, c.z >> s)
+        for z in std.num.max(bz, 1) - 1..std.num.min(bz + 2, layers) { for dy in 0u32..3 {
+            let from = ((z << (2 * bits)) | (((c.y >> s).wrapping_add(dy).wrapping_sub(1) & last) << bits)).to_u64()
+            // The three bins of a row are one stretch, but where the sea goes round.
+            if bx > 0 && bx < last {
+                crowd += p.within(cells, at, c, i, bins[from + bx.to_u64() - 1].to_u64(), bins[from + bx.to_u64() + 2].to_u64(), holds, grabs, bites, space.unit())
+            } else {
+                for dx in 0u32..3 {
+                    let b = from + (bx.wrapping_add(dx).wrapping_sub(1) & last).to_u64()
+                    crowd += p.within(cells, at, c, i, bins[b].to_u64(), bins[b + 1].to_u64(), holds, grabs, bites, space.unit())
+                }
+            }
+        } }
+        // Eight at a time are pushed, so the list is filled up with the cell itself, as a stranger who does not turn it.
+        while p.near.len() % 8 != 0 { p.near.push(i.to_u32() << NEAR | STRANGER | 32) }
+        p.first.push(p.near.len().to_u32())
+        p.crowd.push(std.num.min(crowd, 255).to_u8())
+    }
+}
+
+@inline
+fn Part.within(mut p: Part, cells: [Cell], at: Places, c: Cell, i: u64, from: u64, to: u64, holds: [u32], grabs: bool, bites: bool, unit: f32) -> u32 {
+    let (j, crowd) = (from, 0u32)
+    let (xs, ys, zs): ([i32], [i32], [i32]) = (at.x, at.y, at.z)
+    let (cx, cy, cz) = (std.simd.i32x8.splat(c.x.cast_signed()), std.simd.i32x8.splat(c.y.cast_signed()), std.simd.i32x8.splat(c.z.cast_signed()))
+    while j < to {
+        // The columns are a few places longer than there are cells.
+        let (x, y, z) = (std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(xs, j), cx).to_f32(), std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(ys, j), cy).to_f32(), std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(zs, j), cz).to_f32())
+        let far = x * x + y * y + z * z
+        let hits = (far < all(GRASP * GRASP / unit / unit)).bitmask()
+        let close = (far < all(GAP * GAP / unit / unit)).bitmask()
+        if to - j < 8 { hits = hits & ((1u32 << (to - j).to_u32()) - 1) }
+        while hits != 0 {
+            let n = j + hits.trailing_zeros().to_u64()
+            hits = hits & (hits - 1)
+            let o = cells[n]
+            if o.tag < 8 { if grabs { p.touch.push(i.to_u32()); p.touch.push(n.to_u32()) }; continue }
+            if n == i { continue }
+            let own = (o.tag ^ c.tag) < 128
+            p.near.push(n.to_u32() << NEAR | (if own { holds[o.kind() + if (o.tag ^ c.tag) < 8 { 0 } else { 8 }] } else { STRANGER | 32 }))
+            if bites && !own { p.touch.push(i.to_u32()); p.touch.push(n.to_u32()) }
+            if (close >> (n - j).to_u32()) & 1 == 1 { crowd += 1 }
+        }
+        j += 8
+    }
+    crowd
+}
+
+@inline
+fn all(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+/// How strongly the stickiest cells pull. They push as hard as they are too close, and that is far more: with much more
+/// pull for this push, or pull from farther away, a body falls into one point.
+priv const STICK: f32 = 0.45
+/// How strongly cells with an axis want to lie side by side, and over which distance they mind.
+priv const TILT: f32 = 0.4
+priv const FLAT: f32 = 2.0
+
+@inline(never)
+fn Part.force(mut p: Part, cells: [Cell], axes: [Axis], drive: [sanguine.Vec3], unit: f32, k: u64) {
+    p.push.clear()
+    p.turn.clear()
+    let n = p.first.len() - 1
+    let near: [u32] = p.near
+    for i in 0..n {
+        let c = cells[k * PART + i]
+        if c.tag < 8 { p.push.push(p.flow[i]); p.turn.push(sanguine.Vec3 {}); continue }
+        let (cx, cy, cz) = (std.simd.i32x8.splat(c.x.cast_signed()), std.simd.i32x8.splat(c.y.cast_signed()), std.simd.i32x8.splat(c.z.cast_signed()))
+        let (up, fx, fy, fz) = (axes[k * PART + i], all(0.0), all(0.0), all(0.0))
+        let (tx, ty, tz) = (all(0.0), all(0.0), all(0.0))
+        let (at, end) = (p.first[i].to_u64(), p.first[i + 1].to_u64())
+        while at + 8 <= end {
+            let (o0, o1, o2, o3) = (cells[(near[at] >> NEAR).to_u64()], cells[(near[at + 1] >> NEAR).to_u64()], cells[(near[at + 2] >> NEAR).to_u64()], cells[(near[at + 3] >> NEAR).to_u64()])
+            let (o4, o5, o6, o7) = (cells[(near[at + 4] >> NEAR).to_u64()], cells[(near[at + 5] >> NEAR).to_u64()], cells[(near[at + 6] >> NEAR).to_u64()], cells[(near[at + 7] >> NEAR).to_u64()])
+            let ox = std.simd.i32x8.from_array([o0.x.cast_signed(), o1.x.cast_signed(), o2.x.cast_signed(), o3.x.cast_signed(), o4.x.cast_signed(), o5.x.cast_signed(), o6.x.cast_signed(), o7.x.cast_signed()])
+            let oy = std.simd.i32x8.from_array([o0.y.cast_signed(), o1.y.cast_signed(), o2.y.cast_signed(), o3.y.cast_signed(), o4.y.cast_signed(), o5.y.cast_signed(), o6.y.cast_signed(), o7.y.cast_signed()])
+            let oz = std.simd.i32x8.from_array([o0.z.cast_signed(), o1.z.cast_signed(), o2.z.cast_signed(), o3.z.cast_signed(), o4.z.cast_signed(), o5.z.cast_signed(), o6.z.cast_signed(), o7.z.cast_signed()])
+            let (x, y, z) = (std.simd.i32x8.wrapping_sub(ox, cx).to_f32() * all(unit), std.simd.i32x8.wrapping_sub(oy, cy).to_f32() * all(unit), std.simd.i32x8.wrapping_sub(oz, cz).to_f32() * all(unit))
+            let who = std.simd.u32x8.load_slice(near, at)
+            let pull = (who & std.simd.u32x8.splat(63)).to_f32() * all(1.0 / 32.0) - all(1.0)
+            let rest = all(1.0) + (who >> 6 & std.simd.u32x8.splat(1)).to_f32() * all(GAP - 1.0)
+            let r = (x * x + y * y + z * z + all(1.0e-6)).sqrt()
+            // Pushed away when closer than they rest, drawn or driven when farther, until out of reach.
+            let far = std.simd.f32x8.max(all(REACH) - r, all(0.0))
+            let f = (r - rest) * std.simd.f32x8.select(r < rest, all(1.0), pull * far * all(STICK)) / r
+            fx = fx + x * f; fy = fy + y * f; fz = fz + z * f
+            if up.stiff > 0.0 {
+                let (a0, a1, a2, a3) = (axes[(near[at] >> NEAR).to_u64()], axes[(near[at + 1] >> NEAR).to_u64()], axes[(near[at + 2] >> NEAR).to_u64()], axes[(near[at + 3] >> NEAR).to_u64()])
+                let (a4, a5, a6, a7) = (axes[(near[at + 4] >> NEAR).to_u64()], axes[(near[at + 5] >> NEAR).to_u64()], axes[(near[at + 6] >> NEAR).to_u64()], axes[(near[at + 7] >> NEAR).to_u64()])
+                let px = std.simd.f32x8.from_array([a0.x, a1.x, a2.x, a3.x, a4.x, a5.x, a6.x, a7.x])
+                let py = std.simd.f32x8.from_array([a0.y, a1.y, a2.y, a3.y, a4.y, a5.y, a6.y, a7.y])
+                let pz = std.simd.f32x8.from_array([a0.z, a1.z, a2.z, a3.z, a4.z, a5.z, a6.z, a7.z])
+                let stiff = std.simd.f32x8.from_array([a0.stiff, a1.stiff, a2.stiff, a3.stiff, a4.stiff, a5.stiff, a6.stiff, a7.stiff])
+                let bend = std.simd.f32x8.from_array([a0.bend, a1.bend, a2.bend, a3.bend, a4.bend, a5.bend, a6.bend, a7.bend])
+                // Nobody minds how strangers lie.
+                stiff = std.simd.f32x8.select(rest > all(1.0), all(0.0), stiff)
+                let (ux, uy, uz) = (x / r, y / r, z / r)
+                // How far each of the two is above or below the other's sheet, seen along their own axes.
+                let mine = ux * all(up.x) + uy * all(up.y) + uz * all(up.z)
+                let its = ux * px + uy * py + uz * pz
+                let (a, b) = (mine - r * all(0.5 * up.bend), its + r * bend * all(0.5))
+                let near = std.simd.f32x8.max(all(1.0) - r * r * all(1.0 / (FLAT * FLAT)), all(0.0))
+                let hard = near * near * stiff * all(TILT * up.stiff)
+                let out = all(2.0 / (FLAT * FLAT)) * r * near * stiff * all(TILT * up.stiff) * (a * a + b * b)
+                let (sa, sb) = (hard * a / r, hard * b / r)
+                fx = fx + sa * (all(up.x) - mine * ux) + sb * (px - its * ux) - out * ux
+                fy = fy + sa * (all(up.y) - mine * uy) + sb * (py - its * uy) - out * uy
+                fz = fz + sa * (all(up.z) - mine * uz) + sb * (pz - its * uz) - out * uz
+                let same = hard * all(0.25)
+                tx = tx - hard * a * ux + same * px; ty = ty - hard * a * uy + same * py; tz = tz - hard * a * uz + same * pz
+            }
+            at += 8
+        }
+        p.turn.push(sanguine.vec3(tx.reduce_add(), ty.reduce_add(), tz.reduce_add()))
+        // Whoever swims moves as a whole, or muscles would tear themselves off.
+        p.push.push(sanguine.vec3(fx.reduce_add(), fy.reduce_add(), fz.reduce_add()).add(drive[c.body()]).add(p.flow[i]))
+    }
+}
+
+/// A tick of pushing: one list, some small steps.
+pub fn shove(mut cells: Vec<Cell>, mut axes: Vec<Axis>, mut parts: Vec<Part>, bins: [u32], bonds: [u32], able: [u8], drive: [sanguine.Vec3], adrift: [f32], space: Space, seed: u64, tick: u64) needs { std.tasks.Tasks } {
+    let at = places(cells, mut parts)
+    std.tasks.par_for_chunks_mut(mut parts, 1) { k, mut p => p[0].list(cells, at, bins, bonds, able, adrift, space, tick, k) }
+    for n in 0..STEPS {
+        std.tasks.par_for_chunks_mut(mut parts, 1) { k, mut p => p[0].force(cells, axes, drive, space.unit(), k) }
+        std.tasks.par_for_chunks_mut(mut cells, PART) { k, mut mine => step(mut mine, parts[k].push, sanguine.random(seed, tick * STEPS + n, k), space) }
+        std.tasks.par_for_chunks_mut(mut axes, PART) { k, mut mine => turn(mut mine, parts[k].turn) }
+    }
+}
+
+/// The same where there are no threads, as in a browser.
+pub fn shove_alone(mut cells: Vec<Cell>, mut axes: Vec<Axis>, mut parts: Vec<Part>, bins: [u32], bonds: [u32], able: [u8], drive: [sanguine.Vec3], adrift: [f32], space: Space, seed: u64, tick: u64) {
+    let at = places(cells, mut parts)
+    for k in 0..parts.len() { parts[k].list(cells, at, bins, bonds, able, adrift, space, tick, k) }
+    for n in 0..STEPS {
+        for k in 0..parts.len() { parts[k].force(cells, axes, drive, space.unit(), k) }
+        for k in 0..parts.len() {
+            let (from, to) = (k * PART, std.num.min((k + 1) * PART, cells.len()))
+            step(mut cells[from..to], parts[k].push, sanguine.random(seed, tick * STEPS + n, k), space)
+            turn(mut axes[from..to], parts[k].turn)
+        }
+    }
+}
+
+/// Takes the places apart, and makes room for what each part will know.
+fn places(cells: [Cell], mut parts: Vec<Part>) -> Places {
+    let many = (cells.len + PART - 1) / PART
+    while parts.len() < many { parts.push(Part {}) }
+    parts.truncate(many)
+    let at = Places {}
+    for c in cells { at.x.push(c.x.cast_signed()); at.y.push(c.y.cast_signed()); at.z.push(c.z.cast_signed()) }
+    for _ in 0..8 { at.x.push(0); at.y.push(0); at.z.push(0) }
+    at
+}
+
+@inline(never)
+fn step(mut cells: [Cell], push: [sanguine.Vec3], move r: std.rand.Rng, space: Space) requires push.len == cells.len {
+    for i in 0..cells.len {
+        let far = push[i].len() * DT
+        let by = if far > 0.15 { DT * 0.15 / far } else { DT }
+        let h = r.next()
+        cells[i] = cells[i].moved(push[i].scale(by).add(sanguine.vec3(kick(h, 0), kick(h, 16), kick(h, 32)).scale(if cells[i].tag < 8 { 2.0 * JITTER } else { JITTER })), space)
+    }
+}
+
+@inline(never)
+fn turn(mut axes: [Axis], by: [sanguine.Vec3]) requires by.len == axes.len {
+    for i in 0..axes.len {
+        let a = axes[i]
+        if a.stiff <= 0.0 { continue }
+        let v = sanguine.vec3(a.x, a.y, a.z).add_scaled(by[i], DT)
+        let l = v.len()
+        if l > 0.01 { axes[i] = Axis { x: v.x / l, y: v.y / l, z: v.z / l, stiff: a.stiff, bend: a.bend } }
+    }
+}
+
+/// Water never rests: how far it knocks a cell in a step.
+priv const JITTER: f32 = 0.04
+
+@inline
+fn kick(h: u64, b: u32) -> f32 { ((h >> b) & 0xffff).to_f32() / 32768.0 - 1.0 }
+
+/// How fast the water goes.
+priv const FLOW: f32 = 0.4
+
+/// Where the water goes there: along in streams that differ from place to place, and over in slow rolls from top to
+/// bottom. As much comes to every place as leaves it, so nothing piles up anywhere.
+@inline
+fn current(c: Cell, space: Space, tick: u64) -> sanguine.Vec3 {
+    let t = (tick % (1 << 32)).to_u32().wrapping_mul(1u32 << 19)
+    // From -1 at the top to 1 at the bottom.
+    let h = 2.0 * c.z.to_f32() / space.deep().to_f32() - 1.0
+    let roll = c.x.wrapping_mul(3).wrapping_add(c.y).wrapping_add(t)
+    let across = 2.0 * (1u32 << (space.bits - space.tall)).to_f32() / 6.0
+    sanguine.vec3(
+        wave(c.y.wrapping_mul(2).wrapping_add(t)) + 0.5 * wave(c.y.wrapping_mul(5).wrapping_sub(t)) - 2.0 * h * wave(roll) * ROLL * across,
+        wave(c.x.wrapping_mul(3).wrapping_sub(t)) + 0.5 * wave(c.x.wrapping_mul(4).wrapping_add(t)),
+        0.0 - (1.0 - h * h) * slope(roll) * ROLL,
+    ).scale(FLOW)
+}
+
+/// How much of that goes up and down.
+priv const ROLL: f32 = 0.1
+
+/// Up and down once around the circle, almost a sine, and how steep that is.
+@inline
+fn wave(p: u32) -> f32 {
+    let x = p.cast_signed().to_f32() / 2147483648.0
+    4.0 * x * (1.0 - x.abs())
+}
+
+@inline
+fn slope(p: u32) -> f32 { 4.0 - 8.0 * (p.cast_signed().to_f32() / 2147483648.0).abs() }
