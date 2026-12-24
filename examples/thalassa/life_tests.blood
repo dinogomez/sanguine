@@ -36,7 +36,7 @@ test "nothing is made from nothing, and nothing is lost" {
     }
     // It all means little if hardly anything happened.
     let t = s.tally
-    assert t.born > 30 && t.grown > 100 && t.died > 30 && t.starved > 10 && s.caught() > 0
+    assert t.born > 10 && t.grown > 100 && t.died > 30 && t.starved > 10 && s.caught() > 0
 }
 
 test "the same seed gives the same history on one thread and on many, also from a saved sea" {

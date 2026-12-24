@@ -13,9 +13,9 @@ priv const CARRY: f32 = 8.0
 /// What a perfect leaf gets in a tick in full light.
 priv const LIGHT: f32 = 600.0
 /// How many of those there is light for in one region.
-priv const SUN: f32 = 3.0
+priv const SUN: f32 = 1.0
 /// How far a pool of light reaches, and how many there are in a sea of 64 bins a side.
-priv const GLOW: f32 = 36.0
+priv const GLOW: f32 = 50.0
 priv const GLOWS: u64 = 8
 /// How dark it gets at night, and how many ticks a day has.
 priv const NIGHT: f32 = 0.4
@@ -302,7 +302,7 @@ fn Sea.wishes(mut s: Sea, b: u64) {
 }
 
 /// Where the light is: pools of it that wander, come and go. Its colour is another one everywhere, goes all the way
-/// round from side to side, and drifts, so that every colour is somewhere at any time.
+/// round twice from side to side, and drifts, so that every colour is somewhere at any time.
 fn Sea.shine(mut s: Sea) {
     let (space, unit) = (s.regions(), s.space.unit())
     let side = 1u32 << space.bits
@@ -319,7 +319,7 @@ fn Sea.shine(mut s: Sea) {
     for i in 0..side * side {
         let c = Cell { x: (i % side) * step + step / 2, y: (i / side) * step + step / 2 }
         let sum = 0.0f32
-        let hue = ((c.x >> 24) + (32.0 * wave(c.y.wrapping_add(c.x)) + (t / DRIFTS % 256.0).to_f32()).to_i32().cast_unsigned().wrapping_add(1 << 16)) & 255
+        let hue = ((c.x >> 23) + (c.y >> 24) + (32.0 * wave(c.y.wrapping_add(c.x)) + (t / DRIFTS % 256.0).to_f32()).to_i32().cast_unsigned().wrapping_add(1 << 16)) & 255
         for g in 0..pools.len() {
             let d = way(c, pools[g], unit).len() / GLOW
             if d < 1.0 { sum += days[g] * (1.0 - d * d) * (1.0 - d * d) }
