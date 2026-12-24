@@ -5,7 +5,7 @@ namespace thalassa_window
 @export("sea_new")
 pub fn new(seed: u64, bits: u32) -> u64 {
     if bits < 5 || bits > 8 { return 0 }
-    std.hot.box_new<thalassa.Sea>(thalassa.sea(seed, thalassa.Space { bits: bits, tall: 4 }, 5000 << (2 * (bits.to_u64() - 5))))
+    std.hot.box_new<thalassa.Sea>(thalassa.sea(seed, thalassa.Space { bits: bits, tall: 4 }, thalassa.filled(bits)))
 }
 
 /// The sea in those bytes, or 0 if there is none.
@@ -30,12 +30,11 @@ pub fn print(sea: u64) -> u64 { std.hot.with_box<thalassa.Sea, u64>(sea) { s => 
 /// Everything there is to see. The answer is how many numbers that takes; if there is no room nothing is written.
 /// 8 numbers first: the tick, how many particles, places for bodies and kinds there are, how many regions a side,
 /// how many moments the story has, how many first cells have descendants alive, and how many were ever born. Then
-///  - for each particle by its name 3 numbers: x and y in 16 bits each, a 65536th of the side of the sea each; z the
-///    same, and above it how many touch the particle; and whose it is, as in `Cell`;
-///  - for each body 4: one byte for each of its 8 types, with what it does best (3 bits), what second (3 bits), and how much
-///    of that in thirds of the first (2 bits); its kind; and its
-///    colour, how full it is, how hard it swims and its shade, one byte each;
-///  - for each region of the surface its light and the colour of that, one byte each;
+///  - for each particle, always in the same order, 4 numbers: x and y in 16 bits each, a 65536th of the side of the sea
+///    each; z the same, then how wide it is in hundredths (8 bits), and what it does (3); whose it is, as in `Cell`; and
+///    for cells which way out is, 127 times x, y and z, and the shade of its part, one byte each;
+///  - for each body 3: its kind; its colour, how full it is and how hard it swims, one byte each; and its cells;
+///  - for each region of the surface its light, up to 255;
 ///  - for each kind 6: the one it came from, when it began, when it was last seen, how many cells it has now and had at
 ///    most, and a number to know it by, made of the genes of its first;
 ///  - for each moment of the story 14, as in `Moment` and `did`; the last one is now.
@@ -44,37 +43,34 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
     std.hot.with_box<thalassa.Sea, u32>(sea) { s =>
         let side = 1u64 << s.regions().bits.to_u64()
         let (n, m, k, t) = (s.cells.len(), s.bodies.len(), s.kinds.len(), s.story.len() + 1)
-        let size = 8 + n * 3 + m * 4 + side * side + k * 6 + t * 14
+        let size = 8 + n * 4 + m * 3 + side * side + k * 6 + t * 14
         if size > out.len { return size.to_u32() }
         let at = 0u64
         for v in [s.tick, n, m, k, side, t, s.origins(), s.tally.born & 0xffffffff] { out[at] = v.to_u32(); at += 1 }
         for i in 0..n {
-            let (c, to) = (s.cells[i], at + s.names[i].to_u64() * 3)
-            let crowd: u32 = if i / thalassa.PART < s.parts.len() { s.parts[i / thalassa.PART].crowd[i % thalassa.PART].to_u32() } else { 6 }
+            let (c, to) = (s.cells[i], at + s.who[i].to_u64() * 4)
+            let (b, wide, job, way) = (c.body(), thalassa.width(s.held[i]), 0u32, 0u32)
+            if b > 0 {
+                let site = s.flesh[b].sites[c.site()]
+                let joint = s.flesh[b].joints[site.joint.to_u64()]
+                wide = site.size
+                job = site.job
+                // A body that was only just made or opened has not moved yet.
+                if s.flesh[b].frames.len() > 0 { way = side_of(s.flesh[b].motion.turn.rotate(s.flesh[b].frames[site.joint.to_u64()].turn.rotate(site.out))) }
+                way |= s.genes[b * thalassa.GENES + joint.part.to_u64() * thalassa.ROW + thalassa.SHADE].to_u32() << 24
+            }
             out[to] = c.x >> 16 | c.y >> 16 << 16
-            out[to + 1] = c.z >> 16 | crowd << 16
+            out[to + 1] = c.z >> 16 | (wide * 100.0).to_u32() << 16 | job << 24
             out[to + 2] = c.tag
+            out[to + 3] = way
         }
-        at += n * 3
+        at += n * 4
         for b in 0..m {
             let l = s.bodies[b]
-            for w in 0u64..2 {
-                let word = 0u32
-                for t in 0u64..4 {
-                    let of = b * 8 + w * 4 + t
-                    let (best, next) = (s.best[of].to_u64(), if s.best[of] == 0 { 1u64 } else { 0u64 })
-                    for k in 0u64..8 { if k != best && s.able[of * 8 + k] > s.able[of * 8 + next] { next = k } }
-                    let much = 3 * s.able[of * 8 + next].to_u32() / std.num.max(s.able[of * 8 + best].to_u32(), 1)
-                    word |= (best.to_u32() | next.to_u32() << 3 | much << 6) << (8 * t).to_u32()
-                }
-                out[at + w] = word
-            }
-            out[at + 2] = l.kind
             let full = if l.room > 0 { (l.energy.to_f32() / l.room.to_f32()).min(1.0) } else { 0.0 }
-            out[at + 3] = s.genes[b * thalassa.GENES + thalassa.HUE].to_u32() | (full * 255.0).to_u32() << 8 | (l.effort * 255.0).to_u32() << 16 | s.genes[b * thalassa.GENES + thalassa.TINT].to_u32() << 24
-            at += 4
+            for v in [l.kind, s.genes[b * thalassa.GENES + thalassa.HUE].to_u32() | (full * 255.0).to_u32() << 8 | (l.urge * 255.0).to_u32() << 16, l.cells] { out[at] = v; at += 1 }
         }
-        for i in 0..side * side { out[at + i] = (s.light[i] * 255.0).to_u32() | s.hue[i].to_u32() << 8 }
+        for i in 0..side * side { out[at + i] = (s.light[i] * 255.0).to_u32() }
         at += side * side
         let live = [0u32 for _ in 0..k]
         for b in s.bodies { live[b.kind.to_u64()] += b.cells }
@@ -85,38 +81,42 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
         let (present, did) = s.moment()
         for i in 0..t {
             let v = if i + 1 < t { s.story[i] } else { present }
-            for x in [v.tick, v.cells, v.mixed, v.big, v.bodies, v.kinds] { out[at] = x; at += 1 }
+            for x in [v.tick, v.cells, v.swim, v.big, v.bodies, v.kinds] { out[at] = x; at += 1 }
             for k in 0u64..8 { out[at] = if i + 1 < t { s.did[i * 8 + k] } else { did[k] }; at += 1 }
         }
         size.to_u32()
     }
 }
 
+/// A direction in three bytes.
+fn side_of(v: sanguine.Vec3) -> u32 { byte(v.x) | byte(v.y) << 8 | byte(v.z) << 16 }
+
+fn byte(x: f32) -> u32 { (128.0 + 127.0 * x.clamp(-1.0, 1.0)).to_u32() }
+
 /// What there is to know about the body in that place, if it is still the one with that number (0: whoever is there): its
-/// number, the one it came from, when it was born, its cells, its energy, how much it could hold, how much it got from
-/// light in the last tick, its kind; where it is, in cells (3), and where it is going (3); how hard it swims and how much
-/// muscle it has; then how much it wants each food and light (10), and how much of that it has learnt (10); and how many
-/// cells it has of each type (8), and how many of its children live.
-pub const ONE: u64 = 45
+/// number, the one it came from, when it was born, its cells, what it took to make them in cells that are 1 wide, its
+/// energy, how much it could hold, its kind, how far it has grown up, how fast it is, and how much of it is muscle; then
+/// how much it wants each thing (5), and how much of that it has learnt (5); how many cells it has that do each thing (8);
+/// and how many of its children live.
+pub const ONE: u64 = 30
 
 @export("sea_one")
 pub fn one(sea: u64, body: u32, id: u32, mut out: [f64]) -> bool requires out.len == ONE {
     std.hot.with_box<thalassa.Sea, bool>(sea) { s =>
         let b = body.to_u64()
         if b == 0 || b >= s.bodies.len() || s.bodies[b].id == 0 || (id != 0 && s.bodies[b].id != id) { return false }
-        let (l, unit) = (s.bodies[b], s.space.unit())
-        let types = [0u32; 8]
-        for c in s.cells { if c.body() == b { types[c.kind()] += 1 } }
+        let l = s.bodies[b]
         let all = [
-            l.id.to_f64(), l.parent.to_f64(), l.born.to_f64(), l.cells.to_f64(), l.energy.to_f64(), l.room.to_f64(), l.lit.to_f64(), l.kind.to_f64(),
-            l.at.x.to_f64() * unit.to_f64(), l.at.y.to_f64() * unit.to_f64(), l.at.z.to_f64() * unit.to_f64(), s.drive[b].x.to_f64(), s.drive[b].y.to_f64(), s.drive[b].z.to_f64(), l.effort.to_f64(), l.muscle.to_f64(),
+            l.id.to_f64(), l.parent.to_f64(), l.born.to_f64(), l.cells.to_f64(), l.bulk.to_f64() / thalassa.BUILD.to_f64(), l.energy.to_f64(), l.room.to_f64(), l.kind.to_f64(),
+            l.stage.to_f64() / thalassa.STAGES.to_f64(), s.flesh[b].motion.v.len().to_f64(), l.muscle.to_f64() / l.bulk.to_f64(),
         ]
-        for i in 0u64..16 { out[i] = all[i] }
-        for i in 0..thalassa.WANTS { out[16 + i] = s.want[b * thalassa.WANTS + i].to_f64(); out[26 + i] = s.learnt[b * thalassa.WANTS + i].to_f64() }
-        for i in 0u64..8 { out[36 + i] = types[i].to_f64() }
+        for i in 0u64..11 { out[i] = all[i] }
+        for i in 0..thalassa.WANTS { out[11 + i] = s.want[b * thalassa.WANTS + i].to_f64(); out[16 + i] = s.learnt[b * thalassa.WANTS + i].to_f64() }
+        for i in 0u64..8 { out[21 + i] = 0.0 }
+        for i in 0..s.flesh[b].sites.len() { if s.flesh[b].here[i] > 0 { out[21 + s.flesh[b].sites[i].job.to_u64()] += 1.0 } }
         let children = 0u32
         for c in s.bodies { if c.id != 0 && c.parent == l.id { children += 1 } }
-        out[44] = children.to_f64()
+        out[29] = children.to_f64()
         true
     }
 }

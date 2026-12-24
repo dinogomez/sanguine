@@ -1,0 +1,91 @@
+/// The sea as a place: how big it is, where somebody is in it, and where the water goes.
+namespace thalassa
+
+/// How wide a bin is: what is nearer than that to anybody is in the bins around it.
+pub const BIN: f32 = 2.0
+
+/// How big the sea is: 2^bits bins from side to side, where it goes on at the other side, and 2^tall from top to bottom,
+/// where it ends.
+@derive(Copy, sanguine.Component)
+pub struct Space { pub bits: u32 = 6, pub tall: u32 = 4 }
+
+/// How long a unit of place is.
+@inline
+pub fn Space.unit(s: Space) -> f32 { BIN * (1u32 << s.bits).to_f32() / 4294967296.0 }
+
+/// The bottom, in units of place.
+@inline
+pub fn Space.deep(s: Space) -> i32 { ((1u32 << (32 + s.tall - s.bits)) - 1).cast_signed() }
+
+@inline
+pub fn Space.bins(s: Space) -> u64 { 1u64 << (2 * s.bits + s.tall).to_u64() }
+
+@inline
+pub fn Space.bin(s: Space, c: Cell) -> u64 {
+    let n = 32 - s.bits
+    (((c.z >> n) << (2 * s.bits)) | ((c.y >> n) << s.bits) | (c.x >> n)).to_u64()
+}
+
+/// Where a cell is, in units of the sea's side over 2^32, so that it goes round by itself, and whose it is: the body in
+/// the upper 23 bits, 0 for nobody, and which of its cells in the lower 9.
+@derive(Copy, sanguine.Component)
+pub struct Cell { pub x: u32 = 0, pub y: u32 = 0, pub z: u32 = 0, pub tag: u32 = 0 }
+
+@inline
+pub fn Cell.body(c: Cell) -> u64 { (c.tag >> 9).to_u64() }
+
+@inline
+pub fn Cell.site(c: Cell) -> u64 { (c.tag & 511).to_u64() }
+
+/// From a to b, the short way round.
+@inline
+pub fn way(a: Cell, b: Cell, unit: f32) -> sanguine.Vec3 {
+    sanguine.vec3(b.x.wrapping_sub(a.x).cast_signed().to_f32() * unit, b.y.wrapping_sub(a.y).cast_signed().to_f32() * unit, b.z.wrapping_sub(a.z).cast_signed().to_f32() * unit)
+}
+
+/// That far from there, but never above or below the sea.
+@inline
+pub fn Cell.moved(c: Cell, by: sanguine.Vec3, space: Space) -> Cell {
+    let unit = space.unit()
+    let z = c.z.to_i64() + (by.z / unit).clamp(-4.0e9, 4.0e9).to_i64()
+    Cell { x: c.x.wrapping_add(units(by.x, unit)), y: c.y.wrapping_add(units(by.y, unit)), z: std.num.min(std.num.max(z, 0), space.deep().to_i64()).to_u32(), tag: c.tag }
+}
+
+@inline
+fn units(v: f32, unit: f32) -> u32 { (v / unit).clamp(-2.0e9, 2.0e9).to_i32().cast_unsigned() }
+
+/// How fast the water goes.
+priv const FLOW: f32 = 0.06
+
+/// Where the water goes there: along in streams that differ from place to place, slower near the ground,
+/// and over in slow rolls from top to bottom. As much comes to every place as leaves it, so nothing piles up anywhere.
+@inline
+fn current(c: Cell, space: Space, tick: u64) -> sanguine.Vec3 {
+    let t = (tick % (1 << 32)).to_u32().wrapping_mul(1u32 << 19)
+    // From -1 at the top to 1 at the bottom.
+    let h = 2.0 * c.z.to_f32() / space.deep().to_f32() - 1.0
+    let free = if h > 0.0 { 1.0 - CALM * h * h * h } else { 1.0f32 }
+    let roll = c.x.wrapping_mul(3).wrapping_add(c.y).wrapping_add(t)
+    let across = 2.0 * (1u32 << (space.bits - space.tall)).to_f32() / 6.0
+    sanguine.vec3(
+        free * (wave(c.y.wrapping_mul(2).wrapping_add(t)) + 0.5 * wave(c.y.wrapping_mul(5).wrapping_sub(t))) - 2.0 * h * wave(roll) * LIFT * across,
+        free * (wave(c.x.wrapping_mul(3).wrapping_sub(t)) + 0.5 * wave(c.x.wrapping_mul(4).wrapping_add(t))),
+        0.0 - (1.0 - h * h) * slope(roll) * LIFT,
+    ).scale(FLOW)
+}
+
+/// How much of it is held back on the ground.
+priv const CALM: f32 = 0.5
+
+/// How much of that goes up and down.
+priv const LIFT: f32 = 0.1
+
+/// Up and down once around the circle, almost a sine, and how steep that is.
+@inline
+fn wave(p: u32) -> f32 {
+    let x = p.cast_signed().to_f32() / 2147483648.0
+    4.0 * x * (1.0 - x.abs())
+}
+
+@inline
+fn slope(p: u32) -> f32 { 4.0 - 8.0 * (p.cast_signed().to_f32() / 2147483648.0).abs() }

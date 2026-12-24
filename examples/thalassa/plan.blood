@@ -1,0 +1,272 @@
+/// From genes to a body: which parts there are, how each is joined to another, and a place in them for every cell.
+namespace thalassa
+
+/// A part that is there: how it is joined to the one it grows on, and how it moves there.
+@derive(Copy, sanguine.Component)
+pub struct Joint {
+    /// The joint it grows on, or itself for the trunk, and the part of the genome that it is.
+    pub on: u32 = 0, pub part: u32 = 0,
+    /// Where on the other one, and turned how.
+    pub at: sanguine.Vec3 = sanguine.Vec3 {}, pub rest: sanguine.Quat = sanguine.Quat {},
+    /// The axis that it swings about, how far, and when in the beat.
+    pub hinge: sanguine.Vec3 = sanguine.Vec3 {}, pub swing: f32 = 0.0, pub when: f32 = 0.0, pub twist: f32 = 0.0,
+    /// By how much it bends for a turn about each axis of the body.
+    pub steer: sanguine.Vec3 = sanguine.Vec3 {},
+    /// Where it is when nothing moves, seen from the middle of the trunk, and turned how.
+    pub place: sanguine.Vec3 = sanguine.Vec3 {}, pub turned: sanguine.Quat = sanguine.Quat {},
+    /// Half its length, width and height.
+    pub half: sanguine.Vec3 = sanguine.Vec3 {}, pub side: f32 = 1.0,
+    /// How large its cells are.
+    pub grain: f32 = 1.0,
+    /// Whether it lies on its side, so that its back is where its y is.
+    pub rolled: bool = false,
+    /// For the first link of one of a pair, the way to its own side of what is between the two.
+    pub own: sanguine.Vec3 = sanguine.Vec3 {},
+}
+
+/// A place for a cell.
+@derive(Copy, sanguine.Component)
+pub struct Site {
+    pub joint: u32 = 0, pub job: u32 = 0,
+    pub at: sanguine.Vec3 = sanguine.Vec3 {},
+    /// How wide it is.
+    pub size: f32 = 1.0,
+    /// How much of its sides along each axis of its part is open to the water, because the whole body has no other cell
+    /// there, and which way out is. It stays so while cells are missing, which matters little in bodies as thin as these.
+    pub open: sanguine.Vec3 = sanguine.Vec3 {}, pub out: sanguine.Vec3 = sanguine.Vec3 {},
+}
+
+pub const JOINTS: u64 = 48
+pub const SITES: u64 = 400
+
+/// Seen in a mirror that stands along the middle of the body.
+@inline
+fn mirror(v: sanguine.Vec3) -> sanguine.Vec3 { sanguine.vec3(v.x, 0.0 - v.y, v.z) }
+
+@inline
+fn mirrored(q: sanguine.Quat) -> sanguine.Quat { sanguine.Quat { x: 0.0 - q.x, y: q.y, z: 0.0 - q.z, w: q.w } }
+
+/// The turn that brings x to `x`, and z as close to `up` as that allows.
+fn facing(x: sanguine.Vec3, up: sanguine.Vec3) -> sanguine.Quat {
+    let y = up.cross(x).unit_or(sanguine.vec3(0.0, 1.0, 0.0))
+    let z = x.cross(y)
+    // From the matrix with these columns, by its largest term.
+    let t = x.x + y.y + z.z
+    let q = if t > 0.0 { sanguine.Quat { x: y.z - z.y, y: z.x - x.z, z: x.y - y.x, w: 1.0 + t } }
+        else if x.x > y.y && x.x > z.z { sanguine.Quat { x: 1.0 + x.x - y.y - z.z, y: x.y + y.x, z: z.x + x.z, w: y.z - z.y } }
+        else if y.y > z.z { sanguine.Quat { x: x.y + y.x, y: 1.0 + y.y - x.x - z.z, z: y.z + z.y, w: z.x - x.z } }
+        else { sanguine.Quat { x: z.x + x.z, y: y.z + z.y, z: 1.0 + z.z - x.x - y.y, w: x.y - y.x } }
+    q.normalize()
+}
+
+/// How many a gene for a number stands for. Few is common.
+fn count(v: u8, most: u64) -> u64 { let s = share(v); 1 + (s * s * most.to_f32() * 0.999).to_u64() }
+
+/// All parts of a body that is `scale` as large as its genes say.
+pub fn joints(g: [u8], scale: f32) -> Vec<Joint> requires g.len == GENES {
+    let out: Vec<Joint> = []
+    for p in 0..PARTS {
+        let of: [u8] = g[p * ROW..(p + 1) * ROW]
+        if of[IS] < 128 { continue }
+        let size = sanguine.vec3(1.2 + 6.0 * square(of[LONG]), 1.1 + 2.8 * square(of[WIDE]), 0.5 + 3.0 * square(of[HIGH])).scale(scale)
+        // One that grows on nothing is the trunk.
+        if out.len() == 0 {
+            out.push(Joint { part: p.to_u32(), half: solid(size.max(sanguine.vec3(1.4, 1.2, 1.2)), grain(of)), grain: grain(of) })
+            continue
+        }
+        let last = out[out.len() - 1].part.to_u64()
+        let upon = of[UPON].to_u64() * (last + 1) / 256
+        while g[upon * ROW + IS] < 128 { upon -= 1 }
+        // On the middle line, in a pair, or in a ring.
+        let kind = of[COPIES].to_u64() / 16
+        let copies = if kind < 6 { 1u64 } else if kind < 13 { 2u64 } else { (kind - 10) }
+        let links = count(of[LINKS], 6)
+        // Where along a chain it grows on: that says on which link too.
+        let chain = if upon == out[0].part.to_u64() { 1 } else { count(g[upon * ROW + LINKS], 6) }
+        let along = share(of[WHERE]) * chain.to_f32()
+        let (link, u) = (std.num.min(along.to_u64(), chain - 1), 0.0f32)
+        // A chain grows away from the trunk, so its last link is its end.
+        u = 1.0 - 2.0 * (along - link.to_f32())
+        if upon != out[0].part.to_u64() { u = 0.0 - u }
+        // The ends are favoured: that is where tails and heads go.
+        u = (u * 1.3).clamp(-1.0, 1.0)
+        // The links of a chain follow each other in the list.
+        let (ons, seen): (Vec<u64>, u64) = ([], 0)
+        for j in 0..out.len() { if out[j].part.to_u64() == upon { if seen % chain == link { ons.push(j) }; seen += 1 } }
+        // All of them or none, or one side of the body would have more than the other.
+        if out.len() + ons.len() * copies * links > JOINTS { continue }
+        for j in ons { for c in 0..copies { grow(mut out, of, p, j, u, c, copies, links, size) } }
+    }
+    out
+}
+
+/// How wide the cells of a part are.
+fn grain(of: [u8]) -> f32 requires of.len == ROW { 0.7 + 0.745 * share(of[GRAIN]) }
+
+/// No part is thinner than a fin, or longer than it is strong enough for.
+fn solid(h: sanguine.Vec3, grain: f32) -> sanguine.Vec3 {
+    let v = h.max(sanguine.vec3(1.0, 1.1, 0.5).scale(grain))
+    sanguine.vec3(std.num.min(v.x, 1.5 * (v.y + v.z)), v.y, v.z)
+}
+
+@inline
+fn square(v: u8) -> f32 { let s = share(v); s * s }
+
+fn grow(mut out: Vec<Joint>, of: [u8], p: u64, j: u64, u: f32, c: u64, copies: u64, links: u64, size: sanguine.Vec3) requires of.len == ROW {
+    let on = out[j]
+    // Where a part lies on its side, up is still up for what grows on it.
+    let h = if on.rolled { sanguine.vec3(on.half.x, on.half.z, on.half.y) } else { on.half }
+    // Around the other part: on the middle line only its back and its belly are there.
+    let round = if copies == 1 { if of[ROUND] < 128 { 1.5707964f32 } else { -1.5707964f32 } } else { sway(of[ROUND]) * 1.5707964 }
+    let (s, co) = round.sin_cos()
+    if copies == 1 { co = 0.0 }
+    let w = (1.0 - u * u).max(0.0).sqrt()
+    let at = sanguine.vec3(u * h.x, w * h.y * co, w * h.z * s)
+    let n = sanguine.vec3(u / h.x, w * co / h.y, w * s / h.z).unit_or(sanguine.vec3(1.0, 0.0, 0.0))
+    // It leans towards the front or the back.
+    let front = sanguine.vec3(1.0, 0.0, 0.0).add_scaled(n, 0.0 - n.x)
+    let way = n.add_scaled(front, 1.5 * sway(of[LEAN])).unit_or(n)
+    let up = if way.z.abs() > 0.95 { sanguine.vec3(-1.0, 0.0, 0.0) } else { sanguine.vec3(0.0, 0.0, 1.0) }
+    let roll = if copies == 1 { if of[ROLL] < 128 { 0.0f32 } else { 1.5707964f32 } } else { sway(of[ROLL]) * 1.5707964 }
+    let turn = facing(way, up).then_after(sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), roll))
+    let side = on.side
+    if copies > 2 {
+        let a = sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), c.to_f32() * 6.2831855 / copies.to_f32())
+        at = a.rotate(at)
+        turn = a.then_after(turn)
+    } else if c == 1 { side = 0.0 - side }
+    // Whatever grows on the mirrored side is mirrored itself.
+    let flip = side < 0.0
+    if flip { at = mirror(at); turn = mirrored(turn) }
+    let own = if copies == 2 { sanguine.vec3(0.0, side, 0.0) } else { sanguine.Vec3 {} }
+    if on.rolled {
+        let back = sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), -1.5707964 * on.side)
+        at = back.rotate(at)
+        turn = back.then_after(turn)
+        own = back.rotate(own)
+    }
+    // It swings about the axis across it, flat on, or about its thin one, edge on.
+    let a = if copies == 1 { if of[HINGE] < 170 { 0.0f32 } else { 1.5707964f32 } } else { share(of[HINGE]) * share(of[HINGE]) * 1.5707964 }
+    let hinge = sanguine.vec3(0.0, a.cos(), a.sin())
+    if flip { hinge = sanguine.vec3(0.0, hinge.y, 0.0 - hinge.z) }
+    let (parent, less) = (j, 1.0 - 0.45 * share(of[TAPER]))
+    let curl = sway(of[CURL]) * sway(of[CURL]).abs() * 0.8
+    let part = size
+    for l in 0..links {
+        let to = out[parent]
+        let (where, rest) = if l == 0 { (at.scale(1.0), turn) } else { (sanguine.vec3(to.half.x, 0.0, 0.0), sanguine.Quat.about(hinge, curl)) }
+        // The trunk is measured from its middle and everything else from where it is joined.
+        if l > 0 || j > 0 { where = where.add(sanguine.vec3(to.middle(false), 0.0, 0.0)) }
+        let turned = to.turned.then_after(rest)
+        let axis = turned.rotate(hinge)
+        let much = sway(of[STEER])
+        out.push(Joint {
+            on: parent.to_u32(), part: p.to_u32(), at: where, rest: rest, half: solid(part, grain(of)), side: side, grain: grain(of),
+            rolled: copies == 1 && of[ROLL] >= 128, own: if l == 0 { on.turned.rotate(own) } else { sanguine.Vec3 {} },
+            hinge: hinge, swing: 1.1 * share(of[SWING]) / (1.0 + 0.35 * (links - 1).to_f32()),
+            when: share(of[PHASE]) - 0.5 * share(of[LAG]) * l.to_f32() + share(of[SPREAD]) * c.to_f32() / copies.to_f32(),
+            twist: 1.2 * sway(of[TWIST]) * sway(of[TWIST]).abs() * if flip { -1.0 } else { 1.0 },
+            steer: axis.scale(1.2 * much / links.to_f32()), place: to.place.add(to.turned.rotate(where)), turned: turned,
+        })
+        parent = out.len() - 1
+        part = part.scale(less)
+    }
+}
+
+/// Where the middle of a part is, seen from where it is joined.
+@inline
+fn Joint.middle(j: Joint, trunk: bool) -> f32 { if trunk { 0.0 } else { j.half.x - 0.75 * j.grain } }
+
+/// The places of all cells, those that come first in growing first. They lie as closely as balls can, in layers that are
+/// the same on both sides of the middle.
+pub fn sites(js: [Joint], g: [u8]) -> Vec<Site> requires g.len == GENES {
+    let (out, rests, order): (Vec<Site>, Vec<sanguine.Vec3>, Vec<u64>) = ([], [], [])
+    let far = 0xffffffffu64
+    for n in 0..js.len {
+        let j = js[n]
+        let (h, mid, before, wide) = (j.half, j.middle(n == 0), out.len(), j.grain)
+        let (nx, ny, nz) = ((h.x / (0.866 * wide)).to_i32() + 1, (h.y / wide).to_i32() + 1, (h.z / (0.816 * wide)).to_i32() + 1)
+        for k in 0 - nz..nz + 1 { for i in 0 - nx..nx + 1 { for l in 0 - ny..ny + 2 {
+            let shift = if k & 1 == 0 { 0.0f32 } else { 0.577 }
+            let v = sanguine.vec3(i.to_f32() * 0.866 + shift, l.to_f32() - if i & 1 == 0 { 0.0 } else { 0.5 }, k.to_f32() * 0.816).scale(wide)
+            if !within(v, h) { continue }
+            let at = sanguine.vec3(v.x + mid, v.y, v.z)
+            let rest = j.place.add(j.turned.rotate(at))
+            if (rest.len_sq() * 1024.0).to_u64() >= far { continue }
+            // Of a pair each has only what is on its own side.
+            let (m, cut) = (n, false)
+            while m > 0 { let on = js[m].on.to_u64(); cut = cut || js[m].own.len_sq() > 0.0 && rest.sub(js[on].place).dot(js[m].own) <= 0.35 * wide; m = on }
+            if cut { continue }
+            // Where parts overlap, the one that was there first has the cell.
+            let taken = false
+            for m in 0..before { let near = 0.35 * (wide + out[m].size); if rests[m].sub(rest).len_sq() < near * near { taken = true; break } }
+            if taken { continue }
+            rests.push(rest)
+            let out_of = sanguine.vec3(v.x / (h.x * h.x), v.y / (h.y * h.y), v.z / (h.z * h.z)).unit_or(sanguine.vec3(0.0, 0.0, 1.0))
+            order.push((rest.len_sq() * 1024.0).to_u64() << 32 | out.len())
+            out.push(Site { joint: n.to_u32(), at: at, size: wide, out: out_of })
+        } } }
+        // Only the nearest can stay. What is farther out than all of those need not be tried, on either side.
+        if out.len() > 2 * SITES {
+            order.sort()
+            order.truncate(SITES)
+            out = [out[o & 0xffffffff] for o in order]
+            rests = [rests[o & 0xffffffff] for o in order]
+            far = order[SITES - 1] >> 32
+            order = [order[i] >> 32 << 32 | i for i in 0..SITES]
+        }
+    }
+    order.sort()
+    order.truncate(SITES)
+    let all = [out[o & 0xffffffff] for o in order]
+    // What would hang loose is left out.
+    let (first, ties) = ties(js, all)
+    let (held, next): (Vec<bool>, Vec<u32>) = ([false for _ in 0..all.len()], [0])
+    held[0] = true
+    while next.len() > 0 {
+        let i = (next.pop() ?? 0).to_u64()
+        for k in first[i]..first[i + 1] { let o = ties[k.to_u64()]; if !held[o.to_u64()] { held[o.to_u64()] = true; next.push(o) } }
+    }
+    let whole: Vec<Site> = []
+    for i in 0..all.len() {
+        if !held[i] { continue }
+        let (s, j) = (all[i], js[all[i].joint.to_u64()])
+        let (shut, back) = ([[false; 2]; 3], j.turned.inverse())
+        let here = j.place.add(j.turned.rotate(s.at))
+        for k in first[i]..first[i + 1] {
+            let (o, p) = (all[ties[k.to_u64()].to_u64()], js[all[ties[k.to_u64()].to_u64()].joint.to_u64()])
+            let to = back.rotate(p.place.add(p.turned.rotate(o.at)).sub(here)).unit_or(sanguine.Vec3 {})
+            for (axis, far) in [(0u64, to.x), (1, to.y), (2, to.z)] { if far.abs() > 0.7 { shut[axis][if far > 0.0 { 1u64 } else { 0 }] = true } }
+        }
+        let open = [0.0f32; 3]
+        for axis in 0u64..3 { for side in 0u64..2 { if !shut[axis][side] { open[axis] += s.size * s.size } } }
+        s.open = sanguine.vec3(open[0], open[1], open[2])
+        s.job = (g[j.part.to_u64() * ROW + if open[0] + open[1] + open[2] > 0.0 { SKIN } else { CORE }] >> 5).to_u32()
+        whole.push(s)
+    }
+    whole
+}
+
+/// Which places touch which, when nothing moves: for each where its list begins, and all lists in a row.
+pub fn ties(js: [Joint], sites: [Site]) -> (Vec<u32>, Vec<u32>) {
+    let (first, ties): (Vec<u32>, Vec<u32>) = ([], [])
+    let at = [js[s.joint.to_u64()].place.add(js[s.joint.to_u64()].turned.rotate(s.at)) for s in sites]
+    for i in 0..at.len() {
+        first.push(ties.len().to_u32())
+        for j in 0..at.len() { let near = 0.5 * if sites[i].joint == sites[j].joint { TOUCH } else { JOINED } * (sites[i].size + sites[j].size); if i != j && at[i].sub(at[j]).len_sq() < near * near { ties.push(j.to_u32()) } }
+    }
+    first.push(ties.len().to_u32())
+    (first, ties)
+}
+
+/// So near each other, for their size, cells hold on to each other. Where two parts meet their layers do not fit, so
+/// there it can be more, or a gap between two links would cost a body the rest of its tail.
+priv const TOUCH: f32 = 1.3
+priv const JOINED: f32 = 1.7
+
+@inline
+fn within(v: sanguine.Vec3, h: sanguine.Vec3) -> bool {
+    let (a, b, c) = (v.x / h.x, v.y / h.y, v.z / h.z)
+    // Round across, and blunt at the ends.
+    a * a * a * a + b * b + c * c <= 1.0
+}

@@ -1,0 +1,149 @@
+/// How a body moves. Its muscles only bend its joints, in time with its beat. What that does to the whole is up to the
+/// water, which holds every cell back, and more so the side that it pushes with.
+namespace thalassa
+
+/// Where a part is and how it is turned, seen from the trunk.
+@derive(Copy, sanguine.Component)
+pub struct Frame { pub at: sanguine.Vec3 = sanguine.Vec3 {}, pub turn: sanguine.Quat = sanguine.Quat {} }
+
+/// Where a body is, how it is turned, and what keeps it going: its momentum and its spin, seen from outside. And how
+/// fast it was in the last tick, seen from the trunk.
+@derive(Copy, sanguine.Component)
+pub struct Motion {
+    pub at: Cell = Cell {}, pub turn: sanguine.Quat = sanguine.Quat {}, pub push: sanguine.Vec3 = sanguine.Vec3 {}, pub spin: sanguine.Vec3 = sanguine.Vec3 {},
+    pub v: sanguine.Vec3 = sanguine.Vec3 {}, pub w: sanguine.Vec3 = sanguine.Vec3 {},
+    /// What its muscles did in this tick, as energy.
+    pub work: f32 = 0.0,
+}
+
+/// How much the water holds back a side of a cell that moves against it: a little always, and more the faster it goes.
+priv const THICK: f32 = 0.012
+priv const HEAVY: f32 = 0.9
+/// How much it holds back whatever slips along it.
+priv const SLIP: f32 = 0.006
+
+/// How much push it takes to spin a cell about its own middle, and how much of that the water takes back in a tick.
+priv const BALL: f32 = 0.1
+priv const ROLLS: f32 = 0.05
+
+/// Up and down in one beat, faster one way than the other.
+@inline
+fn beat(p: f32, snap: f32) -> f32 { let a = p * 6.2831855; (a + snap * a.sin()).sin() }
+
+/// Where the parts are at some time in the beat, if muscles have so much strength, and the body wants to turn that way.
+pub fn pose(js: [Joint], mut out: Vec<Frame>, time: f32, snap: f32, strength: f32, turn: sanguine.Vec3) {
+    out.clear()
+    for n in 0..js.len {
+        let j = js[n]
+        if n == 0 { out.push(Frame {}); continue }
+        let on = out[j.on.to_u64()]
+        let bend = strength * (j.swing * beat(time + j.when, snap) + j.steer.dot(turn))
+        let own = j.rest.then_after(sanguine.Quat.about(j.hinge, bend))
+        if j.twist != 0.0 { own = own.then_after(sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), strength * j.twist * beat(time + j.when + 0.25, snap))) }
+        out.push(Frame { at: on.at.add(on.turn.rotate(j.at)), turn: on.turn.then_after(own).normalize() })
+    }
+}
+
+/// Moves the body by a tick. `was` is where the cells were in it, `now` where they are, and `here` which of them there
+/// are. All seen from the trunk. `pushed` and `spun` is what others do to it, from outside.
+@inline(never)
+pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec3], now: [sanguine.Vec3], here: [u32], pushed: sanguine.Vec3, spun: sanguine.Vec3, space: Space) requires was.len == sites.len && now.len == sites.len && here.len == sites.len {
+    // What all cells together weigh and how they are held back, as a matrix that says what push and spin it takes to move
+    // and turn at some speed. The part of the push that the bending itself makes is kept apart.
+    let (k, own) = ([0.0f32; 36], [0.0f32; 6])
+    let (n, sum, squares) = (0.0f32, sanguine.Vec3 {}, [0.0f32; 6])
+    let (moved, turned, spent) = (sanguine.Vec3 {}, sanguine.Vec3 {}, 0.0f32)
+    let (last, axes) = (0xffffffffu32, [sanguine.Vec3 {}; 3])
+    for i in 0..sites.len {
+        if here[i] == 0 { continue }
+        let (s, r) = (sites[i], now[i])
+        if s.joint != last {
+            last = s.joint
+            let q = js[last.to_u64()].turn
+            axes = [q.rotate(sanguine.vec3(1.0, 0.0, 0.0)), q.rotate(sanguine.vec3(0.0, 1.0, 0.0)), q.rotate(sanguine.vec3(0.0, 0.0, 1.0))]
+        }
+        let u = r.sub(was[i])
+        let w = s.size * s.size * s.size
+        // How fast it went, more or less, says how much the water holds it back along each axis of its part.
+        let v = m.v.add(m.w.cross(r)).add(u)
+        let (x, y, z) = (axes[0], axes[1], axes[2])
+        let slip = SLIP * std.num.min(s.open.x + s.open.y + s.open.z, 1.0)
+        let dx = slip + s.open.x * (THICK + HEAVY * x.dot(v).abs())
+        let dy = slip + s.open.y * (THICK + HEAVY * y.dot(v).abs())
+        let dz = slip + s.open.z * (THICK + HEAVY * z.dot(v).abs())
+        // A symmetric matrix: xx, yy, zz, xy, xz, yz.
+        let a = [
+            w + dx * x.x * x.x + dy * y.x * y.x + dz * z.x * z.x, w + dx * x.y * x.y + dy * y.y * y.y + dz * z.y * z.y, w + dx * x.z * x.z + dy * y.z * y.z + dz * z.z * z.z,
+            dx * x.x * x.y + dy * y.x * y.y + dz * z.x * z.y, dx * x.x * x.z + dy * y.x * y.z + dz * z.x * z.z, dx * x.y * x.z + dy * y.y * y.z + dz * z.y * z.z,
+        ]
+        // Turning about an axis moves the cell across it, and a push on it turns the body.
+        for c in 0u64..6 {
+            let by = if c < 3 { unit(c) } else { unit(c - 3).cross(r) }
+            let f = times(a, by)
+            let t = r.cross(f)
+            k[c] += f.x; k[6 + c] += f.y; k[12 + c] += f.z
+            k[18 + c] += t.x; k[24 + c] += t.y; k[30 + c] += t.z
+        }
+        let f = times(a, u)
+        let t = r.cross(f)
+        own[0] += f.x; own[1] += f.y; own[2] += f.z
+        own[3] += t.x; own[4] += t.y; own[5] += t.z
+        n += w
+        sum = sum.add_scaled(r, w)
+        squares[0] += w * r.x * r.x; squares[1] += w * r.y * r.y; squares[2] += w * r.z * r.z
+        squares[3] += w * r.x * r.y; squares[4] += w * r.x * r.z; squares[5] += w * r.y * r.z
+        moved = moved.add_scaled(u, w)
+        turned = turned.add_scaled(r.cross(u), w)
+        spent += u.dot(f) - w * u.dot(u)
+    }
+    if n == 0.0 { return }
+    // Every cell is a ball that takes some push to spin too, or one alone would spin without end.
+    for c in [21u64, 28, 35] { k[c] += n * (BALL + ROLLS) }
+    let back = m.turn.inverse()
+    let (p, l) = (back.rotate(m.push.add(pushed)), back.rotate(m.spin.add(spun)))
+    let by = [p.x - own[0], p.y - own[1], p.z - own[2], l.x - own[3], l.y - own[4], l.z - own[5]]
+    let to = solve(k, by)
+    m.v = sanguine.vec3(to[0], to[1], to[2])
+    m.w = sanguine.vec3(to[3], to[4], to[5])
+    let push = m.v.scale(n).add(m.w.cross(sum)).add(moved)
+    let all = squares[0] + squares[1] + squares[2]
+    let spin = sum.cross(m.v).add(m.w.scale(all)).sub(times(squares, m.w)).add(turned).add(m.w.scale(n * BALL))
+    m.work = std.num.max(0.0, spent + m.v.dot(sanguine.vec3(own[0], own[1], own[2]).sub(moved)) + m.w.dot(sanguine.vec3(own[3], own[4], own[5]).sub(turned)))
+    m.push = m.turn.rotate(push)
+    m.spin = m.turn.rotate(spin)
+    // Nothing gets out of hand, whatever hits it. What keeps it going is up to the water alone.
+    if m.v.len() > 1.5 { m.v = m.v.scale(1.5 / m.v.len()) }
+    if m.w.len() > 0.5 { m.w = m.w.scale(0.5 / m.w.len()) }
+    // The middle of its mass goes where its momentum says, and not the trunk about which it is turned: or a heavy tail
+    // that swings would drive a body without any water.
+    let (a, c) = (m.w.len(), sum.scale(1.0 / n))
+    let next = if a > 1.0e-6 { m.turn.then_after(sanguine.Quat.about(m.w.scale(1.0 / a), a)).normalize() } else { m.turn }
+    let by = m.turn.rotate(m.v.add(m.w.cross(c)).add(c)).sub(next.rotate(c))
+    m.at = m.at.moved(by, space)
+    // The spin is about the middle of the trunk, which has moved on.
+    m.spin = m.spin.sub(by.cross(m.push))
+    m.turn = next
+}
+
+@inline
+fn unit(c: u64) -> sanguine.Vec3 { sanguine.vec3(if c == 0 { 1.0 } else { 0.0 }, if c == 1 { 1.0 } else { 0.0 }, if c == 2 { 1.0 } else { 0.0 }) }
+
+@inline
+fn times(a: [f32; 6], v: sanguine.Vec3) -> sanguine.Vec3 {
+    sanguine.vec3(a[0] * v.x + a[3] * v.y + a[4] * v.z, a[3] * v.x + a[1] * v.y + a[5] * v.z, a[4] * v.x + a[5] * v.y + a[2] * v.z)
+}
+
+/// The x for which k x = b, where k is symmetric and all it does is hold back.
+fn solve(k: [f32; 36], b: [f32; 6]) -> [f32; 6] {
+    let (l, x) = (k, b)
+    for i in 0u64..6 {
+        for j in 0..i + 1 {
+            let v = l[i * 6 + j]
+            for m in 0..j { v -= l[i * 6 + m] * l[j * 6 + m] }
+            l[i * 6 + j] = if i == j { v.max(1.0e-4).sqrt() } else { v / l[j * 6 + j] }
+        }
+    }
+    for i in 0u64..6 { let v = x[i]; for m in 0..i { v -= l[i * 6 + m] * x[m] }; x[i] = v / l[i * 6 + i] }
+    for n in 0u64..6 { let i = 5 - n; let v = x[i]; for m in i + 1..6 { v -= l[m * 6 + i] * x[m] }; x[i] = v / l[i * 6 + i] }
+    x
+}
