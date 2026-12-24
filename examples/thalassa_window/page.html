@@ -33,7 +33,7 @@ canvas.chart { display: block; width: 100%; margin-top: 8px }
 button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161ad9; border-radius: 8px; padding: 0 15px }
 input, select { font-size: 16px }
 button, select { cursor: pointer; white-space: nowrap }
-select { width: 140px }
+select { width: 190px }
 button:hover, select:hover { background: #26282f }
 button[aria-pressed=true] { background: var(--ink); color: #101114; border-color: var(--ink) }
 #speed button, .group button { border-radius: 0; margin-left: -1px }
@@ -53,6 +53,13 @@ form button { border-radius: 8px 0 0 8px }
   #panel > * { padding-left: 0 }
   #keys { left: 18px; right: 18px; bottom: calc(38% + 10px); max-width: none; gap: 8px }
   #keys button { padding: 0 11px; flex: auto }
+  select { width: 176px; padding: 0 8px }
+  form input { width: 58px; padding: 0 8px }
+}
+/* On a phone the controls stand in one row that moves sideways, so that there is room for the sea. */
+@media (max-width: 480px) {
+  #keys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; left: 0; right: 0; padding: 4px 18px }
+  #keys > * { flex: none }
 }
 </style>
 </head>
@@ -68,11 +75,11 @@ form button { border-radius: 8px 0 0 8px }
   <section><h2>How it works</h2>
     <p class="small gap">Dust soaks up light, and the more energy is in a grain, the larger it is. Genes list the parts of a body: which part grows on which, how long and thick it is, how many there are of it, how large its cells are, what they do, and how it beats. Everything else follows from a few rules.</p>
     <ul class="small gap">
-      <li>Leaves live on light and gills on dust. Jaws take what is dead, and bite strangers that are smaller than their own body.</li>
+      <li>Leaves live on light and gills on dust. Jaws take what is dead, and bite strangers that are smaller than their own body, which also costs those some of what they had stored.</li>
       <li>What a body takes in becomes its next cell, until it is grown up.</li>
       <li>One that is grown up splits off a child once it has as much energy as its genes ask for, often with mistakes in the genes.</li>
       <li>Every mistake changes the scent a little. Who smells alike does not bite each other, so cousins of long ago are strangers.</li>
-      <li>Cells and work cost energy. Who runs out lives on its own flesh, until nothing is left. The dead sink and rot, and are dust again.</li>
+      <li>Cells and work cost energy. Who runs out lives on its own flesh. Who has lost three quarters of its cells, to itself or to others, falls apart. The dead sink and rot, and are dust again.</li>
       <li>Muscles only bend joints and turn the body. Swimming is what the water makes of that.</li>
       <li>Bodies see and smell food, light, their own kind, prey and jaws. The first ones do not care about any of it. How much one goes for each, or away from it, when it is calm, hungry or alarmed, is in the genes, and meals and wounds change it.</li>
     </ul>
@@ -199,7 +206,7 @@ void main() {
     // Every body is a little lighter or darker than the next, so that one can be told from another of its kind.
     colour *= .82 + .36 * fract(float(body) * .618034);
     colour *= .6 + .3 * full_ + .45 * lamp.r;
-    // Whoever is bitten flashes, and jaws glow while they swallow.
+    // Whoever is bitten or has a hunter right beside it flashes, and jaws glow while they swallow.
     glow = smoothstep(.85, 1., alarm); colour = mix(colour, vec3(.95, .93, .85) * (.5 + .5 * lamp.r), .5 * glow); glow *= .15;
     if (job == 2 && b.z > 65535u) { colour = mix(colour, vec3(1., .16, .08), .7); glow = .7; }
     // Whoever is followed stands out, and with it whom it could bite and who could bite it, or all of its kind.
@@ -457,8 +464,9 @@ function crowds() {
   for (let a = 1; a < now.m; a++) if (at[a * 4 + 3] && does[a * 8 + 3] > 1) for (let b = a + 1; b < now.m; b++) if (at[b * 4 + 3] && does[b * 8 + 3] > 1 && now.bodies[a * BODY] == now.bodies[b * BODY] && Math.hypot(short(at[a * 4], at[b * 4]), at[a * 4 + 1] - at[b * 4 + 1], short(at[a * 4 + 2], at[b * 4 + 2])) < 24) { near[a]++; near[b]++ }
   return near
 }
+let hush
 for (const what of ['hunter', 'prey', 'shoal']) $(what).onclick = () => {
-  const b = now && (worth(-1, what) || worth(-1, what)); if (!b) { $('none').textContent = `There is no ${what} just now.`; setTimeout(() => { $('none').textContent = '' }, 4000); return }
+  const b = now && (worth(-1, what) || worth(-1, what)); clearTimeout(hush); $('none').textContent = b ? '' : `There is no ${what} just now.`; if (!b) { hush = setTimeout(() => { $('none').textContent = '' }, 4000); return }
   follow(b); if (what == 'shoal') { one.shoal = true; aim.far = 46 } else aim.far = Math.max(aim.far, 26)
 }
 
@@ -541,7 +549,7 @@ function web() {
   $('web').replaceChildren(...DIETS.flatMap(([name, colour], d) => { const m = el('span', { className: 'mark', textContent: name }); m.style.setProperty('--of', colour); return [m, el('span', { textContent: n[d] ? `${number(cells[d] / n[d])} cells each` : '' }), el('b', { textContent: number(n[d]) })] }))
   bites = [...bites.filter(b => b[0] < now.tick && b[0] > now.tick - 1000), [now.tick, now.all[8]]]
   const [t, many] = bites[0]
-  $('bites').textContent = `${now.tick - t > 40 ? `${number((now.all[8] - many) / (now.tick - t) * 100)} bites in 100 ticks. ` : ''}Whoever is bitten flashes. Jaws glow while they swallow.`
+  $('bites').textContent = `${now.tick - t > 40 ? `${number((now.all[8] - many) / (now.tick - t) * 100)} bites in 100 ticks. ` : ''}Whoever is bitten or has a hunter right beside it flashes. Jaws glow while they swallow.`
 }
 const paper = (id, tall) => { const c = $(id), w = c.clientWidth, s = Math.max(devicePixelRatio, 1); c.style.height = tall + 'px'; if (c.width != Math.round(w * s) || c.height != Math.round(tall * s)) { c.width = Math.round(w * s); c.height = Math.round(tall * s) } const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, tall); return [g, w] }
 /// The largest species there ever were, with all those they came from.
@@ -588,7 +596,7 @@ function about(told) {
   if (!one || told?.[0] != one.body) return
   // Whoever was clicked on may have died since the picture was taken, and their place be empty or somebody else's.
   if ((told[4] ?? Infinity) > one.since) return leave()
-  if (told.length == 2) { one.body = -1; $('life').textContent = 'It has died.'; return }
+  if (told.length == 2) { one.body = -1; $('life').textContent = 'It has died.'; $('mind').textContent = ''; $('its_prey').hidden = $('its_foe').hidden = true; return }
   const [, , id, parent, born, cells, bulk, energy, room, k, grown, , muscle, ...rest] = told, want = rest.slice(0, 6), learnt = rest.slice(6, 12), does = rest.slice(12, 20), [children, ...meals] = rest.slice(20, 24), [wounds, alarm, prey, foe] = rest.slice(24)
   one.prey = prey; one.foe = foe
   one.since = Infinity; $('one').hidden = false; $('name').textContent = named(k)

@@ -44,9 +44,8 @@ pub const SPREAD: u64 = 18
 pub const HINGE: u64 = 19
 pub const TWIST: u64 = 20
 pub const STEER: u64 = 21
-/// How much lighter or darker, and of how much another colour.
+/// How much lighter or darker it is. The one after it, 23, says nothing: it does to a part what IDLE does to the whole.
 pub const SHADE: u64 = 22
-pub const TINGE: u64 = 23
 /// How large its cells are.
 pub const GRAIN: u64 = 24
 pub const ROW: u64 = 25

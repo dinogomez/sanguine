@@ -6,6 +6,10 @@ const VERSION: u64 = 8
 /// The time a tick takes grows with the square of how many are in one bin, so there is a limit. The most in a sea is about 70, and
 /// 209 where everybody has the smallest cells there are.
 priv const CROWD: u32 = 400
+/// How many cells may find room in all plans together, for the sea and for each particle: to try them all takes time. Seas
+/// that have grown need less than a tenth of it.
+priv const PLANS: f32 = 50000.0
+priv const PLANNED: f32 = 4.0
 
 pub fn Sea.save(s: Sea) -> Vec<u8> {
     let t = s.clone()
@@ -40,10 +44,12 @@ pub fn open(bytes: [u8]) -> Sea fails { std.Malformed } {
     let s: Sea = sanguine.load(VERSION, bytes)?
     if !s.sound() { fail std.Malformed { at: 0 } }
     s.who = [i.to_u32() for i in 0..s.cells.len()]
-    let full = [0u32 for _ in 0..s.space.bins()]
+    let (full, fits) = ([0u32 for _ in 0..s.space.bins()], 0.0f32)
     for b in 1..s.bodies.len() {
         if s.bodies[b].id == 0 { continue }
         s.flesh[b].joints = joints(s.genes[b * GENES..(b + 1) * GENES], s.scale(b))
+        for j in s.flesh[b].joints { fits += j.half.x * j.half.y * j.half.z / (j.grain * j.grain * j.grain) }
+        if fits > PLANS + PLANNED * s.cells.len().to_f32() { fail std.Malformed { at: 0 } }
         s.flesh[b].sites = sites(s.flesh[b].joints, s.genes[b * GENES..(b + 1) * GENES])
         let (first, ties) = ties(s.flesh[b].joints, s.flesh[b].sites)
         s.flesh[b].first = first

@@ -1,16 +1,18 @@
 /// A sea of particles, none ever made or lost. Each is loose, or a cell of one body. All that lives follows a few rules:
 ///
-///  1. Dust soaks up light, and so do leaves. The more energy is in a grain, the larger it is.
+///  1. Dust soaks up light, and so do leaves. Those above one another share it. The more energy is in a grain, the larger
+///     it is.
 ///  2. A gill takes hold of dust that touches it. A jaw takes what is dead, and bites cells off strangers that are smaller than
-///     its body. The larger they are the less is left of the meal, and nobody bites with its mouth full.
+///     its body, with a share of what those had stored. The larger they are the less is left of the meal, and nobody bites
+///     with its mouth full.
 ///  3. A body that is not complete makes what it got hold of its next cell, where its genes say. It starts as a small
 ///     copy of itself and grows.
 ///  4. One that is grown up and has as much energy as its genes ask for splits off a small body with a copy of them, often
 ///     with mistakes.
 ///  5. Every mistake changes the scent a little too. Whoever smells about the same is of one kind, and does not bite.
 ///     So those whose parents parted long ago are strangers.
-///  6. Every cell takes energy, and so does the work of muscles. Without it a body lives on its own flesh, until there is
-///     nothing left. What dies sinks and rots, and is dust again.
+///  6. Every cell takes energy, and so does the work of muscles. Without it a body lives on its own flesh. One that has
+///     lost three quarters of its cells, to itself or to others, falls apart. What dies sinks and rots, and is dust again.
 ///  7. Muscles only bend joints, and turn a body to where it wants to go. A cell of them can only do so much work.
 ///  8. A body sees and smells what is near: food, light, its own kind and where they go, whom it could bite and who could
 ///     bite it. How much it wants or shuns each, when it is calm, hungry or alarmed, is in its genes, and all that begins
@@ -429,7 +431,8 @@ fn Body.judges(l: Body, its: Body, near: f32) -> (f32, f32) {
     (if l.bites(its) { near * l.wins(its) } else { 0.0 }, if its.bites(l) { near * std.num.min(FEAR * its.jaws.to_f32() / l.bulk.to_f32(), 1.0) } else { 0.0 })
 }
 
-/// How far it sees something 1 wide.
+/// How far it sees a body of some 60 cells that swims along: a larger one from farther off, and
+/// one that lies still only from close by.
 @inline
 fn Body.sight(l: Body) -> f32 { NEARBY + SIGHT * (l.eyes.to_f32() / BUILD.to_f32()).sqrt() }
 
@@ -534,9 +537,10 @@ fn Sea.shares(mut s: Sea) {
         s.bodies[b].energy += got
         s.tally.sun += got.to_u64()
     }
-    // Loose particles only take what they can still hold, and they are many, so one in four is asked.
+    // Loose particles only take what they can still hold. They are many, so one in four is asked, and all of them together
+    // shade the others a quarter as much as leaves that catch as much would.
     let i = s.tick % 4
-    while i < s.cells.len() { if s.cells[i].tag == 0 && s.held[i] < FULL { shade[regions.bin(s.cells[i]) % across] += 4.0 * SOAK / LEAFY * 0.25 }; i += 4 }
+    while i < s.cells.len() { if s.cells[i].tag == 0 && s.held[i] < FULL { shade[regions.bin(s.cells[i]) % across] += SOAK / LEAFY }; i += 4 }
     for g in 0..across { s.shade[g] += 0.1 * (shade[g] - s.shade[g]) }
 }
 
@@ -839,8 +843,8 @@ fn Sea.rain(mut s: Sea, mut r: std.rand.Rng) {
     }
 }
 
-/// A body with these genes, made of loose particles that lie close to each other: those that follow the one at `at` in
-/// the bins. The number of its place, or 0 if there was nothing to make it of.
+/// A body with these genes, there where the particle at `at` in the bins is, made of the loose ones that follow in the bins.
+/// They are few and far between, and fly in from afar. The number of its place, or 0 if there was nothing to make it of.
 pub fn Sea.plant(mut s: Sea, g: [u8], at: u64, mut r: std.rand.Rng) -> u64 requires g.len == GENES {
     let (b, id) = (s.slot(), s.number())
     for i in 0..GENES { s.genes[b * GENES + i] = g[i] }
@@ -934,7 +938,7 @@ fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
             pulls[BRIGHT] = pulls[BRIGHT].add_scaled(axis, (s.light[q] - s.light[p]) / (s.light[q] + s.light[p] + 0.1))
         }
         for k in [FOOD, BRIGHT, PREY, THREAT] { full[k] = 1.0 }
-        // Of those that it could bite, and of those that could bite it, only the closest counts.
+        // Of those that it could bite only the best one counts, and of those that could bite it only the worst.
         let (prey, threat) = (0.0f32, 0.0f32)
         let g: [u8] = s.genes[b * GENES..(b + 1) * GENES]
         let sight = l.sight()

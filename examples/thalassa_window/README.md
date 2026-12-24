@@ -24,11 +24,11 @@ keys, `+`, `-`, `h`, `p`, `s` and the space bar do what the mouse does.
 the sea in a worker, so that it stays smooth however long a tick takes, and draws what lies between two ticks.
 
 - **Every particle is a ball** that a shader works out for each pixel, so it costs four corners. It is as large as it is in
-  the sea, but for dust, which is drawn smaller so that it hides nobody.
+  the sea, but for dust and dead flesh, which are drawn smaller so that they hide nobody.
 - **Colour** tells species apart: each has its own, made from the same number as its name, and it is the same in the tree. Gills
   have that colour, and what other cells do shifts it round the colour circle, so that organs stand out. The menu gives each
   of the eight jobs one colour in all bodies instead, or colours bodies by what they have lived on: light, dust or flesh.
-- **Bites and meals** can be seen: whoever is bitten flashes, and jaws glow while they swallow.
+- **Fear and meals** can be seen: whoever is bitten or has a hunter right beside it flashes, and jaws glow while they swallow.
 - **Who hunts whom.** Around the body that is followed everybody goes dark but the one it could bite next and the one it has
   to fear most. The panel names both, and a click on either follows that one. In a shoal its whole species stays lit.
 - **No walls.** Every particle is drawn where it is nearest to the middle of the picture, the short way round, so there is

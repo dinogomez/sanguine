@@ -192,6 +192,24 @@ test "a rounded sea goes on, and what is no sea is refused" {
     assert (try thalassa.open(s.save())).is_err()
 }
 
+test "a file whose plans would take far longer than its size to work out is refused" {
+    // The largest parts with the smallest cells: thousands would fit in, and only the first few hundred may stay.
+    let g = [255u8 for _ in 0..thalassa.GENES]
+    for p in 0..thalassa.PARTS { g[p * thalassa.ROW + thalassa.GRAIN] = 0 }
+    for many in [2u64, 60] {
+        let s = thalassa.sea(1, thalassa.Space { bits: 5, tall: 4 }, 3000)
+        for n in 0..many {
+            let b = s.slot()
+            for i in 0..thalassa.GENES { s.genes[b * thalassa.GENES + i] = g[i] }
+            s.bodies[b] = thalassa.Body { id: s.number(), stage: thalassa.STAGES, energy: 100000 }
+            s.shape(b)
+            s.joins(b, 0, n)
+            s.flesh[b].motion.at = s.cells[n]
+        }
+        assert (try thalassa.open(s.save())).is_err() == (many > 2)
+    }
+}
+
 test "a child grows into what its parent was, cell by cell" {
     let s = dish(3)
     for l in s.bodies { if l.id != 0 { assert l.stage == 0 } }

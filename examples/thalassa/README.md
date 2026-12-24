@@ -15,24 +15,30 @@ side comes in on the other.
 
 ## The rules
 
-1. **Light.** Dust, which is all that is loose and not dead flesh, soaks it up, and so do leaves. The more energy is in a grain, the larger it is.
-2. **Food.** A gill takes hold of dust that touches it. A jaw takes what is dead, and bites cells off strangers, but only off
-   bodies smaller than its own. The closer the two are in size, the less of the meal is left after the fight, and nobody bites
-   while it still swallows. A shell is hard to bite through, and a hunter that touches a spine loses the cell that did.
+1. **Light.** Dust, which is all that is loose and not dead flesh, soaks it up, and so do leaves. The more energy is in a
+   grain, the larger it is. All that is above the same patch of ground shares the light there, and there is less in the deep.
+2. **Food.** A gill takes hold of dust that touches it. A jaw takes what is dead, and bites cells off strangers, but only
+   off bodies smaller than its own. With each cell it also gets up to 30 cells' share of the energy that the other had
+   stored. The closer the two are in size, the less of the meal is left after the fight, and nobody bites while it still
+   swallows. A shell is hard to bite through, and a hunter that touches a spine loses the cell that did.
 3. **Growth.** What a body has caught becomes its next cell, where its genes say. It starts as a small copy of itself.
 4. **Birth.** A body that is grown up and has as much energy as its genes ask for splits off a small one with a copy of
    them, often with mistakes.
 5. **Kin.** Every mistake also changes the scent a little, up or down. Bodies that smell about the same do not bite each other. So
    the descendants of one body become strangers to each other in time.
-6. **Death.** Every cell costs energy, and so does work. Without energy a body lives on its own flesh, from the outside in,
-   until nothing is left. What is dead sinks and rots, and is dust again. No particle is ever made or lost.
+6. **Death.** Every cell costs energy, and so does work. Without energy a body lives on its own flesh, from the outside in.
+   One cell in 8,000 is lost in each tick just so, and what does not hold on to the trunk any more falls off. A body that
+   has less than a quarter of its cells falls apart. What is dead sinks and rots, and is dust again. No particle is ever
+   made or lost.
 7. **Movement.** Muscles only bend joints and turn the body. The water resists what is moved sideways more than what is moved
-   lengthwise, and all swimming is what comes of that. Nothing pushes a body to where it wants to go.
-8. **Wants.** A body notices food, light, its own kind and where they go, the nearest it could bite, and the nearest that could
-   bite it. Eighteen genes say how much it goes for each of these six, or away from it: when it is calm, how much more or less
-   when it is hungry, and when it is alarmed. In the first bodies they all say: not at all. Meals and wounds change the wants in a
-   lifetime. A child inherits what its parent was born with, not what it learnt.
-9. **Alarm.** A wound alarms a body, and so does whoever could bite it, the more the closer. It can take alarm from its own kind
+   lengthwise, and all swimming is what comes of that. Nothing pushes a body to where it wants to go, but a jaw that has
+   bitten pulls the two together until it has swallowed.
+8. **Wants.** A body notices food, light, its own kind and where they go, the best one it could bite, near and small, and the
+   worst that could bite it, near and full of jaws. Eighteen genes say how much it goes for each of these six, or away from
+   it: when it is calm, how much more or less when it is hungry, and when it is alarmed. In the first bodies they all say: not
+   at all. Meals, wounds and how much light it gets change the wants in a lifetime. A child inherits what its parent was born
+   with, not what it learnt.
+9. **Alarm.** A wound alarms a body, and so does whoever could bite it, the more the closer and the fuller of jaws. It can take alarm from its own kind
    too, if its genes say so.
 
 Pools of light wander, come and go, so there is no place where one can stay for good.
@@ -59,7 +65,8 @@ Four seas from nothing, 100,000 ticks each. `2 100000` makes the second one agai
 |---|---|---|---|---|
 | living cells | 24,058 and 30,756 | 24,672 and 32,563 | 30,049 and 35,570 | 26,357 and 37,974 |
 | bodies | 603 and 186 | 1,004 and 834 | 499 and 265 | 533 and 710 |
-| size of a grown body: one in ten is smaller, the typical one, one in ten is larger | 40, 84, 122 and 170, 306, 618 | 31, 58, 97 and 40, 67, 83 | 46, 62, 82 and 328, 469, 576 | 54, 90, 130 and 61, 101, 154 |
+| cells of a grown body: one in ten has fewer, the typical one, one in ten has more | 21, 39, 55 and 68, 169, 336 | 13, 25, 43 and 17, 30, 38 | 41, 68, 92 and 113, 168, 205 | 32, 52, 78 and 36, 53, 79 |
+| cells of the largest body there is | 164 and 400 | 217 and 400 | 398 and 232 | 121 and 362 |
 | cells that are leaves | 10% and 42% | 12% and 24% | 2% and 68% | 12% and 24% |
 | cells that are jaws | 2% and 10% | 18% and 17% | 11% and 4% | 7% and 15% |
 | cells that are spines or shells | 17% and 27% | 9% and 6% | 0% and 0% | 13% and 9% |
@@ -68,16 +75,17 @@ Four seas from nothing, 100,000 ticks each. `2 100000` makes the second one agai
 
 At first small bodies live on dust. Then some grow leaves and some grow jaws, and from there on every sea goes its own way:
 
-- **Sea 2 has hunters and prey.** At the end 56 hunters of about 620 cells, two fifths of them jaws and hardly any leaves,
-  live on hundreds of grazers a tenth their size. Those come in two kinds: 357 with spines, and 309 with more leaves instead.
-- **Sea 1 has armour.** Its largest are omnivores of about 550 cells, a fifth of them shells, with spines and eyes. They hunt leafy
-  rowers half their size, which are one fifth spines.
-- **Sea 3 has giants that nobody bites.** 231 of its 265 bodies are of one species, about 470 cells large and mostly leaves.
-- **Sea 4 has much of everything in one body**: leaves, gills, jaws, spines and fat in bodies of about 110 cells that bite each
-  other, and next to them smaller ones without jaws and with more spines.
+- **Sea 2 has hunters and prey.** At the end 63 hunters, two fifths of them jaws and hardly any leaves, live on hundreds of
+  grazers. A grown hunter has about 240 cells and a grazer 30 smaller ones, so that it weighs a tenth as much. Most grazers
+  are of two kinds: 336 with spines, and 290 without.
+- **Sea 1 has armour.** Its largest are omnivores of about 320 cells, a fifth of them shells, with spines and eyes. They hunt
+  leafy rowers half their size, which are one fifth spines.
+- **Sea 3 has giants that are seldom bitten.** 201 of its 265 bodies are of one species, about 170 cells large and mostly leaves.
+- **Sea 4 has much of everything in one body**: leaves, gills, jaws, spines and fat in bodies of about 55 cells that bite each
+  other, and next to them others without jaws.
 
-What they do was measured over the last 1,000 ticks, for all that are at least half grown up. Straight at something counts 100%,
-any way at all 0%, and straight away from it −100%.
+What they do was measured over the next 1,000 ticks, for all that are at least two of five steps grown up. Straight at something
+counts 100%, any way at all 0%, and straight away from it −100%.
 
 | | sea 1 | sea 2 | sea 3 | sea 4 |
 |---|---|---|---|---|
@@ -88,27 +96,31 @@ any way at all 0%, and straight away from it −100%.
 | cells bitten off | 5,676 | 11,964 | 586 | 3,193 |
 | cells that hunters lose to spines | 87 | 1,437 | 114 | 1,991 |
 
-Nobody told them to. To see what is of use, half of all bodies, by lot, got something that the other half did not get, in the seas
-of tick 50,000. This is how many cells there were for each cell of the other half after 1,000 ticks, give or take the error of
-the mean of five or six tries:
+Nobody told them to. To see what is of use, half of the bodies in question, by lot, got something that the other half did not
+get, in the seas of tick 50,000. This is how many cells there were for each cell of the other half after 1,000 ticks, give or
+take the error of the mean of five or six tries. Hunters are those with a tenth of their flesh or more in jaws, and grazers all
+others.
 
 | | sea 1 | sea 2 | sea 3 | sea 4 |
 |---|---|---|---|---|
 | hunters that go for prey, against such that do not | 2.8 ± 3% | 4.0 ± 13% | 1.4 ± 9% | 1.4 ± 6% |
 | grazers that turn away from hunters, against such that do not | 2.2 ± 11% | 2.6 ± 15% | | 1.1 ± 6% |
 | grazers that stay with their kin and go along, against such that do not | 1.1 ± 13% | 0.7 ± 13% | | 1.1 ± 4% |
+| grazers, with both halves alike | 1.3 ± 21% | 1.1 ± 7% | | 1.0 ± 4% |
 | those that learn, against such that do not | 2.3 ± 8% | 2.7 ± 3% | 2.2 ± 6% | 1.5 ± 3% |
-| those with jaws, against such with gills instead | 1.1 ± 5% | 1.4 ± 6% | 1.0 ± 6% | 1.2 ± 2% |
-| grazers against grazers, nothing changed | 1.3 ± 21% | 1.1 ± 7% | | 1.0 ± 4% |
+| those with jaws, against the same with gills instead | 1.3 ± 6% | 5.8 ± 12% | 1.0 ± 8% | 1.3 ± 4% |
 
-In sea 3 too few had no jaws at that time. So hunting, fleeing and learning pay, and by a lot. Three things are less than they seem:
+In the first four rows nobody in question could learn, or was born with any want but for food and light, so that only the one
+thing was tested, at its strongest. In sea 3 there were too few grazers. So hunting and learning pay in all four seas.
+Fleeing pays by a lot in seas 1 and 2, and makes no clear difference in sea 4. Three things are less than they seem:
 
-- **Herds.** That kin are together and go the same way is a fact, but whether it is of use depends on the sea, and in sea 2, where
-  most is bitten, it does harm. Some of it may just be that children start next to their parents and want the same.
-- **Spines** are about worth what they cost. With gills in their place, spiny bodies did neither better nor worse, within 3% to 9%,
-  at tick 100,000 in seas 1, 2 and 4.
-- **What they are born to want** made little difference, 9% at most. What they learn in their lives makes up for it: a few meals,
-  and they like to hunt.
+- **Herds.** That kin are together and go the same way is a fact, but no sea showed that it is of use. Where those genes were
+  taken away nothing came of it, and in sea 2 a strong pull towards kin did harm. Some of it may just be that children start
+  next to their parents and want the same.
+- **Spines** are about worth what they cost. With gills in their place, spiny bodies did neither better nor worse, within 3% to
+  9%, at tick 100,000 in seas 1, 2 and 4.
+- **What they are born to want** made little difference while they could learn: with all of it taken away they did up to 9%
+  worse or 6% better. A few meals, and they like to hunt.
 
 ## What is put in, and what is not
 
@@ -124,7 +136,8 @@ or a goal.
 
 `blood test examples/thalassa/life_tests.blood`. The same sea comes out on one thread and on many, and after a save. Energy
 and matter add up. The fast paths agree with slow, obvious ones on random input. A wave along a tail takes a
-body far, and a tail of one stiff piece does not. Files that are no sea are refused, whatever is in them.
+body far, and a tail of one stiff piece does not. Files that are no sea are refused, whatever is in them,
+and so are those that would take far longer to open than their size lets one expect.
 Sixty-six mistakes were planted in copies, one at a time, and for each of them a test fails.
 
 ## Where it comes from
