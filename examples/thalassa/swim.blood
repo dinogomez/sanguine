@@ -100,7 +100,11 @@ pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec
     // Every cell is a ball that takes some push to spin too, or one alone would spin without end.
     for c in [21u64, 28, 35] { k[c] += n * (BALL + ROLLS) }
     let back = m.turn.inverse()
-    let (p, l) = (back.rotate(m.push.add(pushed)), back.rotate(m.spin.add(spun)))
+    // The trunk goes no farther than the ground and the surface, so what drives it on there drives nothing, or it would
+    // glide along on that for ever.
+    let drive = m.push.add(pushed)
+    if (m.at.z == 0 && drive.z < 0.0) || (m.at.z == space.deep().cast_unsigned() && drive.z > 0.0) { drive.z = 0.0 }
+    let (p, l) = (back.rotate(drive), back.rotate(m.spin.add(spun)))
     let by = [p.x - own[0], p.y - own[1], p.z - own[2], l.x - own[3], l.y - own[4], l.z - own[5]]
     let to = solve(k, by)
     m.v = sanguine.vec3(to[0], to[1], to[2])

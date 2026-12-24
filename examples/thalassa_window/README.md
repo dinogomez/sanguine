@@ -23,10 +23,11 @@ the sea in a worker, so that it stays smooth however long a tick takes, and draw
 
 - **Every particle is a ball** that a shader works out for each pixel, so it costs four corners. It is as large as it is in
   the sea, but for dust, which is drawn smaller so that it hides nobody.
-- **Colour** of a body is one of its genes, and others know it by that. Its gills have that colour, and what its other cells
-  do shifts it round the colour circle, so that organs stand out. *Show what cells do* gives each of the eight jobs one
-  colour in all bodies instead.
-- **No walls.** The sea is drawn on all sides of itself. Whoever looks far enough sees the same bodies again.
+- **Colour** tells species apart: each has its own, near that of the one it came from, and it is the same in the tree. Gills
+  have that colour, and what other cells do shifts it round the colour circle, so that organs stand out. *Show what cells
+  do* gives each of the eight jobs one colour in all bodies instead.
+- **No walls.** Every particle is drawn where it is nearest to the middle of the picture, the short way round, so there is
+  no edge: the sea goes on until it is lost in the dark. Whoever moves along far enough comes back to the same bodies.
 - **Glow and mist** come from a small, blurred copy of the picture.
 - **Names** are made from the genes of the first of a species, so a species has the same name wherever the sea is opened.
 

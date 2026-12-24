@@ -88,8 +88,10 @@ pub fn joints(g: [u8], scale: f32) -> Vec<Joint> requires g.len == GENES {
         // A chain grows away from the trunk, so its last link is its end.
         u = 1.0 - 2.0 * (along - link.to_f32())
         if upon != out[0].part.to_u64() { u = 0.0 - u }
-        // The ends are favoured: that is where tails and heads go.
-        u = (u * 1.3).clamp(-1.0, 1.0)
+        // The ends are favoured: that is where tails and heads go. But a ring stands around something, and at the very end
+        // all of it would be in one place.
+        let end = if copies > 2 { 0.7f32 } else { 1.0 }
+        u = (u * 1.3).clamp(0.0 - end, end)
         // The links of a chain follow each other in the list.
         let (ons, seen): (Vec<u64>, u64) = ([], 0)
         for j in 0..out.len() { if out[j].part.to_u64() == upon { if seen % chain == link { ons.push(j) }; seen += 1 } }
@@ -149,12 +151,14 @@ fn grow(mut out: Vec<Joint>, of: [u8], p: u64, j: u64, u: f32, c: u64, copies: u
     let a = if copies == 1 { if of[HINGE] < 170 { 0.0f32 } else { 1.5707964f32 } } else { share(of[HINGE]) * share(of[HINGE]) * 1.5707964 }
     let hinge = sanguine.vec3(0.0, a.cos(), a.sin())
     if flip { hinge = sanguine.vec3(0.0, hinge.y, 0.0 - hinge.z) }
+    // On the middle line a chain curls up or down, whichever way it swings, or it would leave that line.
+    let bow = if copies > 1 { hinge } else if of[ROLL] < 128 { sanguine.vec3(0.0, 1.0, 0.0) } else { sanguine.vec3(0.0, 0.0, side) }
     let (parent, less) = (j, 1.0 - 0.45 * share(of[TAPER]))
     let curl = sway(of[CURL]) * sway(of[CURL]).abs() * 0.8
     let part = size
     for l in 0..links {
         let to = out[parent]
-        let (where, rest) = if l == 0 { (at.scale(1.0), turn) } else { (sanguine.vec3(to.half.x, 0.0, 0.0), sanguine.Quat.about(hinge, curl)) }
+        let (where, rest) = if l == 0 { (at.scale(1.0), turn) } else { (sanguine.vec3(to.half.x, 0.0, 0.0), sanguine.Quat.about(bow, curl)) }
         // The trunk is measured from its middle and everything else from where it is joined.
         if l > 0 || j > 0 { where = where.add(sanguine.vec3(to.middle(false), 0.0, 0.0)) }
         let turned = to.turned.then_after(rest)
@@ -198,8 +202,7 @@ pub fn sites(js: [Joint], g: [u8]) -> Vec<Site> requires g.len == GENES {
             while m > 0 { let on = js[m].on.to_u64(); cut = cut || js[m].own.len_sq() > 0.0 && rest.sub(js[on].place).dot(js[m].own) <= 0.35 * wide; m = on }
             if cut { continue }
             // Where parts overlap, the one that was there first has the cell.
-            let taken = false
-            for m in 0..before { let near = 0.35 * (wide + out[m].size); if rests[m].sub(rest).len_sq() < near * near { taken = true; break } }
+            let taken = for m in 0..before { let near = 0.35 * (wide + out[m].size); if rests[m].sub(rest).len_sq() < near * near { break true } } else { false }
             if taken { continue }
             rests.push(rest)
             let out_of = sanguine.vec3(v.x / (h.x * h.x), v.y / (h.y * h.y), v.z / (h.z * h.z)).unit_or(sanguine.vec3(0.0, 0.0, 1.0))

@@ -2,7 +2,7 @@
 namespace thalassa
 
 /// Goes up when anything in `Sea` changes.
-const VERSION: u64 = 6
+const VERSION: u64 = 7
 
 pub fn Sea.save(s: Sea) -> Vec<u8> {
     let t = s.clone()
@@ -10,9 +10,9 @@ pub fn Sea.save(s: Sea) -> Vec<u8> {
     t.near = []
     t.names = []
     t.who = []
-    for b in 0..t.flesh.len() {
-        let f = std.mem.replace(mut t.flesh[b], Flesh {})
-        t.flesh[b] = Flesh { torn: f.torn, down: f.down, here: f.here, was: f.was, motion: f.motion, time: f.time, rate: f.rate, turn: f.turn, pushed: f.pushed, spun: f.spun }
+    for flesh in mut t.flesh {
+        let f = std.mem.replace(mut flesh, Flesh {})
+        flesh = Flesh { torn: f.torn, down: f.down, here: f.here, was: f.was, motion: f.motion, time: f.time, rate: f.rate, turn: f.turn, pushed: f.pushed, spun: f.spun }
     }
     sanguine.save(VERSION, t)
 }
@@ -25,7 +25,7 @@ pub fn Sea.rough(mut s: Sea) {
         if c.tag < 512 { s.held[i] = s.held[i] >> 8 << 8 }
     }
     for b in 0..s.flesh.len() { for i in 0..s.flesh[b].was.len() { let v = s.flesh[b].was[i]; s.flesh[b].was[i] = sanguine.vec3((v.x * 64.0).round() / 64.0, (v.y * 64.0).round() / 64.0, (v.z * 64.0).round() / 64.0) } }
-    for g in 0..s.food.len() { s.food[g] = (s.food[g] * 4.0).round() / 4.0 }
+    for v in mut s.food { v = (v * 4.0).round() / 4.0 }
     // What was rounded away is made up for, so that the sums still hold.
     let sum = 0u64
     for v in s.held { sum += v.to_u64() }

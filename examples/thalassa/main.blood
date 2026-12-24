@@ -1,6 +1,6 @@
 /// thalassa SEED|FILE.sea STEP...: runs a sea. A step is a number of ticks, and after every EVERY of them a line says
-/// what lives there; or a file to write: `.sea` to go on from, `.rough` the same but smaller and not quite exact, for
-/// the window, `.csv` the story so far. Before the first step `bits=6` makes a sea half as wide.
+/// what lives there; or a file to write: `.sea` to go on from, `.rough` the same but not quite exact, so that it packs
+/// better, for the window, `.csv` the story so far. Before the first step `bits=6` makes a sea half as wide.
 ///
 ///     thalassa 1 20000 one.sea story.csv
 ///     thalassa one.sea 1000

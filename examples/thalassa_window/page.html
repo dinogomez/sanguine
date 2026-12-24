@@ -57,19 +57,19 @@ form button { border-radius: 8px 0 0 8px }
 <aside id="panel" aria-label="About this sea">
   <section id="one" hidden><h2 id="name"></h2><p class="small" id="life"></p><div id="types" class="rows"></div><p class="small gap" id="mind"></p></section>
   <section><h2>Branches of life</h2><p class="small" id="kinds"></p><canvas class="chart" id="tree" tabindex="0" role="spinbutton" aria-label="Tree of the largest species. The up and down keys visit the next one that lives."></canvas>
-    <p class="small gap">The largest species, and those they came from. Each line is one, thicker the more cells it had, in the colour of its bodies. Grey ones died out. Click a coloured one to visit it.</p></section>
+    <p class="small gap">The largest species, and those they came from. Each line is one, thicker the more cells it had, in the colour of its gills. Grey ones died out. Click a coloured one to visit it.</p></section>
   <section><h2>What cells do</h2><canvas class="chart" id="did" role="img" aria-label="Living cells over time by how they share their work"></canvas><div class="rows" id="key"></div></section>
   <section><h2>How it works</h2>
     <p class="small gap">Dust soaks up light, and the more energy is in a grain, the larger it is. Genes list the parts of a body: which part grows on which, how long and thick it is, how many there are of it, how large its cells are, what they do, and how it beats. Everything else follows from a few rules.</p>
     <ul class="small gap">
-      <li>A gill takes in dust that it touches, and a jaw bites cells of the one colour that fits it. Neither can take hold of anything larger than itself.</li>
+      <li>A gill takes in dust that it touches, and a jaw bites cells of bodies with the one scent that fits it. Neither can take hold of anything larger than itself.</li>
       <li>What a body takes in becomes its next cell. It starts small and grows up.</li>
       <li>One that is full of energy splits off a child, often with mistakes in its genes.</li>
       <li>Cells and work cost energy. Who runs out falls apart, and is dust again.</li>
       <li>Muscles only bend joints. Swimming is what the water makes of that.</li>
       <li>Everyone goes for what they like. Each meal and each wound changes what that is.</li>
     </ul>
-    <p class="small gap">No rule says who is fit, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
+    <p class="small gap">No rule says who is fit, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one, and gives it a colour of its own, near that of the old one. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
 </aside>
 <div id="keys">
   <div id="speed" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="fast">Fast</button><button id="full">Full</button></div>
@@ -162,7 +162,7 @@ function build() {
   }
   // What is far from the middle or from the eye is lost in the dark. `side` is how wide the sea is.
   const SEA = `uniform mat4 cam; uniform vec3 eye, right, up; uniform float side, pixel, focus;
-float seen(vec3 p) { float far = distance(p, eye); return (1. - smoothstep(side * .36, side * .5, length(p.xz))) * exp(-max(0., far - focus * 1.1) / (30. + focus * .8)); }`
+float seen(vec3 p) { float far = distance(p, eye); return (1. - smoothstep(side * .36, side * .5, length(p.xz))) * exp(-max(0., far - focus) / (12. + focus * .5)); }`
   cells = program(`${SEA}
 layout(location=0) in uvec4 now; layout(location=1) in uvec4 was;
 uniform usampler2D bodies; uniform sampler2D lamps; uniform ivec3 mid; uniform vec3 paint[8]; uniform float time; uniform int hero, jobs;
@@ -182,9 +182,8 @@ void main() {
     uvec4 b = texelFetch(bodies, ivec2(body & 1023, body >> 10), 0);
     float hue = float(b.y & 255u) / 256. * 6.2831853, full_ = float(b.y >> 8 & 255u) / 255., shade = float(now.w >> 24) / 255.;
     r = .46 * wide_;
-    // By what the cell does; or in the colours of the body. Its gills have the one by which others know it and bite it,
-    // and whatever else its cells do has another one, always as far from that. Each part has its own
-    // shade of that.
+    // By what the cell does; or in the colours of the species. Its gills have the one that it has in the tree, and
+    // whatever else its cells do has another one, always as far from that. Each part has its own shade of that.
     vec3 own = pow(clamp(.6 + .48 * cos(hue + away[job] + (shade - .5) * .7 - vec3(0., 2.0944, 4.1888)), 0., 1.), vec3(1.8)) * (.62 + .75 * shade) + .015;
     colour = jobs > 0 ? paint[job] : job == 6 ? vec3(.86, .87, .84) : job == 2 || job == 5 ? mix(own, paint[job], .55) : own;
     if (job == 6) gaze = (vec3(now.w & 255u, now.w >> 16 & 255u, now.w >> 8 & 255u) - 128.) / 127. * vec3(1., -1., 1.);
@@ -192,12 +191,14 @@ void main() {
     colour *= .82 + .36 * fract(float(body) * .618034);
     colour *= .6 + .3 * full_ + .45 * lamp.r;
     bool other = hero > 0 && body != hero;
-    if (other) colour = mix(colour, vec3(dot(colour, vec3(.33))), .25) * .5; else if (hero > 0) { colour *= 1.2; glow = .06; }
+    if (other) colour = mix(colour, vec3(dot(colour, vec3(.33))), .25) * .36; else if (hero > 0) { colour *= 1.2; glow = .06; }
     // Nobody stands in the way of who is followed.
     if (other && hero > 0) r *= smoothstep(.62, .85, far / focus);
   }
   // Nothing sticks to the eye.
   r *= smoothstep(.1, body == 0 ? .8 : .4, far / focus);
+  // What is left of a cell that makes way would only be a speck.
+  if (body > 0 && r < .16 * wide_) r = 0.;
   // Never smaller than a pixel or so, but fainter instead.
   float wide = max(r, far * pixel * .8); colour *= seen(at) * (r * r) / (wide * wide); if (body == 0) soft = 1.; if (r <= 0.) colour = vec3(0.); r = wide;
   vec3 to = normalize(eye - at);
@@ -234,10 +235,10 @@ float z(vec2 p) { float d = texture(depth, p).r; return range.x * range.y / (ran
 void main() {
   vec3 c = texture(from, uv).rgb; float here = log(z(uv)), dark = 0.;
   if (here < log(range.y) - .01) for (int k = 0; k < 16; k++) {
-    // Dust, which has no alpha, darkens nothing.
-    float a = float(k) * .7854, far = k < 8 ? 1.6 : 5.; vec2 p = uv + vec2(cos(a), sin(a)) * far / size; dark += texture(from, p).a * max(0., here - log(z(p)) - .0004 * far) * (k < 8 ? 1. : .6);
+    // Dust, which has no alpha, darkens nothing, nor does what lies half on it.
+    float a = float(k) * .7854, far = k < 8 ? 1.6 : 5.; vec2 p = uv + vec2(cos(a), sin(a)) * far / size; dark += step(.99, texture(from, p).a) * max(0., here - log(z(p)) - .0004 * far) * (k < 8 ? 1. : .6);
   }
-  c *= exp(-min(dark, .25) * 9.); c += texture(glow, uv).rgb * .2;
+  c *= exp(-min(dark, .25) * 9.); c += texture(glow, uv).rgb * .13;
   // Squeezed by its brightest part more than each part by itself, so that bright things keep their hue.
   float most = max(max(c.r, c.g), c.b) + 1e-5; c = pow(mix(c * (1. - exp(-1.5 * most)) / most, 1. - exp(-1.5 * c), .25), vec3(1. / 2.2));
   o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23)) + fract(T) * 9.) * 43758.5) - .5) / 255., 1.);
@@ -286,6 +287,7 @@ function adopt({ all, one: told, rate, got }) {
   [now.cells, was].forEach((list, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k]); gl.bufferData(gl.ARRAY_BUFFER, list, gl.STREAM_DRAW); gl.enableVertexAttribArray(k); gl.vertexAttribIPointer(k, 4, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(k, 1) })
   gl.bindTexture(gl.TEXTURE_2D, bodies)
   const rows = Math.ceil(m / 1024), table = new Uint32Array(rows * 1024 * 3); table.set(now.bodies)
+  const hues = tints(kinds); for (let b = 1; b < m; b++) table[b * BODY + 1] = table[b * BODY + 1] & ~255 | hues[now.bodies[b * BODY]]; now.hues = hues
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32UI, 1024, rows, 0, gl.RGB_INTEGER, gl.UNSIGNED_INT, table)
   gl.bindTexture(gl.TEXTURE_2D, lamps); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, side, side, 0, gl.RED, gl.UNSIGNED_BYTE, Uint8Array.from(now.light))
@@ -293,6 +295,12 @@ function adopt({ all, one: told, rate, got }) {
   about(told)
   if (one) { one.was = one.at; one.at = middle(one.body) ?? one.at; one.way = one.way.map((v, k) => v + (k == 1 ? one.at[k] - one.was[k] : short(one.was[k], one.at[k]))); one.trail = [...one.trail.filter(t => t[0] > now.tick - 150), [now.tick, ...one.way]] }
   report()
+}
+/// A colour for each species, of 256 around the circle: near that of the one it came from, but not the same.
+function tints(kinds) {
+  const hues = new Uint8Array(kinds)
+  for (let k = 1; k < kinds; k++) { const from = now.kinds[k * KIND], by = k * .618034 % 1; hues[k] = from ? hues[from] + (30 + 60 * by) * (k & 1 ? 1 : -1) : 256 * by }
+  return hues
 }
 /// The middle of the square, a quarter of the sea wide, in which most is alive.
 function busiest() {
@@ -461,15 +469,13 @@ const word = (seed, ends) => { let h = seed * 2654435761 >>> 0; const pick = lis
 const kind = k => { const o = k * KIND, [parent, born, last, cells, most, seed] = now.kinds.subarray(o, o + KIND); return { k, parent, born, last, cells, most, seed } }
 const named = k => { const s = kind(k), a = word(kind(s.parent).seed, GENUS); return `${a[0].toUpperCase()}${a.slice(1)} ${word(s.seed, OWN)}` }
 
-/// The colour of a body on paper, as the shader has it.
+/// The colour of a species on paper, as the shader has it.
 const wheel = hue => `rgb(${[0, 1, 2].map(k => Math.round(255 * (within(.6 + .48 * Math.cos((hue / 128 - k * 2 / 3) * Math.PI), 0, 1) ** 1.8 + .015) ** (1 / 2.2)))})`
 let tree = [], drawn = -1e9, epoch = 0
 onresize = () => { if (now) { drawn = -1e9; report() } }
 function report() {
   const alive = () => { let n = 0; for (let k = 1; k < now.kinds.length / KIND; k++) if (now.kinds[k * KIND + 3] >= 50) n++; return n }
   const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT), origins = now.all[6]
-  // The colour of a species is that of any one of its bodies.
-  now.hue = new Map(); for (let b = 1; b < now.m; b++) if (now.bodies[b * BODY + 2]) now.hue.set(now.bodies[b * BODY], now.bodies[b * BODY + 1] & 255)
   $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies. ${number(now.all[7])} were born so far.`)
   share.forEach((b, k) => { b.textContent = number(does[k]) })
   // Every 256 ticks the sea counts its species and moves them up in the list, so what is drawn before that is over.
@@ -491,7 +497,7 @@ function grow() {
   g.lineCap = 'round'
   for (const s of tree) if (s.up) { g.strokeStyle = '#ffffff30'; g.lineWidth = 1; g.beginPath(); g.moveTo(x(s.born), line.get(s.up)); g.lineTo(x(s.born), line.get(s.k)); g.stroke() }
   for (const s of tree) {
-    g.strokeStyle = s.cells ? wheel(now.hue.get(s.k) ?? 0) : '#5d5f68'; g.lineWidth = within(Math.log2(s.most / 40) * 1.1, 1, 7); g.beginPath(); g.moveTo(x(s.born), line.get(s.k)); g.lineTo(x(s.cells ? now.tick : Math.max(s.last, s.born + 1)), line.get(s.k)); g.stroke()
+    g.strokeStyle = s.cells ? wheel(now.hues[s.k]) : '#5d5f68'; g.lineWidth = within(Math.log2(s.most / 40) * 1.1, 1, 7); g.beginPath(); g.moveTo(x(s.born), line.get(s.k)); g.lineTo(x(s.cells ? now.tick : Math.max(s.last, s.born + 1)), line.get(s.k)); g.stroke()
   }
   g.fillStyle = '#a3a5ad'; g.font = '13px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`tick ${number(start)}`, 0, tree.length * step + 16); g.textAlign = 'right'; g.fillText('now', w, tree.length * step + 16)
 }
@@ -522,7 +528,7 @@ function about(told) {
   $('life').textContent = `${grown < 1 ? `Young, ${Math.round(100 * grown)}% grown up` : 'Grown up'}, with ${number(cells)} cells. ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${children ? `${number(children)} of its children ${children > 1 ? 'live' : 'lives'}. ` : ''}${number(kind(k).cells)} cells of its species live.`
   $('types').replaceChildren(...does.map((n, k) => [n, k]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).flatMap(([n, k]) => [mark(k), el('span', { textContent: JOBS[k][1] }), el('b', { textContent: number(n) })]))
   const most = want.indexOf(Math.max(...want)), taught = learnt.map(Math.abs), best = taught.indexOf(Math.max(...taught))
-  $('mind').textContent = muscle > 0 ? `Goes for ${TASTES[most]}. ${one.trail.length > 1 && now.tick - one.trail[0][0] > 40 ? `In the last ${now.tick - one.trail[0][0]} ticks it got ${(Math.hypot(...one.way.map((v, k) => v - one.trail[0][k + 1]))).toFixed(1)} cell widths away. ` : ''}${taught[best] > .05 ? `It has learnt to ${learnt[best] > 0 ? 'like' : 'avoid'} ${TASTES[best]} more than it was born to.` : 'It has not learnt anything yet.'}` : 'It has no muscle, and goes where the water takes it.'
+  $('mind').textContent = muscle > 0 ? `${want[most] > 0 ? `Goes for ${TASTES[most]}` : 'Keeps away from everything'}. ${one.trail.length > 1 && now.tick - one.trail[0][0] > 40 ? `In the last ${now.tick - one.trail[0][0]} ticks it got ${(Math.hypot(...one.way.map((v, k) => v - one.trail[0][k + 1]))).toFixed(1)} cell widths away. ` : ''}${taught[best] > .05 ? `It has learnt to ${learnt[best] > 0 ? 'like' : 'avoid'} ${TASTES[best]} more than it was born to.` : 'It has not learnt anything yet.'}` : 'It has no muscle, and goes where the water takes it.'
 }
 
 // ---- Beginning

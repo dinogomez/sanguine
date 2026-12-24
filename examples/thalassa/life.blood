@@ -2,7 +2,7 @@
 ///
 ///  1. What is loose soaks up light, and so do leaves.
 ///     The more energy is in a particle, the larger it is.
-///  2. A gill takes hold of loose particles that touch it, a jaw of cells of other bodies that have the one colour it
+///  2. A gill takes hold of loose particles that touch it, a jaw of cells of other bodies that have the one scent it
 ///     can bite, but of nothing that is larger than itself, and the body gets the energy.
 ///  3. A body that is not complete makes what it got hold of its next cell, where its genes say. It starts as a small
 ///     copy of itself and grows.
@@ -354,7 +354,7 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
                     if far >= GRASP * GRASP { continue }
                     let its = large(o, held[names[j].to_u64()])
                     if o.tag < 512 { if its <= mine { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }; continue }
-                    if jaw && its <= mine && alike(g[TASTE], genes[o.body() * GENES + HUE]) { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }
+                    if jaw && its <= mine && alike(g[TASTE], genes[o.body() * GENES + SCENT]) { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }
                     let apart = std.num.min(0.5 * APART * (site.size + width(its)), BIN)
                     if far < apart * apart && far > 0.0001 { let l = far.sqrt(); push = push.add_scaled(off, (l - apart) / l * PUSH) }
                 }
@@ -447,11 +447,10 @@ fn Sea.shares(mut s: Sea) {
 
 /// Gills take loose particles and jaws the cells of strangers.
 fn Sea.eat(mut s: Sea, mut r: std.rand.Rng) {
-    // From one end of the list or from the other, or those at this end would always bite first.
-    let (back, many) = (r.below(2) == 1, s.flesh.len())
-    for m in 1..many {
-        let a = if back { many - m } else { m }
-        if s.bodies[a].id == 0 { continue }
+    // In an order that chance gives, or those at one end of the list would always bite first.
+    let order = [b for b in 1..s.bodies.len() if s.bodies[b].id != 0]
+    r.shuffle(mut order)
+    for a in order {
         for q in 0..s.flesh[a].touch.len() / 2 {
             let (i, j) = (s.flesh[a].touch[q * 2].to_u64() - 1, s.flesh[a].touch[q * 2 + 1].to_u64() - 1)
             let (c, o, l) = (s.cells[i], s.cells[j], s.bodies[a])
@@ -462,7 +461,7 @@ fn Sea.eat(mut s: Sea, mut r: std.rand.Rng) {
             if (whole && l.energy >= l.room) || l.energy >= 1 << 30 { continue }
             let (from, share, does) = (o.body(), 0u32, s.flesh[a].sites[c.site()].job.to_u64())
             // Somebody else may have got hold of it by now, or lost it.
-            if if from == 0 { does != GILL } else { does != JAW || !alike(s.genes[a * GENES + TASTE], s.genes[from * GENES + HUE]) } { continue }
+            if if from == 0 { does != GILL } else { does != JAW || !alike(s.genes[a * GENES + TASTE], s.genes[from * GENES + SCENT]) } { continue }
             if from == 0 {
                 if r.unit_f32() >= GRIP { continue }
             } else {
@@ -512,15 +511,16 @@ fn Sea.joins(mut s: Sea, b: u64, n: u64, j: u64) {
 @inline
 fn room(job: u64, held: u32) -> u32 { if job == FAT { STORE * held } else { held * 3 / 2 } }
 
-/// Particle j becomes the first cell to come of body b that has something to hold on to, if there is one, and if the
-/// body can pay for it and have so much left.
+/// Particle j becomes the first cell to come of body b that has something to hold on to and that the body can pay for
+/// and have so much left, if there is one.
 fn Sea.grows(mut s: Sea, b: u64, j: u64, spare: u32) -> bool {
     for n in 0..s.flesh[b].here.len() {
         if s.flesh[b].here[n] > 0 { continue }
         let held = n == 0 && s.bodies[b].cells == 0
         for k in s.flesh[b].first[n]..s.flesh[b].first[n + 1] { held = held || s.flesh[b].here[s.flesh[b].ties[k.to_u64()].to_u64()] > 0 }
         if !held { continue }
-        if s.bodies[b].energy + s.held[j] < build(s.flesh[b].sites[n].size) + spare { return false }
+        // What costs too much is left for later, or whoever grows up would lose all the cells that come after it.
+        if s.bodies[b].energy + s.held[j] < build(s.flesh[b].sites[n].size) + spare { continue }
         s.joins(b, n, j)
         return true
     }
@@ -554,10 +554,16 @@ fn Sea.loses(mut s: Sea, j: u64) {
     s.flesh[b].here[c.site()] = 0
     s.flesh[b].torn = true
     s.cells[j].tag = 0
-    // It takes its share of the momentum with it.
-    let rest = (s.bodies[b].bulk - s.held[j]).to_f32() / s.bodies[b].bulk.to_f32()
-    s.flesh[b].motion.push = s.flesh[b].motion.push.scale(rest)
-    s.flesh[b].motion.spin = s.flesh[b].motion.spin.scale(rest)
+    // It takes its own momentum with it, as the body was turned when it got that. A share of the whole would leave the
+    // rest spinning, if it was far out.
+    let (m, f, w) = (s.flesh[b].motion, c.site(), s.held[j].to_f32() / BUILD.to_f32())
+    if s.flesh[b].was.len() > 0 && s.flesh[b].now.len() == s.flesh[b].was.len() {
+        let (r, a) = (s.flesh[b].was[f], std.num.max(m.w.len(), 1.0e-6))
+        let turn = m.turn.then_after(sanguine.Quat.about(m.w.scale(1.0 / a), 0.0 - a))
+        let p = turn.rotate(m.v.add(m.w.cross(r)).add(r.sub(s.flesh[b].now[f])).scale(w))
+        s.flesh[b].motion.push = m.push.sub(p)
+        s.flesh[b].motion.spin = m.spin.sub(turn.rotate(r.sub(m.v)).cross(p)).sub(turn.rotate(m.w).scale(w * BALL))
+    }
     s.bodies[b].cells -= 1
     s.bodies[b].bulk -= s.held[j]
     if job == MUSCLE { s.bodies[b].muscle -= s.held[j] }
@@ -624,12 +630,23 @@ fn Sea.shape(mut s: Sea, b: u64) {
     s.flesh[b].was.clear()
 }
 
+/// Any way round, with the back up, which is where less depth is.
+fn upright(mut r: std.rand.Rng) -> sanguine.Quat {
+    sanguine.Quat.about(sanguine.vec3(0.0, 0.0, 1.0), r.range_f32(-3.0, 3.0)).then_after(sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), 3.1415927))
+}
+
 /// Bodies grow up, and those that have and are full of energy have a child.
 fn Sea.breed(mut s: Sea, mut r: std.rand.Rng) {
     for b in 1..s.bodies.len() {
         let l = s.bodies[b]
         if l.id == 0 || l.cells.to_u64() * 10 < s.flesh[b].sites.len() * 9 { continue }
-        if l.stage < STAGES { s.bodies[b].stage += 1; s.shape(b); continue }
+        if l.stage < STAGES {
+            s.bodies[b].stage += 1
+            s.shape(b)
+            // Without its trunk it may not be able to pay for the first cell of the new one.
+            if s.bodies[b].cells == 0 { s.ends(b) }
+            continue
+        }
         if l.cells < 2 || l.energy.to_f32() < (0.2 + 0.8 * share(s.genes[b * GENES + THRIFT])) * l.room.to_f32() { continue }
         let n = s.slot()
         for i in 0..GENES { s.genes[n * GENES + i] = s.genes[b * GENES + i] }
@@ -638,8 +655,9 @@ fn Sea.breed(mut s: Sea, mut r: std.rand.Rng) {
         s.bodies[n] = Body { id: s.number(), parent: l.id, line: l.line, born: s.tick.to_u32(), kind: l.kind, energy: l.energy / 2, aim: l.aim }
         s.bodies[b].energy -= l.energy / 2
         s.shape(n)
-        // It is made of those cells of its parent that are farthest out, and starts where they are.
-        let (left, middle, first) = (std.num.min(s.flesh[n].sites.len(), l.cells.to_u64() / 2), sanguine.Vec3 {}, s.flesh[b].motion.at)
+        // It is made of those cells of its parent that are farthest out, and starts where the farthest is. The middle of
+        // all is often the middle of its parent, which would throw it out.
+        let left = std.num.min(s.flesh[n].sites.len(), l.cells.to_u64() / 2)
         let given: Vec<u64> = []
         for k in 0..s.flesh[b].here.len() {
             let v = s.flesh[b].here[s.flesh[b].here.len() - 1 - k].to_u64()
@@ -647,13 +665,12 @@ fn Sea.breed(mut s: Sea, mut r: std.rand.Rng) {
             if v == 0 { continue }
             left -= 1
             given.push(v - 1)
-            middle = middle.add(way(first, s.cells[v - 1], s.space.unit()))
             s.loses(v - 1)
         }
         for v in given { s.grows(n, v, 0) }
         // By mistake its first cell can cost more than it has.
         if s.bodies[n].cells == 0 { s.ends(n); continue }
-        s.flesh[n].motion = Motion { at: first.moved(middle.scale(1.0 / given.len().to_f32()), s.space), turn: sanguine.Quat.about(sanguine.vec3(0.0, 0.0, 1.0), r.range_f32(-3.0, 3.0)) }
+        s.flesh[n].motion = Motion { at: s.cells[given[0]], turn: upright(mut r) }
         s.wishes(n)
         let k = l.kind.to_u64()
         if wrong && apart(s.genes[n * GENES..(n + 1) * GENES], s.firsts[k * GENES..(k + 1) * GENES]) > ALIKE { s.first(n, l.kind) }
@@ -692,7 +709,7 @@ pub fn Sea.plant(mut s: Sea, g: [u8], at: u64, mut r: std.rand.Rng) -> u64 requi
     s.tally.heat += s.bodies[b].energy.to_u64()
     s.bodies[b].energy = s.bodies[b].room / 2
     s.tally.sun += s.bodies[b].energy.to_u64()
-    s.flesh[b].motion = Motion { at: s.near[at], turn: sanguine.Quat.about(sanguine.vec3(0.0, 0.0, 1.0), r.range_f32(-3.0, 3.0)) }
+    s.flesh[b].motion = Motion { at: s.near[at], turn: upright(mut r) }
     s.wishes(b)
     s.first(b, 0)
     b
@@ -715,7 +732,7 @@ fn Sea.taught(mut s: Sea, b: u64, k: u64, got: f32, speed: f32) {
 
 /// What body o is to body b.
 fn Sea.what(s: Sea, b: u64, o: u64) -> u64 {
-    if alike(s.genes[b * GENES + HUE], s.genes[o * GENES + HUE]) { KIN } else if s.bodies[o].bulk < s.bodies[b].bulk { SMALL } else { LARGE }
+    if alike(s.genes[b * GENES + SCENT], s.genes[o * GENES + SCENT]) { KIN } else if s.bodies[o].bulk < s.bodies[b].bulk { SMALL } else { LARGE }
 }
 
 /// Bodies look around and make up their minds where to go, each in every fourth tick.

@@ -33,7 +33,8 @@ pub fn print(sea: u64) -> u64 { std.hot.with_box<thalassa.Sea, u64>(sea) { s => 
 ///  - for each particle, always in the same order, 4 numbers: x and y in 16 bits each, a 65536th of the side of the sea
 ///    each; z the same, then how wide it is in hundredths (8 bits), and what it does (3); whose it is, as in `Cell`; and
 ///    for cells which way out is, 127 times x, y and z, and the shade of its part, one byte each;
-///  - for each body 3: its kind; its colour, how full it is and how hard it swims, one byte each; and its cells;
+///  - for each body 3: its kind; a byte in which the page puts its colour, one for how full it is, one for how hard it
+///    swims; and its cells;
 ///  - for each region of the surface its light, up to 255;
 ///  - for each kind 6: the one it came from, when it began, when it was last seen, how many cells it has now and had at
 ///    most, and a number to know it by, made of the genes of its first;
@@ -68,7 +69,7 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
         for b in 0..m {
             let l = s.bodies[b]
             let full = if l.room > 0 { (l.energy.to_f32() / l.room.to_f32()).min(1.0) } else { 0.0 }
-            for v in [l.kind, s.genes[b * thalassa.GENES + thalassa.HUE].to_u32() | (full * 255.0).to_u32() << 8 | (l.urge * 255.0).to_u32() << 16, l.cells] { out[at] = v; at += 1 }
+            for v in [l.kind, (full * 255.0).to_u32() << 8 | (l.urge * 255.0).to_u32() << 16, l.cells] { out[at] = v; at += 1 }
         }
         for i in 0..side * side { out[at + i] = (s.light[i] * 255.0).to_u32() }
         at += side * side

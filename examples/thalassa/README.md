@@ -1,6 +1,6 @@
 # Thalassa
 
-A sea of 96,000 particles, no two of the same size. Most are dust. Some are cells of bodies that grow, swim, feed, bite,
+A sea of 96,000 particles of thousands of sizes. Most are dust. Some are cells of bodies that grow, swim, feed, bite,
 learn, breed and die. What they look like, which organs they have and how many species there are is nowhere written down.
 
 ```bash
@@ -17,7 +17,7 @@ side comes in on the other.
 
 1. **Light.** Loose particles soak it up, and so do leaves. The more energy is in a particle, the larger it is.
 2. **Food.** A gill takes hold of loose particles that touch it. A jaw takes hold of cells of other bodies, if they have
-   the one colour that fits it. Neither can take hold of anything larger than itself.
+   the one scent that fits it. Neither can take hold of anything larger than itself.
 3. **Growth.** What a body has caught becomes its next cell, where its genes say. It starts as a small copy of itself.
 4. **Birth.** A body that is grown up and full of energy splits off a small one with a copy of its genes, often with
    mistakes.
@@ -43,7 +43,6 @@ new ones only while there is little life.
 
 A kind is a branch of the tree: everybody whose genes are close to those of its first. No rule reads it.
 
-
 ## What is put in, and what is not
 
 Put in: the eight jobs, the way genes are read, so that limbs come in pairs, rings and chains, and the numbers in the rules.
@@ -55,9 +54,8 @@ Not put in: which jobs go together, any body, any way to swim, plants, hunters, 
 ## What the tests hold it to
 
 `blood test examples/thalassa/life_tests.blood`. The same sea comes out on one thread and on four, and after a save. Energy
-and matter add up at every tick. The fast paths agree with slow, obvious ones on random input. A wave along a tail takes a
-body forward, and one that swings as one piece goes nowhere. Files that are no sea are refused, whatever is in them.
-
+and matter add up. The fast paths agree with slow, obvious ones on random input. A wave along a tail takes a
+body far, and a tail of one stiff piece does not. Files that are no sea are refused, whatever is in them.
 
 ## Where it comes from
 

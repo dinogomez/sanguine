@@ -51,9 +51,9 @@ pub const TINGE: u64 = 23
 pub const GRAIN: u64 = 24
 pub const ROW: u64 = 25
 
-/// The genes of the body as a whole. Its colour, by which others know it: it goes round in a circle, and whoever has
-/// about the same is of its own kind. And the colour that its jaws can bite.
-pub const HUE: u64 = 200
+/// The genes of the body as a whole. Its scent, by which others know it: it goes round in a circle, and whoever has
+/// about the same is of its own kind. And the scent that its jaws can bite.
+pub const SCENT: u64 = 200
 pub const TASTE: u64 = 201
 /// How large it gets, and how large it is born.
 pub const SIZE: u64 = 202
@@ -124,19 +124,22 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
             let b = 1 + r.below(PARTS - 1)
             if g[b * ROW + IS] < 128 { for k in 1..ROW { g[b * ROW + k] = byte(mut r) }; g[b * ROW + IS] = 255 }
         } else {
-            let i = if r.below(4) > 0 { a * ROW + 1 + r.below(ROW - 1) } else { HUE + r.below(GENES - HUE) }
+            let i = if r.below(4) > 0 { a * ROW + 1 + r.below(ROW - 1) } else { SCENT + r.below(GENES - SCENT) }
             // Some genes go round in a circle.
-            let round = i == HUE || i == TASTE || (i < HUE && (i % ROW == PHASE || i % ROW == ROUND))
+            let round = i == SCENT || i == TASTE || (i < SCENT && (i % ROW == PHASE || i % ROW == ROUND))
             g[i] = if r.below(8) == 0 { byte(mut r) } else {
-                let v = g[i].to_f32() + r.normal_f32() * 20.0
+                // Half a step more, as what follows rounds down.
+                let v = g[i].to_f32() + r.normal_f32() * 20.0 + 0.5
                 if round { ((v + 1024.0).max(0.0).to_u32() & 255).to_u8() } else { v.clamp(0.0, 255.0).to_u8() }
             }
         }
     }
+    // A line that never made a mistake again could not come back from that either.
+    if any { g[ERR] = std.num.max(g[ERR], 4) }
     any
 }
 
-/// Whether two colours are close enough for one kind.
+/// Whether two scents are close enough for one kind.
 @inline
 pub fn alike(a: u8, b: u8) -> bool { let way = a.wrapping_sub(b); std.num.min(way, 0u8.wrapping_sub(way)) < 24 }
 
@@ -154,6 +157,6 @@ pub fn apart(a: [u8], b: [u8]) -> f32 requires a.len == GENES && b.len == GENES 
         if x != y { sum += (ROW - 1).to_u32() * 255; continue }
         for k in 1..ROW { sum += more(a[p * ROW + k], b[p * ROW + k]) }
     }
-    for k in HUE..ERR { let d = more(a[k], b[k]); sum += if k <= TASTE { 2 * std.num.min(d, 256 - d) } else { d }; n += 1 }
+    for k in SCENT..ERR { let d = more(a[k], b[k]); sum += if k <= TASTE { 2 * std.num.min(d, 256 - d) } else { d }; n += 1 }
     (sum.to_f32() / (255.0 * n.to_f32())).min(1.0)
 }
