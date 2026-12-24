@@ -138,7 +138,7 @@ or a goal.
 and matter add up. The fast paths agree with slow, obvious ones on random input. A wave along a tail takes a
 body far, and a tail of one stiff piece does not. Files that are no sea are refused, whatever is in them,
 and so are those that would take far longer to open than their size lets one expect.
-Sixty-six mistakes were planted in copies, one at a time, and for each of them a test fails.
+227 mistakes were planted in copies, one at a time, and for each of them a test fails.
 
 ## Where it comes from
 
