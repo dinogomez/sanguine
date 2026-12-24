@@ -2,7 +2,7 @@
 namespace thalassa
 
 /// Goes up when anything in `Sea` changes.
-priv const VERSION: u64 = 2
+priv const VERSION: u64 = 3
 
 pub fn Sea.save(s: Sea) -> Vec<u8> {
     let t = s.clone()
@@ -50,19 +50,22 @@ pub fn Sea.sound(s: Sea) -> bool {
     for v in s.smell { if v.len() != regions { return false }; for x in v { if !(x >= 0.0 && x < 1.0e6) { return false } } }
     let ok = true
     for x in s.light { ok = ok && x >= 0.0 && x <= 1.0 }
-    let (cells, named) = ([0u32 for _ in 0..m], [false for _ in 0..n])
+    // The time a tick takes grows with the square of how many are in one place, so there is a limit; 16 is much in a sea.
+    let (cells, named, full) = ([0u32 for _ in 0..m], [false for _ in 0..n], [0u32 for _ in 0..p.bins()])
     for i in 0..n {
         let (c, a, name) = (s.cells[i], s.axes[i], s.names[i].to_u64())
         if c.z > p.deep().cast_unsigned() || c.body() >= m || name >= n || named[name] || s.held[i] > BUILD { return false }
         named[name] = true
-        cells[c.body()] += 1
-        ok = ok && (a.x * a.x + a.y * a.y + a.z * a.z - 1.0).abs() < 0.01 && a.stiff >= 0.0 && a.stiff <= 1.0 && a.bend.abs() < 0.7
+        // What is loose only remembers what it was, below 8.
+        if c.tag >= 8 { cells[c.body()] += 1 }
+        full[p.bin(c)] += 1
+        ok = ok && full[p.bin(c)] <= 100 && (a.x * a.x + a.y * a.y + a.z * a.z - 1.0).abs() < 0.01 && a.stiff >= 0.0 && a.stiff <= 1.0 && a.bend.abs() < 0.7
     }
     let spare = [false for _ in 0..m]
     for f in s.free { let b = f.to_u64(); if b == 0 || b >= m || spare[b] || s.bodies[b].id != 0 { return false }; spare[b] = true }
     for b in 0..m {
         let l = s.bodies[b]
-        ok = ok && (b == 0 || l.cells == cells[b]) && (b == 0 || (l.id == 0) == (l.cells == 0)) && l.kind.to_u64() < k && l.energy < 1 << 28 && l.room < 1 << 28 && l.lit < 1 << 28
+        ok = ok && l.cells == cells[b] && l.cells < 1 << 18 && (l.id == 0) == (l.cells == 0) && (l.id != 0 || l.energy == 0) && (b > 0 || l.id == 0) && l.kind.to_u64() < k && l.energy < 1 << 28 && l.room < 1 << 28 && l.lit < 1 << 28
         ok = ok && l.at.z <= p.deep().cast_unsigned() && l.head.len() < 1.01 && l.effort >= 0.0 && l.effort <= 1.0 && l.open >= 0.0 && l.muscle >= 0.0 && l.nose >= 0.0 && l.open + l.muscle + l.nose < 1.0e7
         ok = ok && s.drive[b].len() < 0.51 && s.adrift[b] >= 0.0 && s.adrift[b] <= 1.0
     }
@@ -72,6 +75,6 @@ pub fn Sea.sound(s: Sea) -> bool {
     for i in 0..k { ok = ok && (s.kinds[i].parent.to_u64() < i || i == 0 && s.kinds[i].parent == 0) }
     let t = s.tally
     for v in [t.sun, t.heat, t.born, t.grown, t.died, t.starved, t.stung] { ok = ok && v < 1 << 62 }
-    for v in s.eaten { ok = ok && v < 1 << 62 }
+    for v in s.eaten { ok = ok && v < 1 << 59 }
     ok
 }

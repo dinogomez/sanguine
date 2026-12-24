@@ -18,12 +18,14 @@ fn run(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } f
     let (from, bits) = (1u64, 6u32)
     if args.len > 1 && args[1].starts_with("bits=") { bits = (args[1][5..].parse_u64() ?? 0).to_u32(); from = 2 }
     let good = args.len > from && bits > 4 && bits < 9
+    let file = args.len > 0 && (args[0].ends_with(".sea") || args[0].ends_with(".rough"))
+    good = good && (file || (args[0].parse_u64() ?? 0) > 0)
     if args.len > from { for a in args[from..] { good = good && (a == "+" || a.ends_with(".sea") || a.ends_with(".rough") || a.ends_with(".csv") || (a.parse_u64() ?? 0) > 0) } }
     if !good {
         std.sys.Stdio.eprintln("use: thalassa SEED|FILE.sea [bits=7] TICKS|+|FILE.sea|FILE.rough|FILE.csv..")
         return 2
     }
-    let s = if args[0].ends_with(".sea") || args[0].ends_with(".rough") { open(std.sys.Fs.read(args[0])?)? } else { sea(args[0].parse_u64() ?? 1, Space { bits: bits, tall: 4 }, 20000 << (2 * (bits.to_u64() - 6))) }
+    let s = if file { open(std.sys.Fs.read(args[0])?)? } else { sea(args[0].parse_u64() ?? 0, Space { bits: bits, tall: 4 }, 5000 << (2 * (bits.to_u64() - 5))) }
     for a in args[from..] {
         if a == "+" { s.plant(100); continue }
         if a.ends_with(".sea") { std.sys.Fs.write_atomic(a, s.save())?; continue }
@@ -55,7 +57,7 @@ fn Sea.line(s: Sea) -> str {
     // How much of everything gets done, in cells that do nothing else.
     let work = [0u64; 8]
     for c in s.cells { if c.tag >= 8 { for k in 0u64..8 { work[k] += s.able[c.row() * 8 + k].to_u64() } } }
-    "${m.tick} cells ${m.cells} bodies ${m.bodies} kinds ${m.kinds} largest ${m.big} mixed ${m.mixed} | leaf ${work[0] / 255} root ${work[1] / 255} mouth ${work[2] / 255} muscle ${work[3] / 255} shell ${work[4] / 255} spine ${work[5] / 255} nose ${work[6] / 255} fat ${work[7] / 255} | in8 ${s.within(8)} in30 ${s.within(30)} sun ${a.sun / std.num.max(s.tick, 1)} | born ${a.born} grown ${a.grown} died ${a.died} starved ${a.starved} stung ${a.stung} caught ${s.caught()} rotten ${s.eaten[REMAINS] / BUILD.to_u64()}"
+    "${m.tick} cells ${m.cells} bodies ${m.bodies} kinds ${m.kinds} of ${s.origins()} origins largest ${m.big} mixed ${m.mixed} | leaf ${work[0] / 255} root ${work[1] / 255} mouth ${work[2] / 255} muscle ${work[3] / 255} shell ${work[4] / 255} spine ${work[5] / 255} nose ${work[6] / 255} fat ${work[7] / 255} | in8 ${s.within(8)} in30 ${s.within(30)} sun ${a.sun / std.num.max(s.tick, 1)} | born ${a.born} grown ${a.grown} died ${a.died} starved ${a.starved} stung ${a.stung} caught ${s.caught()} rotten ${s.eaten[REMAINS] / BUILD.to_u64()}"
 }
 
 /// How many cells' worth of energy was bitten off others.

@@ -36,7 +36,8 @@ fn slow(s: thalassa.Sea, i: u64, j: u64) -> (sanguine.Vec3, sanguine.Vec3) {
     let bond = s.bonds[a.row() * 16 + b.kind() + if (a.tag >> 3) == (b.tag >> 3) { 0 } else { 8 }].to_f32()
     let pull = if r < 1.0 { r - 1.0 } else { 0.45 * (bond / 32.0 - 1.0) * (r - 1.0) * std.num.max(1.6 - r, 0.0) }
     let (up, its) = (sanguine.vec3(p.x, p.y, p.z), sanguine.vec3(q.x, q.y, q.z))
-    // The energy of two that lie crooked is near^2 (a^2 + b^2) / 2: what pushes and turns is how it falls.
+    // The energy of two that lie crooked is near^2 (a^2 + b^2) / 2, and what pushes and turns is how it falls, but for
+    // two things: the push leaves out that a bend counts for more farther away, and a quarter on top turns both alike.
     let (m, n) = (u.dot(up), u.dot(its))
     let (x, y, near) = (m - r * p.bend / 2.0, n + r * q.bend / 2.0, std.num.max(1.0 - r * r / 4.0, 0.0))
     let k = near * near * p.stiff * q.stiff * 0.4
@@ -45,13 +46,26 @@ fn slow(s: thalassa.Sea, i: u64, j: u64) -> (sanguine.Vec3, sanguine.Vec3) {
     (push, u.scale(0.0 - k * x).add_scaled(its, k * 0.25))
 }
 
+test "water that goes round and round leaves loose particles spread as they were" {
+    let s = thalassa.sea(4, thalassa.Space { bits: 5, tall: 4 }, 5000)
+    for t in 0u64..600 {
+        thalassa.sort(mut s.cells, mut s.axes, mut s.held, mut s.names, mut s.bins, s.space)
+        thalassa.shove_alone(mut s.cells, mut s.axes, mut s.parts, s.bins, s.bonds, s.able, s.drive, s.adrift, s.space, 1, t)
+    }
+    // Among 64 columns chance alone leaves a spread as wide as the root of what is in one.
+    let (many, sum) = ([0i32; 64], 0i32)
+    for c in s.cells { many[(c.x >> 29 | c.y >> 29 << 3).to_u64()] += 1 }
+    for n in many { sum += (n - 78) * (n - 78) }
+    assert sum / 64 < 2 * 78
+}
+
 test "who is near and what that does is what a look at every pair finds" {
     for seed in 1u64..4 {
         let s = crowd(seed)
         let was = s.cells.clone()
         let axes = s.axes.clone()
         thalassa.shove_alone(mut s.cells, mut s.axes, mut s.parts, s.bins, s.bonds, s.able, s.drive, s.adrift, s.space, seed, 1)
-        // The first small step is worked out again from where they were; what `shove` leaves behind is the last.
+        // Back to where they were, but with parts that have been used before, so whatever is not cleared shows.
         s.cells = was
         s.axes = axes
         let at = thalassa.places(s.cells, mut s.parts)

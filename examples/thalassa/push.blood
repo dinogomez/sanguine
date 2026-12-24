@@ -133,7 +133,9 @@ fn Part.list(mut p: Part, cells: [Cell], at: Places, bins: [u32], bonds: [u32], 
         let c = cells[i]
         let (row, crowd) = (c.row() * 8, 0u32)
         let holds = bonds[row * 2..row * 2 + 16]
-        p.flow.push(current(c, space, tick).scale(adrift[c.body()]))
+        // The water as it is half way, or all that drifts would gather between the eddies.
+        let half = c.moved(current(c, space, tick).scale(0.5 * adrift[c.body()]), space)
+        p.flow.push(current(half, space, tick).scale(adrift[c.body()]))
         // What is loose is in nobody's way.
         if c.tag < 8 { p.first.push(p.near.len().to_u32()); p.crowd.push(0); continue }
         let (grabs, bites) = (able[row + ROOT] > 0, able[row + MOUTH] > 0)

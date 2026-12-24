@@ -57,7 +57,7 @@ form button { border-radius: 8px 0 0 8px }
   <section id="one" hidden><h2 id="name"></h2><p class="small" id="life"></p><div id="types" class="rows"></div><p class="small gap" id="mind"></p></section>
   <section><h2>Branches of life</h2><p class="small" id="kinds"></p><canvas class="chart" id="tree" role="img" aria-label="Tree of the species: each line is one, from when it began to when it died out"></canvas>
     <p class="small gap">Each line is a species, thicker the more cells it had, in the colour of its bodies. Grey ones died out. Click one to visit it.</p></section>
-  <section><h2>What cells do</h2><canvas class="chart" id="did" role="img" aria-label="Living cells over time by what they do best"></canvas><div class="rows" id="key"></div></section>
+  <section><h2>What cells do</h2><canvas class="chart" id="did" role="img" aria-label="Living cells over time by how they share their work"></canvas><div class="rows" id="key"></div></section>
   <section><h2>How it works</h2>
     <p class="small gap">Dust drifts in the dark. A body is up to eight types of cell, and its genes say how good each type is at eight jobs, how hard it pulls on every other type, and which types it calls for when it grows. Nothing says what a body looks like. Its shape, its layers and its organs are what comes of cells pulling, sorting and folding.</p>
     <p class="small gap">Leaves catch light of the body's own colour, roots take in the dust, mouths bite the colour that their jaws fit. Every cell costs energy, and who runs out falls apart. What one is born to like and shun changes with each meal and each wound.</p>
@@ -79,15 +79,20 @@ form button { border-radius: 8px 0 0 8px }
 </script>
 <script>
 // Numbers that `look` and `one` in window.blood write.
-const HEAD = 8, CELL = 3, BODY = 4, KIND = 5, MOMENT = 14, ONE = 44
+const HEAD = 8, CELL = 3, BODY = 4, KIND = 6, MOMENT = 14
 // Below the panel nothing is hidden: the middle of the picture is the middle of what the panel leaves free.
 const PANEL = 350
 
 // The sea runs in here, away from the page, so that neither has to wait for the other.
 function work() {
   let e, sea = 0n, box = 0, room = 0, told = 0, rate = 0, due = 0, last = 0, shown = true, stale = true, one = null, era = 0
-  // Who is asked about, by place and number, and then what sea_one says.
-  const about = () => { if (one && !e.sea_one(sea, ...one, told, 44)) one = null; return one && [...one, ...new Float64Array(e.memory.buffer, told, 44)] }
+  // Who is asked about, by place and number, and then what sea_one says; without that, once, if they have died. Places
+  // are used again, so whoever was there at first is held on to by their number.
+  const about = () => {
+    if (!one) return null
+    if (!e.sea_one(sea, ...one, told, 44)) { const who = one; one = null; return who }
+    const v = new Float64Array(e.memory.buffer, told, 44); one[1] = v[0]; return [...one, ...v]
+  }
   const look = () => {
     let size = e.sea_look(sea, box, room)
     if (size > room) { room = size + (size >> 2); box = e.blood_alloc(room * 4, 16) >>> 0; size = e.sea_look(sea, box, room) }
@@ -149,7 +154,7 @@ function build() {
 float seen(vec3 p) { float far = distance(p, eye); return (1. - smoothstep(side * .36, side * .5, length(p.xz))) * exp(-max(0., far - focus * 1.1) / (30. + focus * .8)); }`
   cells = program(`${SEA}
 layout(location=0) in uvec3 now; layout(location=1) in uvec3 was;
-uniform usampler2D bodies; uniform sampler2D lamps; uniform ivec3 mid; uniform vec3 paint[8]; uniform float time, deep; uniform int hero, chosen, jobs; uniform float eased;
+uniform usampler2D bodies; uniform sampler2D lamps; uniform ivec3 mid; uniform vec3 paint[8]; uniform float time; uniform int hero, jobs;
 flat out vec3 colour, at; flat out float r, soft, glow; out vec2 uv;
 const float SHIFT[8] = float[](0., .75, -.75, 1.5, -1.5, 2.3, -2.3, 3.1), SHADE[8] = float[](1., .8, 1.1, .9, .75, 1.1, .9, 1.);
 void main() {
@@ -172,7 +177,7 @@ void main() {
     // Every body is a little lighter or darker than the next, so that one can be told from another of its kind.
     colour *= .72 + .56 * fract(float(body) * .618034);
     colour *= (.55 + .35 * full_ + .45 * lamp.r) * (1. - .4 * clamp(crowd / 14., 0., 1.));
-    bool other = hero > 0 ? body != hero : chosen >= 0 && int(b.z) != chosen;
+    bool other = hero > 0 && body != hero;
     if (other) colour = mix(colour, vec3(dot(colour, vec3(.33))), .25) * .42; else if (hero > 0) { colour *= 1.2; glow = .06; }
     // Nobody stands in the way of who is followed.
     if (other && hero > 0) r *= smoothstep(.62, .85, far / focus);
@@ -195,11 +200,11 @@ void main() {
   o = soft > .5 ? vec4(colour * (.5 + .5 * h), 0.) : vec4(shine, 1.);
 }`)
   // Specks that are always around the eye, also where the sea has ended: they show how the eye moves, and how far it is.
-  snow = program(`${SEA} uniform ivec3 mid; uniform float deep; uniform float T; out float c;
+  snow = program(`${SEA} uniform ivec3 mid; uniform float T; out float c;
 vec3 chance(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return vec3(v >> 8u) / 16777216.; }
 void main() {
-  float box = side * 1.5; vec3 m = vec3(mid.x, -mid.z, mid.y) * side / 65536., p = chance(uvec3(gl_VertexID, 7, 77)) * side; p = mod(p * 1.5 - m + T * vec3(.12, .05, .07) + box * .5, box) - box * .5;
-  float far = distance(p, eye); gl_Position = cam * vec4(p, 1.); gl_PointSize = 1.5; c = .11 * smoothstep(box * .62, box * .2, far) * smoothstep(2., 12., far);
+  float box = side; vec3 m = vec3(mid.x, -mid.z, mid.y) * side / 65536., p = chance(uvec3(gl_VertexID, 7, 77)) * side; p = mod(p - m + T * vec3(.12, .05, .07) + box * .5, box) - box * .5;
+  float far = distance(p, eye); gl_Position = cam * vec4(p, 1.); gl_PointSize = 1.5; c = .11 * smoothstep(box * .93, box * .3, far) * smoothstep(2., 12., far);
 }`, `in float c; out vec4 o; void main() { o = vec4(vec3(.7, .85, 1.) * c, 0.); }`)
   // Glows are faint, so they need finer steps than a screen has. Nearly every card can do that.
   fine = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float') ? gl.RGBA16F : gl.RGBA8
@@ -244,7 +249,7 @@ const use = ({ p, set }, ...all) => { gl.useProgram(p); for (const more of all) 
 // When it was taken in, and how long the way there from the one before is made to take. How many seas there have been:
 // a look at an old one may still be on its way.
 const clock = () => window.CLOCK ?? performance.now()
-let now = null, next = null, came = 0, every = 300, asked = 0, era = 1, one = null, chosen = null
+let now = null, next = null, came = 0, every = 300, asked = 0, era = 1, one = null
 const camera = { yaw: .5, pitch: .5, far: 1, at: [0, 0, 0] }, aim = { yaw: .5, pitch: .5, far: 1, at: [0, 0, 0] }
 // A camera that films the page sets MOMENT (0 to 1 between two looks) and CLOCK (milliseconds) itself.
 const moment = () => window.MOMENT ?? Math.min(1, (clock() - came) / every)
@@ -269,8 +274,9 @@ function adopt({ all, one: told, rate, got }) {
   gl.bindTexture(gl.TEXTURE_2D, lamps); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, side, side, 0, gl.RED, gl.UNSIGNED_BYTE, Uint8Array.from(now.light, v => v & 255))
   if (first) { aim.at = busiest(); camera.at = [...aim.at]; aim.far = home(); camera.far = aim.far * 1.3 }
+  about(told)
   if (one) { one.was = one.at; one.at = middle(one.body) ?? one.at }
-  about(told); report()
+  report()
 }
 /// The middle of the square, a quarter of the sea wide, in which most is alive.
 function busiest() {
@@ -323,11 +329,11 @@ function frame(time) {
   if (time - judged > 2500) { if (slowness > 45 && sharp > .5 && !window.CLOCK) sharp *= .75; judged = time }
   if (targets?.[0].w != w || targets[0].h != h) { targets?.forEach(t => t.drop()); targets = [target(w, h, fine, gl.LINEAR, true), target(w / 4, h / 4, fine, gl.LINEAR), target(w / 4, h / 4, fine, gl.LINEAR)] }
   const [scene, small, other] = targets, { cam, eye, right, up, f, range } = lens(), units = 65536 / now.side
-  const mid = [0, 2, 1].map(k => Math.round(camera.at[k] * units)), all = { cam, eye, right, up, side: now.side, deep: 32, pixel: 2 / (f * h), focus: camera.far, mid: [mid[0] & 0xffff, mid[1] & 0xffff, mid[2]], time: moment(), paint: PAINT, bodies: 0, lamps: 1, hero: one?.body ?? 0, jobs: +jobs, chosen: chosen ? row(chosen) : -1, T: calm ? 0 : clock() / 1000, size: [w, h], range }
+  const mid = [0, 2, 1].map(k => Math.round(camera.at[k] * units)), all = { cam, eye, right, up, side: now.side, pixel: 2 / (f * h), focus: camera.far, mid: [mid[0] & 0xffff, mid[1] & 0xffff, mid[2]], time: moment(), paint: PAINT, bodies: 0, lamps: 1, hero: one?.body ?? 0, jobs: +jobs, T: calm ? 0 : clock() / 1000, size: [w, h], range }
   const bind = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t) }, into = t => { gl.bindFramebuffer(gl.FRAMEBUFFER, t && t.f); gl.viewport(0, 0, t ? t.w : w, t ? t.h : h) }
   into(scene); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
   bind(1, lamps); bind(0, bodies); gl.bindVertexArray(vao); use(cells, all); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, now.n)
-  use(snow, all); gl.depthMask(false); gl.drawArrays(gl.POINTS, 0, 3000)
+  use(snow, all); gl.depthMask(false); gl.drawArrays(gl.POINTS, 0, 900)
   gl.disable(gl.DEPTH_TEST)
   const pass = (from, to, step_) => { bind(0, from.t); into(to); use(blur, { from: 0, step_ }); gl.drawArrays(gl.TRIANGLES, 0, 3) }
   pass(scene, small, [2 / w, 2 / h]); pass(small, other, [1.6 / small.w, 0]); pass(other, small, [0, 1.6 / small.h]); pass(small, other, [3 / small.w, 0]); pass(other, small, [0, 3 / small.h])
@@ -349,7 +355,7 @@ canvas.onpointermove = e => {
   const gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, old = fingers.size == 2 ? gap() : 0
   const dx = e.clientX - was[0], dy = e.clientY - was[1]
   fingers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy); touched = performance.now()
-  if (fingers.size == 2) { closer(gap() / Math.max(old, 1)); along(dx / 2, dy / 2) }
+  if (fingers.size == 2) { closer(gap() / Math.max(old, 1)); if (!one) along(dx / 2, dy / 2) }
   else if (e.shiftKey || e.buttons & 6) along(dx, dy)
   else { aim.yaw -= dx * .006; aim.pitch = within(aim.pitch + dy * .006, -1.5, 1.5) }
 }
@@ -362,7 +368,8 @@ canvas.onpointerup = canvas.onpointercancel = e => {
   for (let i = 0; i < now.n; i++) {
     const body = now.cells[i * CELL + 2] >>> 7; if (!body) continue
     const p = place(i), x = short(camera.at[0], p[0]), y = camera.at[1] - p[1], z = short(camera.at[2], p[2]), at = k => cam[k] * x + cam[4 + k] * y + cam[8 + k] * z + cam[12 + k], w = at(3)
-    if (w < 1) continue
+    // Who stands between the eye and whoever is followed is not drawn.
+    if (w < (one?.body > 0 && body != one.body ? camera.far * .7 : 1)) continue
     const d = Math.hypot((at(0) / w + 1) / 2 * innerWidth - e.clientX, (1 - at(1) / w) / 2 * innerHeight - e.clientY), size = innerHeight / w
     if (d < Math.max(size, 14) && w + d * .2 < least) { least = w + d * .2; best = body }
   }
@@ -372,12 +379,12 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); closer(Math.exp(-wit
 
 function follow(body) {
   const at = middle(body); if (!at) return
-  chosen = null; one = { body, at, was: at }
+  one = { body, at, was: at }
   camera.off = camera.at.map((v, k) => k == 1 ? v - at[k] : short(at[k], v))
   aim.far = within(at.far * 4.2 + 6, 10, 90)
   tell({ follow: [body, 0] })
 }
-function leave() { if (one) aim.far = Math.max(aim.far, 40); one = chosen = null; $('one').hidden = true; tell({ follow: null }) }
+function leave() { if (one) aim.far = Math.max(aim.far, 40); one = null; $('one').hidden = true; tell({ follow: null }) }
 
 /// The bodies as they are: how many cells of each type each has.
 function count() {
@@ -391,11 +398,12 @@ const jobsOf = (body, type) => { const v = now.bodies[body * BODY + (type >> 2)]
 /// One worth watching: large, and with cells that do different things. Not the same one again.
 const met = new Set()
 function worth(kind = -1) {
-  const types = count(); let best = 0, most = 0
+  const types = count(); let best = 0, most = kind < 0 ? 0 : -1
   for (let b = 1; b < now.m; b++) {
     if (met.has(b) || kind >= 0 && now.bodies[b * BODY + 2] != kind) continue
     let n = 0, some = 0, does = 0
     for (let t = 0; t < 8; t++) { const c = types[b * 8 + t]; n += c; if (c > 1) { some++; does |= 1 << job(b, t) } }
+    if (!n) continue
     let jobs = 0; for (let d = does; d; d &= d - 1) jobs++
     const good = Math.min(n, 250) ** .6 * (some + 2 * jobs + (does & 8 ? 4 : 0))
     if (good > most) { most = good; best = b }
@@ -411,13 +419,13 @@ const RATES = { pause: 0, slow: 3, fast: 12, full: 1000 }
 let speed = 'fast', earlier = 'fast'
 function go(name) { if (name != 'pause') earlier = name; speed = name; asked = performance.now(); tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
 for (const k in RATES) $(k).onclick = () => go(k)
-const fresh = () => { leave(); met.clear(); now = next = null; era++; $('age').textContent = 'A new sea' }
+const fresh = () => { leave(); met.clear(); now = next = null; era++; drawn = -1e9; $('age').textContent = 'A new sea' }
 // One from nothing is narrower, so that time goes faster in it.
 $('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').value = seed; fresh(); tell({ seed: [seed, 6] }); go('full') }
 $('old').onclick = () => { fresh(); tell({ ark: evolved }); go(earlier) }
 onkeydown = e => {
   if (e.target.tagName == 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
-  const turn = { ArrowLeft: [-.15, 0], ArrowRight: [.15, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1] }[e.key]
+  const turn = !e.target.closest?.('#panel') && { ArrowLeft: [-.15, 0], ArrowRight: [.15, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1] }[e.key]
   if (turn) { aim.yaw += turn[0]; aim.pitch = within(aim.pitch + turn[1], -1.5, 1.5); touched = performance.now() }
   else if (e.key == '+' || e.key == '=') closer(1.2)
   else if (e.key == '-') closer(1 / 1.2)
@@ -435,27 +443,28 @@ const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.cr
 const mark = (k, text = JOBS[k][0]) => { const s = el('span', { className: 'mark', textContent: text }); s.style.setProperty('--of', JOBS[k][2]); return s }
 const share = JOBS.map(([name, use], k) => { const b = el('b'); $('key').append(mark(k), el('span', { textContent: use }), b); return b })
 
-// A species is known by when it began and when the one before it did, for its row changes. From that it has a name, and
-// the first word of it is shared by all that came from the same one.
+// The name of a species comes from the genes of its first, and the first word of it from those of the one before, so it is
+// shared by all that came from the same one.
 const BEGIN = 'thal mel cer phy lor nem zo ast rhi pel cal hal ani dor ser mir ost vel'.split(' '), MIDDLE = 'a o i e io eo ia u'.split(' '), GENUS = 'ra dia phora nema stoma lia pora ctis derma phis'.split(' '), OWN = 'lis rum tica nea dis ris mata culi vena torta'.split(' ')
 const word = (seed, ends) => { let h = seed * 2654435761 >>> 0; const pick = list => { h = Math.imul(h ^ h >>> 15, 2246822519) >>> 0; return list[h % list.length] }; return pick(BEGIN) + pick(MIDDLE) + (h & 64 ? pick(BEGIN).slice(0, 2) + pick(MIDDLE) : '') + pick(ends) }
-const kind = k => { const o = k * KIND, [parent, born, last_, cells, most] = now.kinds.subarray(o, o + KIND); return { k, parent, born, last: last_, cells, most, key: `${born}/${now.kinds[parent * KIND + 1]}` } }
-const named = k => { const s = kind(k), a = word(s.parent * 0 + now.kinds[s.parent * KIND + 1] + 1, GENUS); return `${a[0].toUpperCase()}${a.slice(1)} ${word(s.born + 7, OWN)}` }
-const row = key => { for (let k = 1; k < now.kinds.length / KIND; k++) if (kind(k).key == key) return k; return -1 }
+const kind = k => { const o = k * KIND, [parent, born, last, cells, most, seed] = now.kinds.subarray(o, o + KIND); return { k, parent, born, last, cells, most, seed } }
+const named = k => { const s = kind(k), a = word(kind(s.parent).seed, GENUS); return `${a[0].toUpperCase()}${a.slice(1)} ${word(s.seed, OWN)}` }
 
 /// The colour of a body on paper, as the shader has it.
 const wheel = hue => `rgb(${[0, 1, 2].map(k => Math.round(255 * (within(.6 + .48 * Math.cos((hue / 128 - k * 2 / 3) * Math.PI), 0, 1) ** 1.8 + .015) ** (1 / 2.2)))})`
-let tree = [], drawn = 0
+let tree = [], drawn = -1e9, epoch = 0
+onresize = () => { if (now) { drawn = -1e9; report() } }
 function report() {
-  const alive = kinds => { let n = 0; for (let k = 1; k < now.kinds.length / KIND; k++) if (now.kinds[k * KIND + 3] >= 50) n++; return n }
-  const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT)
+  const alive = () => { let n = 0; for (let k = 1; k < now.kinds.length / KIND; k++) if (now.kinds[k * KIND + 3] >= 50) n++; return n }
+  const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT), origins = now.all[6]
   // The colour of a species is that of any one of its bodies.
   now.hue = new Map(); for (let b = 1; b < now.m; b++) now.hue.set(now.bodies[b * BODY + 2], now.bodies[b * BODY + 3] & 255)
   $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies`)
   share.forEach((b, k) => { b.textContent = number(does[k]) })
-  if (performance.now() - drawn < 900 && !window.CLOCK) return
-  drawn = performance.now()
-  $('kinds').textContent = `${alive()} species of 50 cells or more live now. ${number(now.kinds.length / KIND - 1)} are on record.`
+  // Every 256 ticks the sea counts its species and moves them up in the list, so what is drawn before that is over.
+  if (performance.now() - drawn < 900 && now.tick >> 8 == epoch && !window.CLOCK) return
+  drawn = performance.now(); epoch = now.tick >> 8
+  $('kinds').textContent = `${alive()} species of 50 cells or more live now. ${number(now.kinds.length / KIND - 1)} are on record. All that live come from ${origins == 1 ? 'one first cell' : `${number(origins)} first cells`}.`
   grow(); layers()
 }
 const paper = (id, tall) => { const c = $(id), w = c.clientWidth, s = Math.max(devicePixelRatio, 1); c.style.height = tall + 'px'; if (c.width != Math.round(w * s) || c.height != Math.round(tall * s)) { c.width = Math.round(w * s); c.height = Math.round(tall * s) } const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, tall); return [g, w] }
@@ -471,14 +480,14 @@ function grow() {
   g.lineCap = 'round'
   for (const s of tree) if (s.up) { g.strokeStyle = '#ffffff30'; g.lineWidth = 1; g.beginPath(); g.moveTo(x(s.born), line.get(s.up)); g.lineTo(x(s.born), line.get(s.k)); g.stroke() }
   for (const s of tree) {
-    g.strokeStyle = s.cells ? wheel(now.hue.get(s.k) ?? 0) : '#5d5f68'; g.globalAlpha = chosen && chosen != s.key ? .3 : 1; g.lineWidth = within(Math.log2(s.most / 40) * 1.1, 1, 7); g.beginPath(); g.moveTo(x(s.born), line.get(s.k)); g.lineTo(x(s.cells ? now.tick : Math.max(s.last, s.born + 1)), line.get(s.k)); g.stroke()
+    g.strokeStyle = s.cells ? wheel(now.hue.get(s.k) ?? 0) : '#5d5f68'; g.lineWidth = within(Math.log2(s.most / 40) * 1.1, 1, 7); g.beginPath(); g.moveTo(x(s.born), line.get(s.k)); g.lineTo(x(s.cells ? now.tick : Math.max(s.last, s.born + 1)), line.get(s.k)); g.stroke()
   }
-  g.globalAlpha = 1; g.fillStyle = '#a3a5ad'; g.font = '13px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`tick ${number(start)}`, 0, tree.length * step + 16); g.textAlign = 'right'; g.fillText('now', w, tree.length * step + 16)
+  g.fillStyle = '#a3a5ad'; g.font = '13px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`tick ${number(start)}`, 0, tree.length * step + 16); g.textAlign = 'right'; g.fillText('now', w, tree.length * step + 16)
 }
 $('tree').onclick = e => {
   const s = now && tree[Math.floor((e.offsetY - 2) / 11)]; if (!s) return
   if (!s.cells) { leave(); return }
-  const b = worth(s.k); if (b) follow(b); chosen = null
+  const b = worth(s.k) || worth(s.k); if (b) follow(b)
 }
 /// How many cells did what, one on top of the other.
 function layers() {
@@ -489,13 +498,12 @@ function layers() {
 }
 
 /// What the sea says about who is followed. It may still be about the one before.
-const TASTES = [...'red orange yellow green teal blue violet pink'.split(' ').map(c => c + ' kin'), 'the dead', 'light']
+const TASTES = [...'orange yellow green teal blue violet purple pink'.split(' ').map(c => c + ' kin'), 'the dead', 'light']
 function about(told) {
-  if (!one) return
-  if (!told) { if (one.told) { one.told = null; $('life').textContent = 'It has died, or lives on only in its pieces.' } return }
-  if (told[0] != one.body) return
+  if (!one || told?.[0] != one.body) return
+  if (told.length == 2) { one.body = -1; $('life').textContent = 'It has died, or lives on only in its pieces.'; return }
   const [, , id, parent, born, cells, energy, room, lit, k, , , , , , , effort, muscle, ...rest] = told, want = rest.slice(0, 10), learnt = rest.slice(10, 20), types = rest.slice(20, 28)
-  one.told = told; $('one').hidden = false; $('name').textContent = named(k)
+  $('one').hidden = false; $('name').textContent = named(k)
   $('life').textContent = `${number(cells)} cells, ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${number(kind(k).cells)} cells of its species live.`
   // Types that do the same are one here. Who does two things well is both.
   const same = new Map(); types.forEach((n, t) => { const [a, b, much] = jobsOf(one.body, t), key = much > 1 ? a < b ? a * 8 + b : b * 8 + a : a * 9; if (n) same.set(key, (same.get(key) ?? 0) + n) })
@@ -515,10 +523,11 @@ worker.onmessage = ({ data }) => {
   data.got = performance.now()
   if (now) next = data; else { adopt(data); tell({ shown: 1 }) }
 }
+worker.onerror = e => { console.error(e.message); sorry('The sea has stopped with an error. Reload the page to begin again.') }
 if (!gl) sorry('This page needs WebGL 2, which this browser does not offer.')
 else {
   canvas.addEventListener('webglcontextlost', e => e.preventDefault())
-  canvas.addEventListener('webglcontextrestored', () => { build(); if (now) adopt({ all: now.all }) })
+  canvas.addEventListener('webglcontextrestored', () => { build(); if (now) adopt({ all: now.all, rate: 0, got: 0 }) })
   build()
   Promise.all([unpack('wasm'), unpack('ark')]).then(([wasm, ark]) => { evolved = ark; tell({ wasm }); tell({ ark }); go('fast'); requestAnimationFrame(frame) }).catch(x => { console.error(x); sorry('This browser cannot open the sea.') })
 }

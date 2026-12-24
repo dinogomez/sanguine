@@ -3,6 +3,7 @@
 #     examples/thalassa_window/build.sh FILE.rough
 # WebAssembly needs a clang as new as Blood's own; BLOOD_CC says where it is, if the system's is older.
 set -e
+[ -r "$1" ] || { echo "use: $0 FILE.rough" >&2; exit 1; }
 mkdir -p out
 blood build --release examples/thalassa_window --target wasm32-unknown-unknown --emit cdylib -o out/sea.wasm
 page=examples/thalassa_window/page.html

@@ -70,11 +70,11 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
         often = 0.5
         // Genes of types that never come to be are not worth a mistake.
         let (used, a) = (uses(g), r.below(TYPES))
-        while (used >> a.to_u32()) & 1 == 0 { a = (a + 1) % TYPES }
+        while (used >> a.to_u32()) & 1 == 0 { a = r.below(TYPES) }
         if r.below(8) == 0 {
             // A type is copied over another with all that others feel about it, and is free to become something else.
             // There are few of the new one at first, so it can try things that a whole body could not.
-            let b = r.below(TYPES)
+            let b = (a + 1 + r.below(TYPES - 1)) % TYPES
             for k in 0..ROW { g[b * ROW + k] = g[a * ROW + k] }
             for u in 0..TYPES { g[u * ROW + PULL + b] = g[u * ROW + PULL + a]; g[u * ROW + CALL + b] = g[u * ROW + CALL + a] / 6 }
             continue
@@ -89,7 +89,8 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
         }
         let i = if r.below(2) == 0 { a * ROW + r.below(ROW) } else { HUE + r.below(GENES - HUE) }
         g[i] = match r.below(8) {
-            0 => 0,
+            // Nothing at all is a common mistake, but on a circle there is no such place.
+            0 if i != HUE && i != JAW => 0,
             1 => (r.next() >> 56).to_u8(),
             _ => {
                 let v = g[i].to_f32() + r.normal_f32() * 24.0
@@ -130,8 +131,8 @@ pub fn uses(g: [u8]) -> u32 requires g.len == GENES {
             if (was >> a.to_u32()) & 1 == 0 { continue }
             let sum = 0u32
             for u in 0..TYPES { let v = g[a * ROW + CALL + u].to_u32(); sum += v * v }
-            // Those it calls for less than once in 32 times do not count.
-            for u in 0..TYPES { let v = g[a * ROW + CALL + u].to_u32(); if v * v * 32 > sum { have |= 1u32 << u.to_u32() } }
+            // Those it calls for less than once in 128 times do not count.
+            for u in 0..TYPES { let v = g[a * ROW + CALL + u].to_u32(); if v * v * 128 > sum { have |= 1u32 << u.to_u32() } }
         }
     }
     have
@@ -161,9 +162,9 @@ pub fn fits(a: u8, b: u8) -> f32 {
 @inline
 fn more(x: u8, y: u8) -> u32 { if x > y { (x - y).to_u32() } else { (y - x).to_u32() } }
 
-/// How far apart two genomes are, 0 to 1, in the types that either has in use (a bit each).
-pub fn apart(a: [u8], b: [u8], used: u32) -> f32 requires a.len == GENES && b.len == GENES {
-    let (sum, n) = (0u32, 0u32)
+/// How far apart two genomes are, 0 to 1, in the types that either has in use.
+pub fn apart(a: [u8], b: [u8]) -> f32 requires a.len == GENES && b.len == GENES {
+    let (used, sum, n) = (uses(a) | uses(b), 0u32, 0u32)
     for t in 0..TYPES {
         if (used >> t.to_u32()) & 1 == 0 { continue }
         let (p, q) = (abilities(a, t), abilities(b, t))

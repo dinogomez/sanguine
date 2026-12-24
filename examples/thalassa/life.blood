@@ -19,14 +19,20 @@ priv const GLOW: f32 = 36.0
 priv const GLOWS: u64 = 8
 /// How dark it gets at night, and how many ticks a day has.
 priv const NIGHT: f32 = 0.4
-priv const DAY: f32 = 1500.0
+priv const DAY: f64 = 1500.0
 /// How strongly a single cell is taken along by the water.
 priv const DRIFT: f32 = 0.12
-/// What moving at full strength takes, for each full muscle, and how fast it is for a body that is all muscle.
+/// What moving at full strength takes, for each full muscle, and how fast a body is by it for each full muscle per cell
+/// that is open to the water, but never faster than TOP.
 priv const EFFORT: f32 = 24.0
 priv const SWIM: f32 = 2.0
-/// What it takes a cell to be able to learn as fast as can be: a twentieth of its upkeep.
+priv const TOP: f32 = 0.5
+/// A body with less muscle than that does not move by itself, and neither pays for wanting anything nor learns.
+priv const TWITCH: f32 = 0.05
+/// What it takes a cell of a swimmer to learn as fast as can be: a twentieth of its upkeep.
 priv const SCHOOL: f32 = 0.6
+/// How much slower it learns that something never feeds it.
+priv const FORGET: f32 = 0.05
 /// What any cell can hold, and a cell of nothing but fat on top of that.
 priv const ROOM: u32 = 3000
 priv const STORE: u32 = 12000
@@ -50,7 +56,9 @@ pub const BRIGHT: u64 = 9
 
 @derive(Copy, sanguine.Component)
 pub struct Body {
-    pub id: u32 = 0, pub parent: u32 = 0, pub kind: u32 = 0, pub born: u32 = 0, pub cells: u32 = 0, pub line: u32 = 0,
+    pub id: u32 = 0, pub parent: u32 = 0, pub kind: u32 = 0, pub born: u32 = 0, pub cells: u32 = 0,
+    /// The number of the first cell that it comes from, by any number of parents.
+    pub line: u32 = 0,
     pub energy: u32 = 0, pub room: u32 = 0,
     pub at: Cell = Cell {}, pub head: sanguine.Vec3 = sanguine.Vec3 {}, pub open: f32 = 1.0, pub muscle: f32 = 0.0, pub nose: f32 = 0.0,
     pub effort: f32 = 0.0, pub lit: u32 = 0, pub long: f32 = 0.0,
@@ -138,6 +146,12 @@ fn Sea.slot(mut s: Sea) -> u64 {
     s.bodies.len() - 1
 }
 
+/// A number for one more body. They go round some day, but never come to 0, which is nobody.
+fn Sea.number(mut s: Sea) -> u32 {
+    s.ids = s.ids % 0xffffffff + 1
+    s.ids
+}
+
 /// Works out what the genes of body b make it.
 fn Sea.express(mut s: Sea, b: u64) {
     let g: [u8] = s.genes[b * GENES..(b + 1) * GENES]
@@ -178,9 +192,11 @@ fn Sea.live(mut s: Sea) {
     s.settle(mut r)
     s.rain(mut r)
     s.feed()
+    // Before anybody grows: what is new is in no list of neighbours yet.
+    if s.tick % 4 == 0 { s.part(mut r) }
     s.touch(mut r)
     s.wear(mut r)
-    if s.tick % 4 == 0 { s.part(mut r); s.sense(mut r) }
+    if s.tick % 4 == 0 { s.sense(mut r) }
     s.tick += 1
     if s.tick % 256 == 0 { s.census() }
     if s.tick % 1024 == 0 { let (now, did) = s.moment(); s.story.push(now); for v in did { s.did.push(v) } }
@@ -238,8 +254,8 @@ fn Sea.rain(mut s: Sea, mut r: std.rand.Rng) {
         let b = s.slot()
         chance(mut r, mut s.genes[b * GENES..(b + 1) * GENES])
         s.express(b)
-        s.ids += 1
-        s.bodies[b] = Body { id: s.ids, line: s.ids, born: s.tick.to_u32(), cells: 1, energy: ROOM, room: ROOM, at: s.cells[i] }
+        let id = s.number()
+        s.bodies[b] = Body { id: id, line: id, born: s.tick.to_u32(), cells: 1, energy: ROOM, room: ROOM, at: s.cells[i] }
         s.wishes(b)
         s.first(b, 0)
         s.cells[i].tag = (b << 7).to_u32()
@@ -253,12 +269,13 @@ fn Sea.rain(mut s: Sea, mut r: std.rand.Rng) {
 
 pub fn Sea.living(s: Sea) -> u64 { let n = 0u64; for b in s.bodies { n += b.cells.to_u64() }; n }
 
-/// Puts so many cells that are half leaf and half root where there is light for them.
+/// Puts so many cells that are half leaf and half root where there is light for them, or fewer if there is no place.
 pub fn Sea.plant(mut s: Sea, many: u64) {
     let r = sanguine.random(s.seed, 0, 7)
     s.shine()
     let left = many
-    while left > 0 {
+    for _ in 0..s.cells.len() * 100 {
+        if left == 0 { break }
         let i = r.below(s.cells.len())
         let g = s.regions().bin(s.cells[i])
         if s.cells[i].tag >= 8 || s.light[g] < 0.5 { continue }
@@ -267,8 +284,8 @@ pub fn Sea.plant(mut s: Sea, many: u64) {
         for t in 0..TYPES { for k in 0u64..8 { s.genes[b * GENES + t * ROW + k] = if k < 2 { 200 } else { 0 } } }
         s.genes[b * GENES + HUE] = s.hue[g]
         s.express(b)
-        s.ids += 1
-        s.bodies[b] = Body { id: s.ids, line: s.ids, cells: 1, energy: 2000, room: ROOM, at: s.cells[i] }
+        let id = s.number()
+        s.bodies[b] = Body { id: id, line: id, born: s.tick.to_u32(), cells: 1, energy: 2000, room: ROOM, at: s.cells[i] }
         s.wishes(b)
         s.first(b, 0)
         s.cells[i].tag = (b << 7).to_u32()
@@ -292,17 +309,17 @@ fn Sea.shine(mut s: Sea) {
     let step = 1u32 << (32 - space.bits)
     let r = sanguine.random(s.seed, 1, 0)
     let (pools, days): (Vec<Cell>, Vec<f32>) = ([], [])
-    let t = s.tick.to_f32()
+    let t = s.tick.to_f64()
     for g in 0..std.num.max(1u64, (GLOWS << (2 * s.space.bits).to_u64()) >> 12) {
-        let (a, n) = (r.next(), g.to_f32())
+        let (a, n) = (r.next(), g.to_f64())
         let c = Cell { x: (a >> 32).to_u32(), y: (a & 0xffffffff).to_u32(), z: 0 }
-        pools.push(c.moved(sanguine.vec3((t / WANDER + n).sin(), (t * 1.3 / WANDER + 2.0 * n).sin(), 0.0).scale(GLOW), s.space))
-        days.push(NIGHT + (1.0 - NIGHT) * (0.5 + 0.5 * (t / DAY * 6.2831855 + 2.4 * n).sin()))
+        pools.push(c.moved(sanguine.vec3((t / WANDER + n).sin().to_f32(), (t * 1.3 / WANDER + 2.0 * n).sin().to_f32(), 0.0).scale(GLOW), s.space))
+        days.push(NIGHT + (1.0 - NIGHT) * (0.5 + 0.5 * (t / DAY * 6.283185307179586 + 2.4 * n).sin().to_f32()))
     }
     for i in 0..side * side {
         let c = Cell { x: (i % side) * step + step / 2, y: (i / side) * step + step / 2 }
         let sum = 0.0f32
-        let hue = ((c.x >> 24) + (32.0 * wave(c.y.wrapping_add(c.x)) + t / DRIFTS).to_i32().cast_unsigned().wrapping_add(1 << 16)) & 255
+        let hue = ((c.x >> 24) + (32.0 * wave(c.y.wrapping_add(c.x)) + (t / DRIFTS % 256.0).to_f32()).to_i32().cast_unsigned().wrapping_add(1 << 16)) & 255
         for g in 0..pools.len() {
             let d = way(c, pools[g], unit).len() / GLOW
             if d < 1.0 { sum += days[g] * (1.0 - d * d) * (1.0 - d * d) }
@@ -316,8 +333,8 @@ fn Sea.shine(mut s: Sea) {
 fn Sea.left(s: Sea, g: u64) -> f32 { s.light[g] / (1.0 + s.shade[g % s.shade.len()] / SUN) }
 
 /// How long a pool takes to wander about, and the colours to move on by one step of 256.
-priv const WANDER: f32 = 6000.0
-priv const DRIFTS: f32 = 400.0
+priv const WANDER: f64 = 6000.0
+priv const DRIFTS: f64 = 400.0
 
 /// Adds up each body, and leaves catch light: the more of them there are around, at whatever depth, the less for each.
 fn Sea.feed(mut s: Sea) {
@@ -366,8 +383,13 @@ fn Sea.feed(mut s: Sea) {
 /// Roots take hold of loose particles and mouths of cells of others. Either way the body takes the energy in what it
 /// got hold of and, if it can afford to, makes it a cell of its own.
 fn Sea.touch(mut s: Sea, mut r: std.rand.Rng) {
-    for k in 0..s.parts.len() {
-        for p in 0..s.parts[k].touch.len() / 2 {
+    // From one end of the sea or from the other, or those at this end would always bite first.
+    let (back, many) = (r.below(2) == 1, s.parts.len())
+    for m in 0..many {
+        let k = if back { many - 1 - m } else { m }
+        let pairs = s.parts[k].touch.len() / 2
+        for q in 0..pairs {
+            let p = if back { pairs - 1 - q } else { q }
             let (i, j) = (s.parts[k].touch[p * 2].to_u64(), s.parts[k].touch[p * 2 + 1].to_u64())
             let (c, o) = (s.cells[i], s.cells[j])
             // Things have happened since the list was made.
@@ -474,6 +496,13 @@ pub fn Sea.census(mut s: Sea) {
     for b in mut s.bodies { b.kind = to[b.kind.to_u64()] }
 }
 
+/// How many of the first cells have descendants alive.
+pub fn Sea.origins(s: Sea) -> u64 {
+    let lines: Set<u32> = Set.new()
+    for b in s.bodies { if b.cells > 0 { lines.insert(b.line) } }
+    lines.len()
+}
+
 pub fn Sea.moment(s: Sea) -> (Moment, [u32; 8]) {
     let (m, part) = (Moment { tick: s.tick.to_u32() }, [0.0f32; 8])
     let types = [0u8 for _ in 0..s.bodies.len()]
@@ -513,7 +542,8 @@ fn Sea.wear(mut s: Sea, mut r: std.rand.Rng) {
     for b in 1..s.bodies.len() {
         let l = s.bodies[b]
         if l.id == 0 { continue }
-        let cost = (l.cells + BODY) * UPKEEP + (UPKEEP.to_f32() * l.long + SCHOOL * l.cells.to_f32() * s.genes[b * GENES + LEARN].to_f32() / 255.0 + EFFORT * l.effort * l.effort * l.muscle).to_u32()
+        let swims = if l.muscle >= TWITCH { SCHOOL * l.cells.to_f32() * s.genes[b * GENES + LEARN].to_f32() / 255.0 + EFFORT * l.effort * l.effort * l.muscle } else { 0.0 }
+        let cost = (l.cells + BODY) * UPKEEP + (UPKEEP.to_f32() * l.long + swims).min(4.0e9).to_u32()
         hungry[b] = l.energy < cost
         let left = std.num.min(l.energy - std.num.min(cost, l.energy), l.room)
         s.tally.heat += (l.energy - left).to_u64()
@@ -591,15 +621,14 @@ fn Sea.bud(mut s: Sea, b: u64, c: Cell, mut r: std.rand.Rng) -> u64 {
     for i in 0..GENES { s.genes[n * GENES + i] = s.genes[b * GENES + i] }
     let wrong = mistakes(mut s.genes[n * GENES..(n + 1) * GENES], mut r)
     s.express(n)
-    s.ids += 1
     s.tally.born += 1
-    s.bodies[n] = Body { id: s.ids, parent: s.bodies[b].id, line: s.bodies[b].line, born: s.tick.to_u32(), at: c }
+    s.bodies[n] = Body { id: s.number(), parent: s.bodies[b].id, line: s.bodies[b].line, born: s.tick.to_u32(), at: c }
     // A piece keeps some of what the whole had learnt.
     for k in 0..WANTS { s.learnt[n * WANTS + k] = s.learnt[b * WANTS + k] * s.genes[n * GENES + HAND].to_f32() / 255.0 }
     s.wishes(n)
     let k = s.bodies[b].kind
     s.bodies[n].kind = k
-    if wrong && apart(s.genes[n * GENES..(n + 1) * GENES], s.firsts[k.to_u64() * GENES..(k.to_u64() + 1) * GENES], uses(s.genes[n * GENES..(n + 1) * GENES])) > ALIKE { s.first(n, k) }
+    if wrong && apart(s.genes[n * GENES..(n + 1) * GENES], s.firsts[k.to_u64() * GENES..(k.to_u64() + 1) * GENES]) > ALIKE { s.first(n, k) }
     n
 }
 
@@ -622,7 +651,8 @@ fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
         let l = s.bodies[b]
         // The smaller a body, the more the water takes it along.
         s.adrift[b] = DRIFT / (1.0 + 0.25 * l.cells.to_f32())
-        if l.cells == 0 || l.muscle < 0.05 { s.drive[b] = sanguine.Vec3 {}; s.bodies[b].effort = 0.0; continue }
+        if l.cells == 0 || l.muscle < TWITCH { s.drive[b] = sanguine.Vec3 {}; s.bodies[b].effort = 0.0; continue }
+        for k in 0..FOODS { s.taught(b, k, 0.0, FORGET) }
         s.taught(b, BRIGHT, l.lit.to_f32() / (l.cells * UPKEEP).to_f32(), 0.2)
         let to = sanguine.Vec3 {}
         for axis in [sanguine.vec3(1.0, 0.0, 0.0), sanguine.vec3(0.0, 1.0, 0.0), sanguine.vec3(0.0, 0.0, 1.0)] {
@@ -640,7 +670,7 @@ fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
         s.bodies[b].head = head
         s.bodies[b].effort = std.num.min(much, 1.0)
         // Only what is open to the water is held back by it.
-        s.drive[b] = head.scale(std.num.min(SWIM * l.muscle / std.num.max(l.open, 1.0), 0.5))
+        s.drive[b] = head.scale(std.num.min(SWIM * l.muscle / std.num.max(l.open, 1.0), TOP))
     }
 }
 

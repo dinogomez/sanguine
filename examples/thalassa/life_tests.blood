@@ -70,12 +70,61 @@ test "a rounded sea goes on, and what is no sea is refused" {
         assert (try thalassa.open(bytes[0..r.below(bytes.len())])).is_err()
     }
     // Whole, and saying what cannot be.
-    let lies: [fn(mut thalassa.Sea); 12] = [
+    let lies: [fn(mut thalassa.Sea); 16] = [
         { mut s => s.space.bits = 12 }, { mut s => s.space.tall = 0 }, { mut s => s.cells[7].tag = 1u32 << 30 }, { mut s => s.cells[7].z = 4000000000 },
         { mut s => s.names[3] = s.names[4] }, { mut s => s.axes[9].stiff = 0.0 / 0.0 }, { mut s => s.held[2] = 4000000000 }, { mut s => s.bodies[1].cells += 1 },
         { mut s => s.free.push(1) }, { mut s => s.genes.truncate(s.genes.len() - 1) }, { mut s => s.kinds[1].parent = 1 }, { mut s => s.smell[2][5] = 1.0e30 },
+        { mut s => for c in mut s.cells { c.x = 5; c.y = 5; c.z = 5 } }, { mut s => s.eaten[1] = 1u64 << 61 }, { mut s => s.bodies[0].energy = 5 }, { mut s => for c in mut s.cells { if c.tag < 8 { c.tag = 8 } } },
     ]
     for lie in lies { let l = s.clone(); lie(mut l); assert (try thalassa.open(l.save())).is_err() }
+}
+
+test "whoever lies first in the sea has no first bite" {
+    let (s, r, first) = (thalassa.sea(3, thalassa.Space { bits: 4, tall: 3 }, 8), std.rand.seeded(8), [0i32; 2])
+    for _ in 0..2 { let b = s.slot(); s.genes[b * thalassa.GENES + thalassa.MOUTH] = 255; s.express(b) }
+    for n in 0u64..2000 {
+        for i in 0..8 { s.cells[i] = thalassa.Cell { x: (i * 1000).to_u32() << 16, y: 1u32 << 31, z: 1u32 << 30 }; s.held[i] = 100 }
+        s.cells[1] = s.cells[0].moved(sanguine.vec3(1.7, 0.0, 0.0), s.space)
+        for b in 1u64..3 { s.cells[b - 1].tag = b.to_u32() << 7; s.bodies[b] = thalassa.Body { id: b.to_u32(), cells: 1, energy: 100, room: 3000 } }
+        thalassa.sort(mut s.cells, mut s.axes, mut s.held, mut s.names, mut s.bins, s.space)
+        let at = thalassa.places(s.cells, mut s.parts)
+        s.parts[0].list(s.cells, at, s.bins, s.bonds, s.able, s.adrift, s.space, n, 0)
+        s.touch(mut r)
+        for b in 1u64..3 { if s.bodies[b].cells == 0 { first[2 - b] += 1 } }
+    }
+    assert first[0] > 400 && first[0] + first[1] > 1000 && (first[0] - first[1]).abs() < 150
+}
+
+test "mistakes have no favourites: not among types, not among colours, and a new type is as free as an old one" {
+    let r = std.rand.seeded(9)
+    let old = [0u8 for _ in 0..thalassa.GENES]
+    thalassa.chance(mut r, mut old)
+    // Types 0 and 1 in use, and type 1 as rare as a new one is.
+    for t in 0u64..2 { old[t * thalassa.ROW + thalassa.CALL] = 252; old[t * thalassa.ROW + thalassa.CALL + 1] = 42; for k in 0u64..8 { old[t * thalassa.ROW + k] = 90 } }
+    old[thalassa.ERR] = 255
+    let (changed, low, high) = ([0u32; 2], 0u32, 0u32)
+    let hues = old.clone()
+    for n in 0u64..40000 {
+        let g = old.clone()
+        thalassa.mistakes(mut g, mut r)
+        for t in 0u64..2 { if g[t * thalassa.ROW..t * thalassa.ROW + 8] != old[t * thalassa.ROW..t * thalassa.ROW + 8] { changed[t] += 1 } }
+        // The colour goes on from mistake to mistake.
+        thalassa.mistakes(mut hues, mut r)
+        hues[thalassa.ERR] = 255
+        if hues[thalassa.HUE] < 32 { low += 1 }
+        if hues[thalassa.HUE] >= 112 && hues[thalassa.HUE] < 144 { high += 1 }
+    }
+    assert changed[0] > 1000 && changed[0] * 4 < changed[1] * 5 && changed[1] * 4 < changed[0] * 5
+    assert low < 2 * high && high < 2 * low
+}
+
+test "planting ends, also where there is no place left" {
+    let s = dish(1)
+    s.plant(100000)
+    assert s.living() < 4000 && s.living() > 200
+    let none = thalassa.sea(1, thalassa.Space { bits: 5, tall: 4 }, 0)
+    none.plant(5)
+    assert none.living() == 0
 }
 
 /// One body of so many cells of type 0, all in a thin layer, with those genes for holding on, for sheets and between lobes.
@@ -114,6 +163,19 @@ fn shape(mut s: thalassa.Sea) -> (f32, f32) {
         least = std.num.min(least, far)
     }
     (least.sqrt(), all.sqrt())
+}
+
+test "a cell belongs to its body from the first moment, and comes loose only when it no longer touches it" {
+    // Of 600 particles 60 are one body that takes hold of all it touches, forms no lobes and holds on as well as can be.
+    let (s, r, g) = (alone(600, 255, 0, 255), std.rand.seeded(5), thalassa.GENES)
+    for i in 60..600 { s.cells[i] = thalassa.Cell { x: (r.next() >> 32).to_u32(), y: (r.next() >> 32).to_u32(), z: (r.next() >> 33).to_u32() } }
+    for i in 0..60 { s.cells[i].tag = 128 }
+    s.genes[g + thalassa.ROOT] = 250
+    s.genes[g + thalassa.CALL] = 255
+    s.express(1)
+    s.bodies[1].cells = 60
+    for _ in 0..200 { s.bodies[1].energy = 2900; s.step_alone() }
+    assert s.tally.grown > 100 && s.tally.born * 20 < s.tally.grown
 }
 
 test "genes decide on the form: the same cells are a ball, a sheet or nothing at all" {
@@ -198,13 +260,16 @@ test "types that hold on to each other end up inside, and the others around them
     // First they become a ball, all of one type; then nobody moves any more, and they can only trade places.
     let _ = shape(mut s)
     s.express(1)
-    for i in 0..80 { s.cells[i].tag = 128 | (if i % 2 < 1 { 0u32 } else { 1 }) }
+    // Type 1 is stiff, and stays so wherever it goes.
+    s.genes[thalassa.GENES + thalassa.ROW + thalassa.STIFF] = 255
+    for i in 0..80 { s.cells[i].tag = 128 | (if i % 2 < 1 { 0u32 } else { 1 }); s.axes[i] = thalassa.axis(s.genes[thalassa.GENES..2 * thalassa.GENES], i % 2, s.axes[i]) }
     let r = std.rand.seeded(2)
     for _ in 0..2000 { s.settle(mut r) }
     let (mid, far) = (sanguine.Vec3 {}, [0.0f32, 0.0])
     for c in s.cells { mid = mid.add_scaled(thalassa.way(s.cells[0], c, s.space.unit()), 1.0 / 80.0) }
     for c in s.cells { far[c.kind()] += thalassa.way(s.cells[0], c, s.space.unit()).sub(mid).len() / 40.0 }
     assert far[0] > 1.25 * far[1]
+    for i in 0..80 { assert s.axes[i].stiff == s.cells[i].kind().to_f32() }
 }
 
 test "muscle takes a body to the light, and without it it stays where it is" {
