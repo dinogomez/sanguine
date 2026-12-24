@@ -59,8 +59,9 @@ form button { border-radius: 8px 0 0 8px }
     <p class="small gap">Each line is a species, thicker the more cells it had, in the colour of its bodies. Grey ones died out. Click one to visit it.</p></section>
   <section><h2>What cells do</h2><canvas class="chart" id="did" role="img" aria-label="Living cells over time by what they do best"></canvas><div class="rows" id="key"></div></section>
   <section><h2>How it works</h2>
-    <p class="small gap">Loose particles drift in the dark. A living cell has one of eight types, and its genes say what each type can do and how strongly it holds on to every other. Nothing says what a body should look like: shapes, layers and organs are what comes of cells pulling, sorting and folding.</p>
-    <p class="small gap">Bodies feed, grow and break. A piece that comes loose is a child, with small mistakes in its genes. Nothing says who is fit or what a species is: some leave more pieces than others, and lines drift apart.</p></section>
+    <p class="small gap">Dust drifts in the dark. A body is up to eight types of cell, and its genes say how good each type is at eight jobs, how hard it pulls on every other type, and which types it calls for when it grows. Nothing says what a body looks like. Its shape, its layers and its organs are what comes of cells pulling, sorting and folding.</p>
+    <p class="small gap">Leaves catch light of the body's own colour, roots take in the dust, mouths bite the colour that their jaws fit. Every cell costs energy, and who runs out falls apart. What one is born to like and shun changes with each meal and each wound.</p>
+    <p class="small gap">A piece that breaks off is a child, now and then with mistakes in its genes. No rule says who is fit, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one.</p></section>
 </aside>
 <div id="keys">
   <div id="speed" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="fast">Fast</button><button id="full">Full</button></div>
@@ -120,7 +121,7 @@ const sorry = text => { $('sorry').textContent = text; $('sorry').hidden = false
 const worker = new Worker(URL.createObjectURL(new Blob([`(${work})()`], { type: 'text/javascript' })))
 const tell = message => worker.postMessage(message)
 const within = (v, a, b) => Math.min(b, Math.max(a, v))
-const JOBS = [['Leaf', 'lives on light', '#2fd06a'], ['Root', 'takes in loose ones', '#ffb020'], ['Mouth', 'bites others', '#ff3346'], ['Muscle', 'swims', '#ff52c5'], ['Shell', 'keeps mouths off', '#4a7dff'], ['Spine', 'hurts who bites', '#eef0ff'], ['Nose', 'smells the way', '#2fe3ee'], ['Fat', 'stores energy', '#a368ff']]
+const JOBS = [['Leaf', 'catches light', '#2fd06a'], ['Root', 'takes in dust', '#ffb020'], ['Mouth', 'bites others', '#ff3346'], ['Muscle', 'swims', '#ff52c5'], ['Shell', 'keeps mouths off', '#4a7dff'], ['Spine', 'hurts who bites', '#eef0ff'], ['Nose', 'smells the way', '#2fe3ee'], ['Fat', 'stores energy', '#a368ff']]
 const light = colours => new Float32Array(colours.flatMap(c => [1, 3, 5].map(k => (parseInt(c.slice(k, k + 2), 16) / 255) ** 2.2)))
 const PAINT = light(JOBS.map(j => j[2]))
 
@@ -212,7 +213,8 @@ float z(vec2 p) { float d = texture(depth, p).r; return range.x * range.y / (ran
 void main() {
   vec3 c = texture(from, uv).rgb; float here = log(z(uv)), dark = 0.;
   if (here < log(range.y) - .01) for (int k = 0; k < 16; k++) {
-    float a = float(k) * .7854, far = k < 8 ? 1.6 : 5.; dark += max(0., here - log(z(uv + vec2(cos(a), sin(a)) * far / size)) - .0004 * far) * (k < 8 ? 1. : .6);
+    // Dust, which has no alpha, darkens nothing.
+    float a = float(k) * .7854, far = k < 8 ? 1.6 : 5.; vec2 p = uv + vec2(cos(a), sin(a)) * far / size; dark += texture(from, p).a * max(0., here - log(z(p)) - .0004 * far) * (k < 8 ? 1. : .6);
   }
   c *= exp(-min(dark, .25) * 9.); c += texture(glow, uv).rgb * .5;
   // Squeezed by its brightest part more than each part by itself, so that bright things keep their hue.
@@ -384,7 +386,8 @@ function count() {
   for (let i = 0; i < now.n; i++) { const tag = now.cells[i * CELL + 2]; if (tag > 7) types[(tag >>> 7) * 8 + (tag & 7)]++ }
   return now.many = types
 }
-const job = (body, type) => now.bodies[body * BODY + (type >> 2)] >>> 8 * (type & 3) & 7
+/// What a type does best, what second, and how well that in thirds of the first.
+const jobsOf = (body, type) => { const v = now.bodies[body * BODY + (type >> 2)] >>> 8 * (type & 3) & 255; return [v & 7, v >> 3 & 7, v >> 6] }, job = (body, type) => jobsOf(body, type)[0]
 /// One worth watching: large, and with cells that do different things. Not the same one again.
 const met = new Set()
 function worth(kind = -1) {
@@ -445,16 +448,15 @@ const wheel = hue => `rgb(${[0, 1, 2].map(k => Math.round(255 * (within(.6 + .48
 let tree = [], drawn = 0
 function report() {
   const alive = kinds => { let n = 0; for (let k = 1; k < now.kinds.length / KIND; k++) if (now.kinds[k * KIND + 3] >= 50) n++; return n }
-  const types = count(), does = new Float64Array(8); let living = 0, bodies_ = 0
-  for (let b = 1; b < now.m; b++) { let any = 0; for (let t = 0; t < 8; t++) { const c = types[b * 8 + t]; if (!c) continue; any = 1; living += c; does[job(b, t)] += c } bodies_ += any }
+  const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT)
   // The colour of a species is that of any one of its bodies.
   now.hue = new Map(); for (let b = 1; b < now.m; b++) now.hue.set(now.bodies[b * BODY + 2], now.bodies[b * BODY + 3] & 255)
   $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies`)
   share.forEach((b, k) => { b.textContent = number(does[k]) })
   if (performance.now() - drawn < 900 && !window.CLOCK) return
   drawn = performance.now()
-  $('kinds').textContent = `${alive()} species with 50 cells or more alive, ${number(now.kinds.length / KIND - 1)} remembered.`
-  grow(); layers(does)
+  $('kinds').textContent = `${alive()} species of 50 cells or more live now. ${number(now.kinds.length / KIND - 1)} are on record.`
+  grow(); layers()
 }
 const paper = (id, tall) => { const c = $(id), w = c.clientWidth, s = Math.max(devicePixelRatio, 1); c.style.height = tall + 'px'; if (c.width != Math.round(w * s) || c.height != Math.round(tall * s)) { c.width = Math.round(w * s); c.height = Math.round(tall * s) } const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, tall); return [g, w] }
 /// The largest species there ever were, with all those they came from.
@@ -479,9 +481,9 @@ $('tree').onclick = e => {
   const b = worth(s.k); if (b) follow(b); chosen = null
 }
 /// How many cells did what, one on top of the other.
-function layers(does) {
+function layers() {
   const n = now.story.length / MOMENT, tall = 84, [g, w] = paper('did', tall), rows_ = []; for (let i = 0; i < n; i++) rows_.push([now.story[i * MOMENT], ...now.story.subarray(i * MOMENT + 6, i * MOMENT + 14)])
-  rows_.push([now.tick, ...does]); if (rows_.length < 2) return
+  if (rows_.length < 2) return
   const most = Math.max(1, ...rows_.map(r => r.slice(1).reduce((a, b) => a + b))), x = r => (r[0] - rows_[0][0]) / Math.max(1, now.tick - rows_[0][0]) * w, base = rows_.map(() => 0)
   for (let k = 0; k < 8; k++) { g.fillStyle = JOBS[k][2]; g.beginPath(); rows_.forEach((r, i) => g.lineTo(x(r), tall - base[i] / most * tall)); rows_.forEach((r, i) => { base[i] += r[k + 1] }); for (let i = rows_.length - 1; i >= 0; i--) g.lineTo(x(rows_[i]), tall - base[i] / most * tall); g.fill() }
 }
@@ -495,7 +497,9 @@ function about(told) {
   const [, , id, parent, born, cells, energy, room, lit, k, , , , , , , effort, muscle, ...rest] = told, want = rest.slice(0, 10), learnt = rest.slice(10, 20), types = rest.slice(20, 28)
   one.told = told; $('one').hidden = false; $('name').textContent = named(k)
   $('life').textContent = `${number(cells)} cells, ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${number(kind(k).cells)} cells of its species live.`
-  $('types').replaceChildren(...types.flatMap((n, t) => n ? [mark(job(one.body, t)), el('span', { textContent: JOBS[job(one.body, t)][1] }), el('b', { textContent: number(n) })] : []))
+  // Types that do the same are one here. Who does two things well is both.
+  const same = new Map(); types.forEach((n, t) => { const [a, b, much] = jobsOf(one.body, t), key = much > 1 ? a < b ? a * 8 + b : b * 8 + a : a * 9; if (n) same.set(key, (same.get(key) ?? 0) + n) })
+  $('types').replaceChildren(...[...same].sort((a, b) => b[1] - a[1]).flatMap(([key, n]) => { const both = [...new Set([key >> 3, key & 7])]; return [mark(both[0], both.map((k, i) => i ? JOBS[k][0].toLowerCase() : JOBS[k][0]).join(' and ')), el('span', { textContent: both.length > 1 ? '' : JOBS[both[0]][1] }), el('b', { textContent: number(n) })] }))
   const most = want.indexOf(Math.max(...want)), taught = learnt.map(Math.abs), best = taught.indexOf(Math.max(...taught))
   $('mind').textContent = muscle > .05 ? `Swims, and goes for ${TASTES[most]}. ${taught[best] > .05 ? `It has learnt to ${learnt[best] > 0 ? 'like' : 'avoid'} ${TASTES[best]} more than it was born to.` : 'It has not learnt anything yet.'}` : 'It has no muscle, and goes where the water takes it.'
 }

@@ -37,12 +37,12 @@ pub fn print(sea: u64) -> u64 { std.hot.with_box<thalassa.Sea, u64>(sea) { s => 
 ///    colour, how full it is, how hard it swims and its shade, one byte each;
 ///  - for each region of the surface its light and the colour of that, one byte each;
 ///  - for each kind 5: the one it came from, when it began, when it was last seen, how many cells it has and had at most;
-///  - for each moment of the story 14, as in `Moment`.
+///  - for each moment of the story 14, as in `Moment` and `did`; the last one is now.
 @export("sea_look")
 pub fn look(sea: u64, mut out: [u32]) -> u32 {
     std.hot.with_box<thalassa.Sea, u32>(sea) { s =>
         let side = 1u64 << s.regions().bits.to_u64()
-        let (n, m, k, t) = (s.cells.len(), s.bodies.len(), s.kinds.len(), s.story.len())
+        let (n, m, k, t) = (s.cells.len(), s.bodies.len(), s.kinds.len(), s.story.len() + 1)
         let size = 8 + n * 3 + m * 4 + side * side + k * 5 + t * 14
         if size > out.len { return size.to_u32() }
         let at = 0u64
@@ -76,10 +76,11 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
         for i in 0..side * side { out[at + i] = (s.light[i] * 255.0).to_u32() | s.hue[i].to_u32() << 8 }
         at += side * side
         for v in s.kinds { for x in [v.parent, v.born, v.last, v.cells, v.most] { out[at] = x; at += 1 } }
+        let (present, did) = s.moment()
         for i in 0..t {
-            let v = s.story[i]
+            let v = if i + 1 < t { s.story[i] } else { present }
             for x in [v.tick, v.cells, v.mixed, v.big, v.bodies, v.kinds] { out[at] = x; at += 1 }
-            for k in 0u64..8 { out[at] = s.did[i * 8 + k]; at += 1 }
+            for k in 0u64..8 { out[at] = if i + 1 < t { s.did[i * 8 + k] } else { did[k] }; at += 1 }
         }
         size.to_u32()
     }

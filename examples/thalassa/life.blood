@@ -86,7 +86,8 @@ pub struct Sea {
     pub light: Vec<f32> = [], pub hue: Vec<u8> = [], pub shade: Vec<f32> = [], pub smell: Vec<Vec<f32>> = [],
     /// Kinds, and the genes of the first of each. The first is no kind at all.
     pub kinds: Vec<Kind> = [], pub firsts: Vec<u8> = [],
-    /// The story so far, and by moment how many cells did what best. And the energy eaten, by food.
+    /// The story so far, and by moment how many cells did what, where one that does two things counts a part for each.
+    /// And the energy eaten, by food.
     pub story: Vec<Moment> = [], pub did: Vec<u32> = [],
     pub ids: u32 = 0, pub tally: Tally = Tally {}, pub eaten: Vec<u64> = [],
 }
@@ -474,11 +475,12 @@ pub fn Sea.census(mut s: Sea) {
 }
 
 pub fn Sea.moment(s: Sea) -> (Moment, [u32; 8]) {
-    let (m, did) = (Moment { tick: s.tick.to_u32() }, [0u32; 8])
+    let (m, part) = (Moment { tick: s.tick.to_u32() }, [0.0f32; 8])
     let types = [0u8 for _ in 0..s.bodies.len()]
     for c in s.cells {
         if c.tag < 8 { continue }
-        did[s.best[c.row()].to_u64()] += 1
+        // An ability is the square of its share.
+        for k in 0u64..8 { part[k] += (s.able[c.row() * 8 + k].to_f32() / 255.0).sqrt() }
         types[c.body()] |= 1u8 << c.kind().to_u8()
     }
     for b in 1..s.bodies.len() {
@@ -490,6 +492,8 @@ pub fn Sea.moment(s: Sea) -> (Moment, [u32; 8]) {
         if types[b].popcount() > 1 { m.mixed += n }
     }
     for k in s.kinds { if k.cells >= 50 { m.kinds += 1 } }
+    let did = [0u32; 8]
+    for k in 0u64..8 { did[k] = part[k].to_u32() }
     (m, did)
 }
 
