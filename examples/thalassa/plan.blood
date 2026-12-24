@@ -10,8 +10,8 @@ pub struct Joint {
     pub at: sanguine.Vec3 = sanguine.Vec3 {}, pub rest: sanguine.Quat = sanguine.Quat {},
     /// The axis that it swings about, how far, and when in the beat.
     pub hinge: sanguine.Vec3 = sanguine.Vec3 {}, pub swing: f32 = 0.0, pub when: f32 = 0.0, pub twist: f32 = 0.0,
-    /// By how much it bends for a turn about each axis of the body.
-    pub steer: sanguine.Vec3 = sanguine.Vec3 {},
+    /// Which way its tip goes when it bends, and which side of the body it is on: what it does for a turn to some side.
+    pub steer: sanguine.Vec3 = sanguine.Vec3 {}, pub lies: sanguine.Vec3 = sanguine.Vec3 {},
     /// Where it is when nothing moves, seen from the middle of the trunk, and turned how.
     pub place: sanguine.Vec3 = sanguine.Vec3 {}, pub turned: sanguine.Quat = sanguine.Quat {},
     /// Half its length, width and height.
@@ -103,7 +103,7 @@ pub fn joints(g: [u8], scale: f32) -> Vec<Joint> requires g.len == GENES {
 }
 
 /// How wide the cells of a part are.
-fn grain(of: [u8]) -> f32 requires of.len == ROW { 0.7 + 0.745 * share(of[GRAIN]) }
+fn grain(of: [u8]) -> f32 requires of.len == ROW { 0.55 + 1.05 * share(of[GRAIN]) }
 
 /// No part is thinner than a fin, or longer than it is strong enough for.
 fn solid(h: sanguine.Vec3, grain: f32) -> sanguine.Vec3 {
@@ -162,15 +162,16 @@ fn grow(mut out: Vec<Joint>, of: [u8], p: u64, j: u64, u: f32, c: u64, copies: u
         // The trunk is measured from its middle and everything else from where it is joined.
         if l > 0 || j > 0 { where = where.add(sanguine.vec3(to.middle(false), 0.0, 0.0)) }
         let turned = to.turned.then_after(rest)
-        let axis = turned.rotate(hinge)
-        let much = sway(of[STEER])
+        let much = share(of[STEER])
+        let place = to.place.add(to.turned.rotate(where))
         out.push(Joint {
             on: parent.to_u32(), part: p.to_u32(), at: where, rest: rest, half: solid(part, grain(of)), side: side, grain: grain(of),
             rolled: copies == 1 && of[ROLL] >= 128, own: if l == 0 { on.turned.rotate(own) } else { sanguine.Vec3 {} },
             hinge: hinge, swing: 1.1 * share(of[SWING]) / (1.0 + 0.35 * (links - 1).to_f32()),
             when: share(of[PHASE]) - 0.5 * share(of[LAG]) * l.to_f32() + share(of[SPREAD]) * c.to_f32() / copies.to_f32(),
             twist: 1.2 * sway(of[TWIST]) * sway(of[TWIST]).abs() * if flip { -1.0 } else { 1.0 },
-            steer: axis.scale(1.2 * much / links.to_f32()), place: to.place.add(to.turned.rotate(where)), turned: turned,
+            steer: turned.rotate(hinge.cross(sanguine.vec3(1.0, 0.0, 0.0))).scale(1.2 * much / links.to_f32()), lies: place.unit_or(sanguine.Vec3 {}).scale(much),
+            place: place, turned: turned,
         })
         parent = out.len() - 1
         part = part.scale(less)

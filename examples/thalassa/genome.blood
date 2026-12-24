@@ -52,30 +52,32 @@ pub const GRAIN: u64 = 24
 pub const ROW: u64 = 25
 
 /// The genes of the body as a whole. Its scent, by which others know it: it goes round in a circle, and whoever has
-/// about the same is of its own kind. And the scent that its jaws can bite.
+/// about the same is of its own kind.
 pub const SCENT: u64 = 200
-pub const TASTE: u64 = 201
 /// How large it gets, and how large it is born.
-pub const SIZE: u64 = 202
-pub const BORN: u64 = 203
+pub const SIZE: u64 = 201
+pub const BORN: u64 = 202
 /// How fast it beats, and how much faster one way than the other.
-pub const PACE: u64 = 204
-pub const SNAP: u64 = 205
+pub const PACE: u64 = 203
+pub const SNAP: u64 = 204
 /// How far it holds its head up when it does nothing.
-pub const POSE: u64 = 206
-/// What it is drawn to when it is born, and what it flees: food in the water, its own kind, strangers smaller and larger
-/// than itself, and light.
-pub const WANT: u64 = 207
-pub const WANTS: u64 = 5
+pub const POSE: u64 = 205
+/// How close it likes its own kind to be.
+pub const SPACE: u64 = 206
 /// How much a meal, or a wound, changes what it wants.
-pub const LEARN: u64 = 212
+pub const LEARN: u64 = 207
 /// How full of energy it is before it has a child.
-pub const THRIFT: u64 = 213
+pub const THRIFT: u64 = 208
+/// How much the alarm of its own kind alarms it.
+pub const HEED: u64 = 209
+/// What it goes for, and what it avoids: when it is calm, how much more when it is hungry, and when it is alarmed.
+pub const WANT: u64 = 210
+pub const WANTS: u64 = 6
 /// How often copying it goes wrong.
-pub const ERR: u64 = 214
+pub const ERR: u64 = 228
 /// A gene that nothing in the sea depends on. What becomes of it shows what chance alone does.
-pub const IDLE: u64 = 215
-pub const GENES: u64 = 216
+pub const IDLE: u64 = 229
+pub const GENES: u64 = 230
 
 @inline
 fn byte(mut r: std.rand.Rng) -> u8 { (r.next() >> 56).to_u8() }
@@ -88,10 +90,12 @@ pub fn share(v: u8) -> f32 { v.to_f32() / 255.0 }
 @inline
 pub fn sway(v: u8) -> f32 { std.num.max(v.to_f32() / 127.5 - 1.0, -1.0) }
 
-/// Genes thrown together by chance, for a body of one part, or two or three.
+/// Genes thrown together by chance, for a body of one part, or up to four.
 pub fn chance(mut r: std.rand.Rng, mut g: [u8]) requires g.len == GENES {
     for i in 0..GENES { g[i] = byte(mut r) }
-    for p in 0..PARTS { g[p * ROW + IS] = if p == 0 || p <= r.below(3) { 255 } else { 0 } }
+    for p in 0..PARTS { g[p * ROW + IS] = if p == 0 || p <= r.below(4) { 255 } else { 0 } }
+    // It wants nothing yet.
+    for k in WANT..ERR { g[k] = 128 }
     g[ERR] = 200
     g[SIZE] = g[SIZE] / 2
 }
@@ -124,9 +128,9 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
             let b = 1 + r.below(PARTS - 1)
             if g[b * ROW + IS] < 128 { for k in 1..ROW { g[b * ROW + k] = byte(mut r) }; g[b * ROW + IS] = 255 }
         } else {
-            let i = if r.below(4) > 0 { a * ROW + 1 + r.below(ROW - 1) } else { SCENT + r.below(GENES - SCENT) }
+            let i = if r.below(2) > 0 { a * ROW + 1 + r.below(ROW - 1) } else { SCENT + r.below(GENES - SCENT) }
             // Some genes go round in a circle.
-            let round = i == SCENT || i == TASTE || (i < SCENT && (i % ROW == PHASE || i % ROW == ROUND))
+            let round = i == SCENT || (i < SCENT && (i % ROW == PHASE || i % ROW == ROUND))
             g[i] = if r.below(8) == 0 { byte(mut r) } else {
                 // Half a step more, as what follows rounds down.
                 let v = g[i].to_f32() + r.normal_f32() * 20.0 + 0.5
@@ -134,14 +138,23 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
             }
         }
     }
-    // A line that never made a mistake again could not come back from that either.
-    if any { g[ERR] = std.num.max(g[ERR], 4) }
+    if any {
+        // A line that never made a mistake again could not come back from that either.
+        g[ERR] = std.num.max(g[ERR], 4)
+        // Whoever differs smells a little different, up or down: the longer ago two had the same parent, the stranger they are.
+        g[SCENT] = g[SCENT].wrapping_add(DRIFT).wrapping_sub(r.below(2 * DRIFT.to_u64() + 1).to_u8())
+    }
     any
 }
 
+/// How far a scent goes with a mistake, at most. A child is never a stranger to its parent by that alone.
+priv const DRIFT: u8 = 2
+/// Scents that are so far apart are strange to each other.
+pub const ALIEN: u8 = 4
+
 /// Whether two scents are close enough for one kind.
 @inline
-pub fn alike(a: u8, b: u8) -> bool { let way = a.wrapping_sub(b); std.num.min(way, 0u8.wrapping_sub(way)) < 24 }
+pub fn alike(a: u8, b: u8) -> bool { let way = a.wrapping_sub(b); std.num.min(way, 0u8.wrapping_sub(way)) < ALIEN }
 
 @inline
 fn more(x: u8, y: u8) -> u32 { if x > y { (x - y).to_u32() } else { (y - x).to_u32() } }
@@ -157,6 +170,6 @@ pub fn apart(a: [u8], b: [u8]) -> f32 requires a.len == GENES && b.len == GENES 
         if x != y { sum += (ROW - 1).to_u32() * 255; continue }
         for k in 1..ROW { sum += more(a[p * ROW + k], b[p * ROW + k]) }
     }
-    for k in SCENT..ERR { let d = more(a[k], b[k]); sum += if k <= TASTE { 2 * std.num.min(d, 256 - d) } else { d }; n += 1 }
+    for k in SCENT..ERR { let d = more(a[k], b[k]); sum += if k == SCENT { 2 * std.num.min(d, 256 - d) } else { d }; n += 1 }
     (sum.to_f32() / (255.0 * n.to_f32())).min(1.0)
 }

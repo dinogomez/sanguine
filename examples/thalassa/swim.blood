@@ -37,7 +37,8 @@ pub fn pose(js: [Joint], mut out: Vec<Frame>, time: f32, snap: f32, strength: f3
         let j = js[n]
         if n == 0 { out.push(Frame {}); continue }
         let on = out[j.on.to_u64()]
-        let bend = strength * (j.swing * beat(time + j.when, snap) + j.steer.dot(turn))
+        // It bends to the side that the body wants to turn to, and beats harder if it is on the other one.
+        let bend = strength * (j.swing * (1.0 - j.lies.dot(turn)) * beat(time + j.when, snap) + j.steer.dot(turn))
         let own = j.rest.then_after(sanguine.Quat.about(j.hinge, bend))
         if j.twist != 0.0 { own = own.then_after(sanguine.Quat.about(sanguine.vec3(1.0, 0.0, 0.0), strength * j.twist * beat(time + j.when + 0.25, snap))) }
         out.push(Frame { at: on.at.add(on.turn.rotate(j.at)), turn: on.turn.then_after(own).normalize() })
@@ -45,13 +46,14 @@ pub fn pose(js: [Joint], mut out: Vec<Frame>, time: f32, snap: f32, strength: f3
 }
 
 /// Moves the body by a tick. `was` is where the cells were in it, `now` where they are, and `here` which of them there
-/// are. All seen from the trunk. `pushed` and `spun` is what others do to it, from outside.
+/// are. All seen from the trunk. `pushed` and `spun` is what others do to it, from outside. `veer` is the turn that its
+/// muscles row for, with a strength of `oar`: they hold the body back from any other, as a side does in the water.
 @inline(never)
-pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec3], now: [sanguine.Vec3], here: [u32], pushed: sanguine.Vec3, spun: sanguine.Vec3, space: Space) requires was.len == sites.len && now.len == sites.len && here.len == sites.len {
+pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec3], now: [sanguine.Vec3], here: [u32], pushed: sanguine.Vec3, spun: sanguine.Vec3, veer: sanguine.Vec3, oar: f32, space: Space) requires was.len == sites.len && now.len == sites.len && here.len == sites.len {
     // What all cells together weigh and how they are held back, as a matrix that says what push and spin it takes to move
     // and turn at some speed. The part of the push that the bending itself makes is kept apart.
     let (k, own) = ([0.0f32; 36], [0.0f32; 6])
-    let (n, sum, squares) = (0.0f32, sanguine.Vec3 {}, [0.0f32; 6])
+    let (n, sum, squares, row) = (0.0f32, sanguine.Vec3 {}, [0.0f32; 6], 0.0f32)
     let (moved, turned, spent) = (sanguine.Vec3 {}, sanguine.Vec3 {}, 0.0f32)
     let (last, axes) = (0xffffffffu32, [sanguine.Vec3 {}; 3])
     for i in 0..sites.len {
@@ -64,6 +66,8 @@ pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec
         }
         let u = r.sub(was[i])
         let w = s.size * s.size * s.size
+        // The farther out an oar is the better.
+        if s.job.to_u64() == MUSCLE { row += oar * w * r.len_sq() }
         // How fast it went, more or less, says how much the water holds it back along each axis of its part.
         let v = m.v.add(m.w.cross(r)).add(u)
         let (x, y, z) = (axes[0], axes[1], axes[2])
@@ -98,21 +102,21 @@ pub fn Motion.swim(mut m: Motion, js: [Frame], sites: [Site], was: [sanguine.Vec
     }
     if n == 0.0 { return }
     // Every cell is a ball that takes some push to spin too, or one alone would spin without end.
-    for c in [21u64, 28, 35] { k[c] += n * (BALL + ROLLS) }
+    for c in [21u64, 28, 35] { k[c] += n * (BALL + ROLLS) + row }
     let back = m.turn.inverse()
     // The trunk goes no farther than the ground and the surface, so what drives it on there drives nothing, or it would
     // glide along on that for ever.
     let drive = m.push.add(pushed)
     if (m.at.z == 0 && drive.z < 0.0) || (m.at.z == space.deep().cast_unsigned() && drive.z > 0.0) { drive.z = 0.0 }
     let (p, l) = (back.rotate(drive), back.rotate(m.spin.add(spun)))
-    let by = [p.x - own[0], p.y - own[1], p.z - own[2], l.x - own[3], l.y - own[4], l.z - own[5]]
+    let by = [p.x - own[0], p.y - own[1], p.z - own[2], l.x - own[3] + row * veer.x, l.y - own[4] + row * veer.y, l.z - own[5] + row * veer.z]
     let to = solve(k, by)
     m.v = sanguine.vec3(to[0], to[1], to[2])
     m.w = sanguine.vec3(to[3], to[4], to[5])
     let push = m.v.scale(n).add(m.w.cross(sum)).add(moved)
     let all = squares[0] + squares[1] + squares[2]
     let spin = sum.cross(m.v).add(m.w.scale(all)).sub(times(squares, m.w)).add(turned).add(m.w.scale(n * BALL))
-    m.work = std.num.max(0.0, spent + m.v.dot(sanguine.vec3(own[0], own[1], own[2]).sub(moved)) + m.w.dot(sanguine.vec3(own[3], own[4], own[5]).sub(turned)))
+    m.work = std.num.max(0.0, spent + m.v.dot(sanguine.vec3(own[0], own[1], own[2]).sub(moved)) + m.w.dot(sanguine.vec3(own[3], own[4], own[5]).sub(turned))) + row * veer.sub(m.w).dot(m.w).abs()
     m.push = m.turn.rotate(push)
     m.spin = m.turn.rotate(spin)
     // Nothing gets out of hand, whatever hits it. What keeps it going is up to the water alone.

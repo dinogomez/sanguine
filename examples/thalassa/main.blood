@@ -38,7 +38,7 @@ fn run(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } f
 }
 
 /// How many particles belong in a sea of that width.
-pub fn filled(bits: u32) -> u64 { 6000 << (2 * (bits.to_u64() - 5)) }
+pub fn filled(bits: u32) -> u64 { 3000 << (2 * (bits.to_u64() - 5)) }
 
 /// The story as a table.
 fn Sea.told(s: Sea) -> str {

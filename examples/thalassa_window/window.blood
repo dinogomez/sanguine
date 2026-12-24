@@ -28,26 +28,29 @@ pub fn run(sea: u64, ticks: u32) {
 pub fn print(sea: u64) -> u64 { std.hot.with_box<thalassa.Sea, u64>(sea) { s => std.hash.xxh64(s.save(), 0) } }
 
 /// Everything there is to see. The answer is how many numbers that takes; if there is no room nothing is written.
-/// 8 numbers first: the tick, how many particles, places for bodies and kinds there are, how many regions a side,
-/// how many moments the story has, how many first cells have descendants alive, and how many were ever born. Then
+/// 9 numbers first: the tick, how many particles, places for bodies and kinds there are, how many regions a side,
+/// how many moments the story has, how many first bodies have descendants alive, and how many bodies were ever born and
+/// cells ever bitten off. Then
 ///  - for each particle, always in the same order, 4 numbers: x and y in 16 bits each, a 65536th of the side of the sea
-///    each; z the same, then how wide it is in hundredths (8 bits), and what it does (3); whose it is, as in `Cell`; and
+///    each; z the same, then how wide it is in hundredths (8 bits), and what it does (3); whose it is, times 512, plus
+///    which of its cells it is, or less than that if it is loose, as in `Cell`; and
 ///    for cells which way out is, 127 times x, y and z, and the shade of its part, one byte each;
-///  - for each body 3: its kind; a byte in which the page puts its colour, one for how full it is, one for how hard it
-///    swims; and its cells;
+///  - for each body 4: its kind; a byte in which the page puts its colour, one for how full it is, one for how hard it
+///    swims and one for how alarmed it is; its cells, and 65536 more while it swallows; and how much of all it ever got
+///    was light, dust and flesh, 255 for all, one byte each;
 ///  - for each region of the surface its light, up to 255;
 ///  - for each kind 6: the one it came from, when it began, when it was last seen, how many cells it has now and had at
 ///    most, and a number to know it by, made of the genes of its first;
-///  - for each moment of the story 14, as in `Moment` and `did`; the last one is now.
+///  - for each moment of the story 17, as in `Moment` and `did`; the last one is now.
 @export("sea_look")
 pub fn look(sea: u64, mut out: [u32]) -> u32 {
     std.hot.with_box<thalassa.Sea, u32>(sea) { s =>
         let side = 1u64 << s.regions().bits.to_u64()
         let (n, m, k, t) = (s.cells.len(), s.bodies.len(), s.kinds.len(), s.story.len() + 1)
-        let size = 8 + n * 4 + m * 3 + side * side + k * 6 + t * 14
+        let size = 9 + n * 4 + m * 4 + side * side + k * 6 + t * 17
         if size > out.len { return size.to_u32() }
         let at = 0u64
-        for v in [s.tick, n, m, k, side, t, s.origins(), s.tally.born & 0xffffffff] { out[at] = v.to_u32(); at += 1 }
+        for v in [s.tick, n, m, k, side, t, s.origins(), s.tally.born & 0xffffffff, s.tally.bitten & 0xffffffff] { out[at] = v.to_u32(); at += 1 }
         for i in 0..n {
             let (c, to) = (s.cells[i], at + s.who[i].to_u64() * 4)
             let (b, wide, job, way) = (c.body(), thalassa.width(s.held[i]), 0u32, 0u32)
@@ -62,14 +65,19 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
             }
             out[to] = c.x >> 16 | c.y >> 16 << 16
             out[to + 1] = c.z >> 16 | (wide * 100.0).to_u32() << 16 | job << 24
-            out[to + 2] = c.tag
+            out[to + 2] = if b > 0 { (b << 9 | c.site()).to_u32() } else { c.tag }
             out[to + 3] = way
         }
         at += n * 4
         for b in 0..m {
             let l = s.bodies[b]
             let full = if l.room > 0 { (l.energy.to_f32() / l.room.to_f32()).min(1.0) } else { 0.0 }
-            for v in [l.kind, (full * 255.0).to_u32() << 8 | (l.urge * 255.0).to_u32() << 16, l.cells] { out[at] = v; at += 1 }
+            let (sun, dust, meat) = (l.sun.to_f32(), l.dust.to_f32(), l.meat.to_f32())
+            let part = 255.0 / (sun + dust + meat).max(1.0)
+            for v in [
+                l.kind, (full * 255.0).to_u32() << 8 | (l.urge * 255.0).to_u32() << 16 | (l.alarm * 255.0).to_u32() << 24, l.cells | if l.chew > 0.0 { 65536 } else { 0 },
+                (sun * part).to_u32() | (dust * part).to_u32() << 8 | (meat * part).to_u32() << 16,
+            ] { out[at] = v; at += 1 }
         }
         for i in 0..side * side { out[at + i] = (s.light[i] * 255.0).to_u32() }
         at += side * side
@@ -82,7 +90,7 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
         let (present, did) = s.moment()
         for i in 0..t {
             let v = if i + 1 < t { s.story[i] } else { present }
-            for x in [v.tick, v.cells, v.swim, v.big, v.bodies, v.kinds] { out[at] = x; at += 1 }
+            for x in [v.tick, v.cells, v.swim, v.big, v.bodies, v.kinds, v.lit, v.dust, v.meat] { out[at] = x; at += 1 }
             for k in 0u64..8 { out[at] = if i + 1 < t { s.did[i * 8 + k] } else { did[k] }; at += 1 }
         }
         size.to_u32()
@@ -97,9 +105,10 @@ fn byte(x: f32) -> u32 { (128.0 + 127.0 * x.clamp(-1.0, 1.0)).to_u32() }
 /// What there is to know about the body in that place, if it is still the one with that number (0: whoever is there): its
 /// number, the one it came from, when it was born, its cells, what it took to make them in cells that are 1 wide, its
 /// energy, how much it could hold, its kind, how far it has grown up, how fast it is, and how much of it is muscle; then
-/// how much it wants each thing (5), and how much of that it has learnt (5); how many cells it has that do each thing (8);
-/// and how many of its children live.
-pub const ONE: u64 = 30
+/// how much it wants each thing right now (6), and how much of that it has learnt (6); how many cells it has that do each
+/// thing (8); how many of its children live; what it got in its life from light, dust and flesh; how many cells were bitten
+/// off it; how alarmed it is; the body that it would go for if it hunts, and the one that it has to fear most (0: nobody).
+pub const ONE: u64 = 39
 
 @export("sea_one")
 pub fn one(sea: u64, body: u32, id: u32, mut out: [f64]) -> bool requires out.len == ONE {
@@ -112,12 +121,16 @@ pub fn one(sea: u64, body: u32, id: u32, mut out: [f64]) -> bool requires out.le
             l.stage.to_f64() / thalassa.STAGES.to_f64(), s.flesh[b].motion.v.len().to_f64(), l.muscle.to_f64() / l.bulk.to_f64(),
         ]
         for i in 0u64..11 { out[i] = all[i] }
-        for i in 0..thalassa.WANTS { out[11 + i] = s.want[b * thalassa.WANTS + i].to_f64(); out[16 + i] = s.learnt[b * thalassa.WANTS + i].to_f64() }
-        for i in 0u64..8 { out[21 + i] = 0.0 }
-        for i in 0..s.flesh[b].sites.len() { if s.flesh[b].here[i] > 0 { out[21 + s.flesh[b].sites[i].job.to_u64()] += 1.0 } }
+        for i in 0..thalassa.WANTS { out[11 + i] = s.wants(b, i).to_f64(); out[17 + i] = s.learnt[b * thalassa.WANTS + i].to_f64() }
+        for i in 0u64..8 { out[23 + i] = 0.0 }
+        for i in 0..s.flesh[b].sites.len() { if s.flesh[b].here[i] > 0 { out[23 + s.flesh[b].sites[i].job.to_u64()] += 1.0 } }
         let children = 0u32
         for c in s.bodies { if c.id != 0 && c.parent == l.id { children += 1 } }
-        out[29] = children.to_f64()
+        let more = [children.to_f64(), l.sun.to_f64(), l.dust.to_f64(), l.meat.to_f64(), l.wounds.to_f64(), l.alarm.to_f64()]
+        for i in 0u64..6 { out[31 + i] = more[i] }
+        let (prey, threat) = s.minds(b)
+        out[37] = prey.to_f64()
+        out[38] = threat.to_f64()
         true
     }
 }

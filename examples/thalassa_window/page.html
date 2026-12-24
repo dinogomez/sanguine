@@ -29,16 +29,19 @@ ul { padding-left: 16px; display: grid; gap: 5px }
 canvas.chart { display: block; width: 100%; margin-top: 8px }
 #tree { cursor: pointer }
 #keys { position: fixed; left: 28px; bottom: 24px; max-width: calc(100% - 390px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
-#speed { display: flex }
+#speed, .group { display: flex; align-items: center }
 button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161ad9; border-radius: 8px; padding: 0 15px }
 input, select { font-size: 16px }
 button, select { cursor: pointer; white-space: nowrap }
 select { width: 140px }
 button:hover, select:hover { background: #26282f }
 button[aria-pressed=true] { background: var(--ink); color: #101114; border-color: var(--ink) }
-#speed button { border-radius: 0; margin-left: -1px }
+#speed button, .group button { border-radius: 0; margin-left: -1px }
 #speed button:first-child { border-radius: 8px 0 0 8px; margin: 0 }
-#speed button:last-child { border-radius: 0 8px 8px 0 }
+#speed button:last-child, .group button:last-child { border-radius: 0 8px 8px 0 }
+.group span { display: flex; align-items: center; min-height: 44px; border: 1px solid var(--line); border-radius: 8px 0 0 8px; background: #15161ad9; color: var(--soft); padding: 0 11px 0 13px }
+#paint { width: auto }
+.who { display: block; width: 100%; margin-top: 8px; padding: 8px 13px; font-size: 14px; text-align: left; white-space: normal }
 form { display: flex }
 form input { width: 82px; border-radius: 0 8px 8px 0; border-left: 0; font-variant-numeric: tabular-nums }
 form button { border-radius: 8px 0 0 8px }
@@ -55,28 +58,30 @@ form button { border-radius: 8px 0 0 8px }
 </head>
 <body>
 <canvas id="view" tabindex="0" aria-label="The sea. Drag or use the arrow keys to look around, hold Shift and drag to move along, scroll or use plus and minus to come closer, click a body to follow it, press Escape to let it go."></canvas>
-<header><h1>Thalassa</h1><p id="age">Opening the sea</p></header>
+<header><h1>Thalassa</h1><p id="age">Opening the sea</p><p class="small" id="none" role="status"></p></header>
 <aside id="panel" aria-label="About this sea">
-  <section id="one" hidden><h2 id="name"></h2><p class="small" id="life"></p><div id="types" class="rows"></div><p class="small gap" id="mind"></p></section>
+  <section id="one" hidden><h2 id="name"></h2><p class="small" id="life"></p><div id="types" class="rows"></div><p class="small gap" id="mind"></p><button class="who" id="its_prey" hidden></button><button class="who" id="its_foe" hidden></button></section>
+  <section><h2>Who eats whom</h2><div class="rows" id="web"></div><canvas class="chart" id="ate" role="img" aria-label="Living cells over time by what their bodies live on"></canvas><p class="small gap" id="bites"></p></section>
   <section><h2>Branches of life</h2><p class="small" id="kinds"></p><canvas class="chart" id="tree" tabindex="0" role="spinbutton" aria-label="Tree of the largest species. The up and down keys visit the next one that lives."></canvas>
     <p class="small gap">The largest species, and those they came from. Each line is one, thicker the more cells it had, in the colour of its gills. Grey ones died out. Click a coloured one to visit it.</p></section>
   <section><h2>What cells do</h2><canvas class="chart" id="did" role="img" aria-label="Living cells over time by how they share their work"></canvas><div class="rows" id="key"></div></section>
   <section><h2>How it works</h2>
     <p class="small gap">Dust soaks up light, and the more energy is in a grain, the larger it is. Genes list the parts of a body: which part grows on which, how long and thick it is, how many there are of it, how large its cells are, what they do, and how it beats. Everything else follows from a few rules.</p>
     <ul class="small gap">
-      <li>A gill takes in dust that it touches, and a jaw bites cells of bodies with the one scent that fits it. Neither can take hold of anything larger than itself.</li>
-      <li>What a body takes in becomes its next cell. It starts small and grows up.</li>
+      <li>Leaves live on light and gills on dust. Jaws take what is dead, and bite strangers that are smaller than their own body.</li>
+      <li>What a body takes in becomes its next cell, until it is grown up.</li>
       <li>One that is grown up splits off a child once it has as much energy as its genes ask for, often with mistakes in the genes.</li>
-      <li>Cells and work cost energy. Who runs out falls apart, and is dust again.</li>
-      <li>Muscles only bend joints. Swimming is what the water makes of that.</li>
-      <li>Everyone goes for what they like. Each meal and each wound changes what that is.</li>
+      <li>Every mistake changes the scent a little. Who smells alike does not bite each other, so cousins of long ago are strangers.</li>
+      <li>Cells and work cost energy. Who runs out lives on its own flesh, until nothing is left. The dead sink and rot, and are dust again.</li>
+      <li>Muscles only bend joints and turn the body. Swimming is what the water makes of that.</li>
+      <li>Bodies see and smell food, light, their own kind, prey and jaws. The first ones do not care about any of it. How much one goes for each, or away from it, when it is calm, hungry or alarmed, is in the genes, and meals and wounds change it.</li>
     </ul>
-    <p class="small gap">No rule says who is fit, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one, and gives it a colour of its own. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
+    <p class="small gap">No rule says who hunts, who flees, who stays together, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one, and gives it a colour of its own. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
 </aside>
 <div id="keys">
   <div id="speed" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="fast">Fast</button><button id="full">Full</button></div>
-  <button id="meet">Follow a body</button>
-  <button id="jobs" aria-pressed="false">Show what cells do</button>
+  <div class="group" role="group" aria-label="Follow"><span>Follow a</span><button id="hunter">Hunter</button><button id="prey">Prey</button><button id="shoal">Shoal</button></div>
+  <select id="paint" aria-label="Colours"><option value="0">Colours by species</option><option value="1">Colours by what cells do</option><option value="2">Colours by what they eat</option></select>
   <select id="old" aria-label="Go to another age or another sea" disabled><option value="" disabled selected>Other ages</option></select>
   <form id="again"><button disabled>From nothing</button><input id="seed" inputmode="numeric" maxlength="9" placeholder="seed" aria-label="Seed of the new sea"></form>
 </div>
@@ -87,7 +92,7 @@ form button { border-radius: 8px 0 0 8px }
 @ARK@
 <script>
 // Numbers that `look` and `one` in window.blood write.
-const HEAD = 8, CELL = 4, BODY = 3, KIND = 6, MOMENT = 14, ONE = 30
+const HEAD = 9, CELL = 4, BODY = 4, KIND = 6, MOMENT = 17, ONE = 39
 // Below the panel nothing is hidden: the middle of the picture is the middle of what the panel leaves free.
 const PANEL = 350
 
@@ -140,6 +145,8 @@ const within = (v, a, b) => Math.min(b, Math.max(a, v))
 const JOBS = [['Leaf', 'catches light', '#2fd06a'], ['Gill', 'takes in dust', '#ffb020'], ['Jaw', 'bites others', '#ff3346'], ['Muscle', 'bends joints', '#ff52c5'], ['Shell', 'keeps jaws off', '#4a7dff'], ['Spine', 'hurts who bites', '#eef0ff'], ['Eye', 'sees far', '#2fe3ee'], ['Fat', 'stores energy', '#a368ff']]
 const light = colours => new Float32Array(colours.flatMap(c => [1, 3, 5].map(k => (parseInt(c.slice(k, k + 2), 16) / 255) ** 2.2)))
 const PAINT = light(JOBS.map(j => j[2]))
+// What a body can live on.
+const DIETS = [['Light eaters', '#22a98f'], ['Dust eaters', '#d39a00'], ['Flesh eaters', '#ee3338']], PLATE = light(DIETS.map(d => d[1]))
 
 // ---- The picture
 //
@@ -165,7 +172,7 @@ function build() {
 float seen(vec3 p) { float far = distance(p, eye); return (1. - smoothstep(side * .36, side * .5, length(p.xz))) * exp(-max(0., far - focus) / (12. + focus * .5)); }`
   cells = program(`${SEA}
 layout(location=0) in uvec4 now; layout(location=1) in uvec4 was;
-uniform usampler2D bodies; uniform sampler2D lamps; uniform ivec3 mid; uniform vec3 paint[8]; uniform float time; uniform int hero, jobs;
+uniform usampler2D bodies; uniform sampler2D lamps; uniform ivec3 mid; uniform vec3 paint[8], plate[3]; uniform float time; uniform int hero, prey, foe, shoal, jobs;
 flat out vec3 colour, at, gaze; flat out float r, soft, glow; out vec2 uv;
 // How far around the circle of colours those of a leaf, a gill, a jaw, a muscle, a shell, a spine, an eye and fat are.
 const float away[8] = float[8](1.7, 0., 3.4, 2.7, -1.2, 0., 0., 1.);
@@ -177,23 +184,29 @@ void main() {
   vec4 lamp = texture(lamps, vec2(b) / 65536.);
   uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; soft = 0.; glow = 0.; gaze = vec3(0.);
   if (body == 0) {
-    r = .15 * wide_; colour = vec3(.27, .29, .30) * (.35 + .9 * lamp.r);
+    // Remains of the dead are larger than dust, and red.
+    bool flesh = now.z == 1u; r = (flesh ? .24 : .15) * wide_; colour = (flesh ? vec3(.42, .10, .07) : vec3(.27, .29, .30)) * (.35 + .9 * lamp.r);
   } else {
     uvec4 b = texelFetch(bodies, ivec2(body & 1023, body >> 10), 0);
-    float hue = float(b.y & 255u) / 256. * 6.2831853, full_ = float(b.y >> 8 & 255u) / 255., shade = float(now.w >> 24) / 255.;
+    float hue = float(b.y & 255u) / 256. * 6.2831853, full_ = float(b.y >> 8 & 255u) / 255., alarm = float(b.y >> 24) / 255., shade = float(now.w >> 24) / 255.;
     r = .46 * wide_;
-    // By what the cell does; or in the colours of the species. Its gills have the one that it has in the tree, and
+    // By what the cell does, or what the body lives on; or in the colours of the species. Its gills have the one that it has in the tree, and
     // whatever else its cells do has another one, always as far from that. Each part has its own shade of that.
-    vec3 own = pow(clamp(.6 + .48 * cos(hue + away[job] + (shade - .5) * .7 - vec3(0., 2.0944, 4.1888)), 0., 1.), vec3(1.8)) * (.62 + .75 * shade) + .015;
-    colour = jobs > 0 ? paint[job] : job == 6 ? vec3(.86, .87, .84) : job == 2 || job == 5 ? mix(own, paint[job], .55) : own;
+    vec3 own = pow(clamp(.56 + .5 * cos(hue + away[job] + (shade - .5) * .7 - vec3(0., 2.0944, 4.1888)), 0., 1.), vec3(1.8)) * (.62 + .75 * shade) + .015;
+    vec3 meals = vec3(b.w & 255u, b.w >> 8 & 255u, b.w >> 16 & 255u) / 255.; meals = pow(meals, vec3(2.)); meals /= max(meals.x + meals.y + meals.z, .001);
+    colour = jobs == 1 ? paint[job] : jobs == 2 ? (b.w == 0u ? vec3(.3) : mat3(plate[0], plate[1], plate[2]) * meals) * (job == 2 ? 1.25 : .55 + .6 * shade) : job == 6 ? vec3(.86, .87, .84) : job == 2 || job == 5 ? mix(own, paint[job], .55) : own;
     if (job == 6) gaze = (vec3(now.w & 255u, now.w >> 16 & 255u, now.w >> 8 & 255u) - 128.) / 127. * vec3(1., -1., 1.);
     // Every body is a little lighter or darker than the next, so that one can be told from another of its kind.
     colour *= .82 + .36 * fract(float(body) * .618034);
     colour *= .6 + .3 * full_ + .45 * lamp.r;
-    bool other = hero > 0 && body != hero;
-    if (other) colour = mix(colour, vec3(dot(colour, vec3(.33))), .25) * .36; else if (hero > 0) { colour *= 1.2; glow = .06; }
+    // Whoever is bitten flashes, and jaws glow while they swallow.
+    glow = smoothstep(.85, 1., alarm); colour = mix(colour, vec3(.95, .93, .85) * (.5 + .5 * lamp.r), .5 * glow); glow *= .15;
+    if (job == 2 && b.z > 65535u) { colour = mix(colour, vec3(1., .16, .08), .7); glow = .7; }
+    // Whoever is followed stands out, and with it whom it could bite and who could bite it, or all of its kind.
+    bool other = hero > 0 && (shoal > 0 ? int(b.x) + 1 != shoal : body != hero && body != prey && body != foe);
+    if (other) colour = mix(colour, vec3(dot(colour, vec3(.33))), .3) * .4; else if (hero > 0) { colour *= 1.2; glow += .06; }
     // Nobody stands in the way of who is followed.
-    if (other && hero > 0) r *= smoothstep(.62, .85, far / focus);
+    if (other) r *= smoothstep(.62, .85, far / focus);
   }
   // Nothing sticks to the eye.
   r *= smoothstep(.1, body == 0 ? .8 : .4, far / focus);
@@ -286,9 +299,9 @@ function adopt({ all, one: told, rate, got }) {
   gl.bindVertexArray(vao);
   [now.cells, was].forEach((list, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k]); gl.bufferData(gl.ARRAY_BUFFER, list, gl.STREAM_DRAW); gl.enableVertexAttribArray(k); gl.vertexAttribIPointer(k, 4, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(k, 1) })
   gl.bindTexture(gl.TEXTURE_2D, bodies)
-  const rows = Math.ceil(m / 1024), table = new Uint32Array(rows * 1024 * 3); table.set(now.bodies)
+  const rows = Math.ceil(m / 1024), table = new Uint32Array(rows * 1024 * BODY); table.set(now.bodies)
   const hues = tints(kinds); for (let b = 1; b < m; b++) table[b * BODY + 1] = table[b * BODY + 1] & ~255 | hues[now.bodies[b * BODY]]; now.hues = hues
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32UI, 1024, rows, 0, gl.RGB_INTEGER, gl.UNSIGNED_INT, table)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1024, rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, table)
   gl.bindTexture(gl.TEXTURE_2D, lamps); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, side, side, 0, gl.RED, gl.UNSIGNED_BYTE, Uint8Array.from(now.light))
   if (first) { aim.at = busiest(); camera.at = [...aim.at]; aim.far = home(); camera.far = aim.far * 1.3 }
@@ -310,6 +323,9 @@ function busiest() {
   for (let g = 0; g < 256; g++) { let sum = 0; for (let k = 0; k < 16; k++) sum += n[(g + (k & 3)) & 15 | ((g >> 4) + (k >> 2) & 15) << 4]; if (sum > most) { most = sum; best = g } }
   return [((best & 15) + 2) / 16 * now.side, 16, ((best >> 4) + 2) / 16 * now.side]
 }
+/// How many cells a body has, and what it lives on: 0 to 2 as in DIETS, or -1 if it is too young to say.
+const cellsOf = b => now.bodies[b * BODY + 2] & 65535
+const lives = b => { const v = now.bodies[b * BODY + 3], all = [v & 255, v >> 8 & 255, v >> 16 & 255], most = Math.max(...all); return most ? all.indexOf(most) : -1 }
 const home = () => Math.min(now.side * .55, 150)
 /// Where a cell is, in cells: across, down and along.
 const place = i => [(now.cells[i * CELL] & 0xffff) * now.side / 65536, (now.cells[i * CELL + 1] & 0xffff) * now.side / 65536, (now.cells[i * CELL] >>> 16) * now.side / 65536]
@@ -326,7 +342,7 @@ function lens() {
   const { yaw, pitch, far } = camera, c = Math.cos(pitch), z = [Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c], x = [Math.cos(yaw), 0, -Math.sin(yaw)]
   const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]], eye = z.map(v => v * far)
   const wide = innerWidth, tall = innerHeight, narrow = wide <= 760, f = 2.1 * (narrow ? Math.min(1, wide / tall * 1.3) : 1), a = tall / wide, near = Math.max(.5, far * .04), end = 900
-  const sx = narrow ? 0 : -PANEL / wide * .8, sy = narrow ? .36 : 0, dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2])
+  const sx = narrow ? 0 : -PANEL / wide * .8, sy = narrow ? 1 - (90 + $('keys').offsetTop) / tall : 0, dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2])
   const k = (near + end) / (near - end), m = 2 * near * end / (near - end), rows = [x, y, z].map(v => [...v, dot(v)]), cam = new Float32Array(16)
   for (let i = 0; i < 4; i++) { cam[i * 4] = f * a * rows[0][i] - sx * rows[2][i]; cam[i * 4 + 1] = f * rows[1][i] - sy * rows[2][i]; cam[i * 4 + 2] = k * rows[2][i] + (i == 3 ? m : 0); cam[i * 4 + 3] = -rows[2][i] }
   return { cam, eye, right: x, up: y, f, range: [near, end] }
@@ -354,7 +370,7 @@ function frame(time) {
   if (time - judged > 2500) { if (slowness > 45 && sharp > .5 && !window.CLOCK) sharp *= .75; judged = time }
   if (targets?.[0].w != w || targets[0].h != h) { targets?.forEach(t => t.drop()); targets = [target(w, h, fine, gl.LINEAR, true), target(w / 4, h / 4, fine, gl.LINEAR), target(w / 4, h / 4, fine, gl.LINEAR)] }
   const [scene, small, other] = targets, { cam, eye, right, up, f, range } = lens(), units = 65536 / now.side
-  const mid = [0, 2, 1].map(k => Math.round(camera.at[k] * units)), all = { cam, eye, right, up, side: now.side, pixel: 2 / (f * h), focus: camera.far, mid: [mid[0] & 0xffff, mid[1] & 0xffff, mid[2]], time: moment(), paint: PAINT, bodies: 0, lamps: 1, hero: one?.body ?? 0, jobs: +jobs, T: calm ? 0 : clock() / 1000, size: [w, h], range }
+  const mid = [0, 2, 1].map(k => Math.round(camera.at[k] * units)), all = { cam, eye, right, up, side: now.side, pixel: 2 / (f * h), focus: camera.far, mid: [mid[0] & 0xffff, mid[1] & 0xffff, mid[2]], time: moment(), paint: PAINT, plate: PLATE, bodies: 0, lamps: 1, hero: one?.body ?? 0, prey: one?.prey ?? 0, foe: one?.foe ?? 0, shoal: one?.shoal ? now.bodies[one.body * BODY] + 1 : 0, jobs: +paints, T: calm ? 0 : clock() / 1000, size: [w, h], range }
   const bind = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t) }, into = t => { gl.bindFramebuffer(gl.FRAMEBUFFER, t && t.f); gl.viewport(0, 0, t ? t.w : w, t ? t.h : h) }
   into(scene); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
   bind(1, lamps); bind(0, bodies); gl.bindVertexArray(vao); use(cells, all); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, now.n)
@@ -394,7 +410,7 @@ canvas.onpointerup = canvas.onpointercancel = e => {
     const body = now.cells[i * CELL + 2] >>> 9; if (!body) continue
     const p = place(i), x = short(camera.at[0], p[0]), y = camera.at[1] - p[1], z = short(camera.at[2], p[2]), at = k => cam[k] * x + cam[4 + k] * y + cam[8 + k] * z + cam[12 + k], w = at(3)
     // Who stands between the eye and whoever is followed is not drawn.
-    if (w < (one?.body > 0 && body != one.body ? camera.far * .7 : 1)) continue
+    if (w < (one?.body > 0 && (one.shoal ? now.bodies[body * BODY] != now.bodies[one.body * BODY] : ![one.body, one.prey, one.foe].includes(body)) ? camera.far * .7 : 1)) continue
     const d = Math.hypot((at(0) / w + 1) / 2 * innerWidth - e.clientX, (1 - at(1) / w) / 2 * innerHeight - e.clientY), size = innerHeight / w
     if (d < Math.max(size, 14) && w + d * .2 < least) { least = w + d * .2; best = body }
   }
@@ -418,29 +434,42 @@ function count() {
   for (let i = 0; i < now.n; i++) { const tag = now.cells[i * CELL + 2]; if (tag > 511) does[(tag >>> 9) * 8 + (now.cells[i * CELL + 1] >>> 24)]++ }
   return now.many = does
 }
-/// One worth watching: large, and with cells that do different things. Not the same one again.
+/// Somebody worth watching: large, and with cells that do different things. Not the same one again. `kind` is a species,
+/// or -1 for any; `what` one of those that the buttons name.
 const met = new Set()
-function worth(kind = -1) {
-  const does = count(); let best = 0, most = kind < 0 ? 0 : -1
+function worth(kind = -1, what = '') {
+  const does = count(), near = what == 'shoal' && crowds(); let best = 0, most = kind < 0 ? 0 : -1
   for (let b = 1; b < now.m; b++) {
-    if (met.has(b) || kind >= 0 && now.bodies[b * BODY] != kind || !now.bodies[b * BODY + 2]) continue
+    const n = cellsOf(b), diet = lives(b), alarm = now.bodies[b * BODY + 1] >>> 24
+    if (met.has(b) || kind >= 0 && now.bodies[b * BODY] != kind || !n) continue
+    if (what == 'hunter' && (diet != 2 || !does[b * 8 + 2] || does[b * 8 + 3] < 2) || what == 'prey' && (diet == 2 || does[b * 8 + 3] < 2)) continue
     let jobs = 0; for (let k = 0; k < 8; k++) if (does[b * 8 + k] > 1) jobs++
-    const good = Math.min(now.bodies[b * BODY + 2], 250) ** .6 * (1 + jobs) * (does[b * 8 + 3] > 1 ? 2 : 1) * (does[b * 8 + 6] > 1 ? 1.3 : 1)
+    const good = near ? near[b] : Math.min(n, 250) ** .6 * (1 + jobs) * (does[b * 8 + 3] > 1 ? 2 : 1) * (does[b * 8 + 6] > 1 ? 1.3 : 1) * (what == 'prey' ? alarm + 8 : 1)
     if (good > most) { most = good; best = b }
   }
   if (best) met.add(best); else met.clear()
   return best
 }
-$('meet').onclick = () => { const b = now && (worth() || worth()); if (b) follow(b) }
+/// For each body that swims how many others of its species are close to it.
+function crowds() {
+  const does = count(), at = new Float32Array(now.m * 4), near = new Uint16Array(now.m)
+  for (let i = 0; i < now.n; i++) { const b = now.cells[i * CELL + 2] >>> 9; if (b && !at[b * 4 + 3]) at.set([...place(i), 1], b * 4) }
+  for (let a = 1; a < now.m; a++) if (at[a * 4 + 3] && does[a * 8 + 3] > 1) for (let b = a + 1; b < now.m; b++) if (at[b * 4 + 3] && does[b * 8 + 3] > 1 && now.bodies[a * BODY] == now.bodies[b * BODY] && Math.hypot(short(at[a * 4], at[b * 4]), at[a * 4 + 1] - at[b * 4 + 1], short(at[a * 4 + 2], at[b * 4 + 2])) < 24) { near[a]++; near[b]++ }
+  return near
+}
+for (const what of ['hunter', 'prey', 'shoal']) $(what).onclick = () => {
+  const b = now && (worth(-1, what) || worth(-1, what)); if (!b) { $('none').textContent = `There is no ${what} just now.`; setTimeout(() => { $('none').textContent = '' }, 4000); return }
+  follow(b); if (what == 'shoal') { one.shoal = true; aim.far = 46 } else aim.far = Math.max(aim.far, 26)
+}
 
-let jobs = false
-$('jobs').onclick = () => { jobs = !jobs; $('jobs').ariaPressed = jobs }
+let paints = 0
+$('paint').onchange = e => { paints = +e.target.value; if (pointed) canvas.focus() }
 const RATES = { pause: 0, slow: 8, fast: 24, full: 1000 }
 let speed = 'fast', earlier = 'fast'
 function go(name) { if (name != 'pause') earlier = name; speed = name; asked = performance.now(); tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
 for (const k in RATES) $(k).onclick = () => go(k)
 let picks = 0, pointed = false
-const fresh = () => { leave(); met.clear(); now = next = null; picks++; era++; drawn = -1e9; $('age').textContent = 'A new sea' }
+const fresh = () => { leave(); met.clear(); now = next = null; bites = []; picks++; era++; drawn = -1e9; $('age').textContent = 'A new sea' }
 // One from nothing is narrower, so that time goes faster in it.
 $('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').placeholder = seed; $('old').value = ''; fresh(); tell({ seed: [seed, 6] }); go('full') }
 // The other seas come after the script, so that nobody has to wait for them. What they are called is what their files were.
@@ -452,8 +481,8 @@ function offer() {
   $('old').disabled = false
 }
 // Whoever picks with the mouse gets the keys for the view back; whoever does with the keys can go on to the next.
-$('old').onpointerdown = () => { pointed = true }
-$('old').onkeydown = () => { pointed = false }
+$('keys').onpointerdown = () => { pointed = true }
+$('keys').onkeydown = () => { pointed = false }
 $('old').onchange = async ({ target }) => {
   const n = ++picks
   if (pointed) canvas.focus()
@@ -467,7 +496,9 @@ onkeydown = e => {
   else if (e.key == '+' || e.key == '=') closer(1.2)
   else if (e.key == '-') closer(1 / 1.2)
   else if (e.key == ' ' && e.target.tagName != 'BUTTON') go(speed == 'pause' ? earlier : 'pause')
-  else if (e.key == 'f') $('meet').click()
+  else if (e.key == 'h') $('hunter').click()
+  else if (e.key == 'p') $('prey').click()
+  else if (e.key == 's') $('shoal').click()
   else if (e.key == 'Escape') leave()
   else return
   e.preventDefault()
@@ -488,19 +519,29 @@ const kind = k => { const o = k * KIND, [parent, born, last, cells, most, seed] 
 const named = k => { const s = kind(k), a = word(kind(s.parent).seed, GENUS); return `${a[0].toUpperCase()}${a.slice(1)} ${word(s.seed, OWN)}` }
 
 /// The colour of a species on paper, as the shader has it.
-const wheel = hue => `rgb(${[0, 1, 2].map(k => Math.round(255 * (within(.6 + .48 * Math.cos((hue / 128 - k * 2 / 3) * Math.PI), 0, 1) ** 1.8 + .015) ** (1 / 2.2)))})`
+const wheel = hue => `rgb(${[0, 1, 2].map(k => Math.round(255 * (within(.56 + .5 * Math.cos((hue / 128 - k * 2 / 3) * Math.PI), 0, 1) ** 1.8 + .015) ** (1 / 2.2)))})`
 let tree = [], drawn = -1e9, epoch = 0
 onresize = () => { if (now) { drawn = -1e9; report() } }
 function report() {
   const alive = () => { let n = 0; for (let k = 1; k < now.kinds.length / KIND; k++) if (now.kinds[k * KIND + 3] >= 50) n++; return n }
-  const [, living, , , bodies_, , ...does] = now.story.subarray(-MOMENT), origins = now.all[6]
+  const [, living, , , bodies_, , , , , ...does] = now.story.subarray(-MOMENT), origins = now.all[6]
   $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), `, ${number(living)} living cells in ${number(bodies_)} bodies. ${number(now.all[7])} were born so far.`)
   share.forEach((b, k) => { b.textContent = number(does[k]) })
   // Every 256 ticks the sea counts its species and moves them up in the list, so what is drawn before that is over.
   if (performance.now() - drawn < 900 && now.tick >> 8 == epoch && !window.CLOCK) return
   drawn = performance.now(); epoch = now.tick >> 8
   $('kinds').textContent = `${alive()} species of 50 cells or more live now. ${number(now.kinds.length / KIND - 1)} are on record. All that live come from ${origins == 1 ? 'one first body' : `${number(origins)} first bodies`}.`
-  grow(); layers()
+  grow(); web(); layers('ate', 6, DIETS); layers('did', 9, JOBS.map(j => [j[0], j[2]]))
+}
+/// What bodies live on, how large those are, and how much is bitten off.
+let bites = []
+function web() {
+  const n = [0, 0, 0], cells = [0, 0, 0]
+  for (let b = 1; b < now.m; b++) { const d = cellsOf(b) ? lives(b) : -1; if (d >= 0) { n[d]++; cells[d] += cellsOf(b) } }
+  $('web').replaceChildren(...DIETS.flatMap(([name, colour], d) => { const m = el('span', { className: 'mark', textContent: name }); m.style.setProperty('--of', colour); return [m, el('span', { textContent: n[d] ? `${number(cells[d] / n[d])} cells each` : '' }), el('b', { textContent: number(n[d]) })] }))
+  bites = [...bites.filter(b => b[0] < now.tick && b[0] > now.tick - 1000), [now.tick, now.all[8]]]
+  const [t, many] = bites[0]
+  $('bites').textContent = `${now.tick - t > 40 ? `${number((now.all[8] - many) / (now.tick - t) * 100)} bites in 100 ticks. ` : ''}Whoever is bitten flashes. Jaws glow while they swallow.`
 }
 const paper = (id, tall) => { const c = $(id), w = c.clientWidth, s = Math.max(devicePixelRatio, 1); c.style.height = tall + 'px'; if (c.width != Math.round(w * s) || c.height != Math.round(tall * s)) { c.width = Math.round(w * s); c.height = Math.round(tall * s) } const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, tall); return [g, w] }
 /// The largest species there ever were, with all those they came from.
@@ -526,27 +567,39 @@ $('tree').onkeydown = e => {
   const i = live.findIndex(s => one?.body > 0 && s.k == now.bodies[one.body * BODY])
   e.preventDefault(); visit(live.at((Math.max(i, step < 0 ? 0 : -1) + step) % live.length))
 }
-/// How many cells did what, one on top of the other.
-function layers() {
-  const n = now.story.length / MOMENT, tall = 84, [g, w] = paper('did', tall), rows_ = []; for (let i = 0; i < n; i++) rows_.push([now.story[i * MOMENT], ...now.story.subarray(i * MOMENT + 6, i * MOMENT + 14)])
-  if (rows_.length < 2) return
-  const most = Math.max(1, ...rows_.map(r => r.slice(1).reduce((a, b) => a + b))), x = r => (r[0] - rows_[0][0]) / Math.max(1, now.tick - rows_[0][0]) * w, base = rows_.map(() => 0)
-  for (let k = 0; k < 8; k++) { g.fillStyle = JOBS[k][2]; g.beginPath(); rows_.forEach((r, i) => g.lineTo(x(r), tall - base[i] / most * tall)); rows_.forEach((r, i) => { base[i] += r[k + 1] }); for (let i = rows_.length - 1; i >= 0; i--) g.lineTo(x(rows_[i]), tall - base[i] / most * tall); g.fill() }
+/// Numbers of cells over time, one on top of the other: those that a moment has from place `from` on, by name and colour.
+function layers(id, from, kinds) {
+  const n = now.story.length / MOMENT, tall = 84, [g, w] = paper(id, tall), at = (i, k) => now.story[i * MOMENT + k], start = at(0, 0), x = i => (at(i, 0) - start) / Math.max(1, now.tick - start) * w
+  if (n < 2) return
+  const base = new Array(n).fill(0); let most = 1
+  for (let i = 0; i < n; i++) most = Math.max(most, kinds.reduce((sum, _, k) => sum + at(i, from + k), 0))
+  kinds.forEach(([, colour], k) => {
+    g.fillStyle = colour; g.beginPath(); for (let i = 0; i < n; i++) g.lineTo(x(i), tall - base[i] / most * tall)
+    for (let i = 0; i < n; i++) base[i] += at(i, from + k)
+    for (let i = n - 1; i >= 0; i--) g.lineTo(x(i), tall - base[i] / most * tall); g.fill()
+  })
+  // What it was at the time that is pointed at.
+  $(id).onpointermove = e => { let i = 0; while (i + 1 < n && x(i + 1) <= e.offsetX) i++; $(id).title = `Tick ${number(at(i, 0))}: ` + kinds.map(([name], k) => `${name.toLowerCase()} ${number(at(i, from + k))}`).join(', ') }
 }
 
 /// What the sea says about who is followed. It may still be about the one before.
-const TASTES = ['dust', 'those that smell like itself', 'strangers smaller than itself', 'strangers larger than itself', 'light']
+const TASTES = ['food', 'light', 'its own kind', 'the way its own kind goes', 'those it can bite', 'those that can bite it'], MEALS = ['light', 'dust', 'flesh']
 function about(told) {
   if (!one || told?.[0] != one.body) return
   // Whoever was clicked on may have died since the picture was taken, and their place be empty or somebody else's.
   if ((told[4] ?? Infinity) > one.since) return leave()
   if (told.length == 2) { one.body = -1; $('life').textContent = 'It has died.'; return }
-  const [, , id, parent, born, cells, bulk, energy, room, k, grown, , muscle, ...rest] = told, want = rest.slice(0, 5), learnt = rest.slice(5, 10), does = rest.slice(10, 18), children = rest[18]
+  const [, , id, parent, born, cells, bulk, energy, room, k, grown, , muscle, ...rest] = told, want = rest.slice(0, 6), learnt = rest.slice(6, 12), does = rest.slice(12, 20), [children, ...meals] = rest.slice(20, 24), [wounds, alarm, prey, foe] = rest.slice(24)
+  one.prey = prey; one.foe = foe
   one.since = Infinity; $('one').hidden = false; $('name').textContent = named(k)
-  $('life').textContent = `${grown < 1 ? `Young, ${Math.round(100 * grown)}% grown up` : 'Grown up'}, with ${number(cells)} cells. ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${children ? `${number(children)} of its children ${children > 1 ? 'live' : 'lives'}. ` : ''}${number(kind(k).cells)} cells of its species live.`
+  $('life').textContent = `${grown < 1 ? `Young, ${Math.round(100 * grown)}% grown up` : 'Grown up'}, with ${number(cells)} cells. ${number(now.tick - born)} ticks old, ${Math.round(100 * energy / Math.max(1, room))}% full of energy. ${meals.some(v => v) ? `It has lived on ${meals.map((v, i) => [v / meals.reduce((a, b) => a + b), MEALS[i]]).filter(([v]) => v > .02).sort((a, b) => b[0] - a[0]).map(([v, w]) => `${Math.round(v * 100)}% ${w}`).join(', ')}. ` : ''}${wounds ? `${number(wounds)} of its cells ${wounds > 1 ? 'were' : 'was'} bitten off. ` : ''}${children ? `${number(children)} of its children ${children > 1 ? 'live' : 'lives'}. ` : ''}${number(kind(k).cells)} cells of its species live.`
   $('types').replaceChildren(...does.map((n, k) => [n, k]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).flatMap(([n, k]) => [mark(k), el('span', { textContent: JOBS[k][1] }), el('b', { textContent: number(n) })]))
-  const most = want.indexOf(Math.max(...want)), taught = learnt.map(Math.abs), best = taught.indexOf(Math.max(...taught))
-  $('mind').textContent = muscle > 0 ? `${want[most] > 0 ? `Goes for ${TASTES[most]}` : 'Keeps away from everything'}. ${one.trail.length > 1 && now.tick - one.trail[0][0] > 40 ? `In the last ${now.tick - one.trail[0][0]} ticks it got ${(Math.hypot(...one.way.map((v, k) => v - one.trail[0][k + 1]))).toFixed(1)} cell widths away. ` : ''}${taught[best] > .05 ? `It has learnt to ${learnt[best] > 0 ? 'like' : 'avoid'} ${TASTES[best]} more than it was born to.` : 'It has not learnt anything yet.'}` : 'It has no muscle, and goes where the water takes it.'
+  const strong = want.map((v, i) => [v, TASTES[i]]).filter(([v]) => Math.abs(v) > .1).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, 3), taught = learnt.map(Math.abs), best = taught.indexOf(Math.max(...taught))
+  $('mind').textContent = muscle > 0 ? ` ${alarm > .3 ? 'It is alarmed. ' : ''}${strong.length ? `Right now it ${strong.map(([v, w]) => `${v > 0 ? 'goes for' : 'keeps away from'} ${w}`).join(', and ')}. ` : 'It does not care where it goes. '}${one.trail.length > 1 && now.tick - one.trail[0][0] > 40 ? `In the last ${now.tick - one.trail[0][0]} ticks it got ${(Math.hypot(...one.way.map((v, k) => v - one.trail[0][k + 1]))).toFixed(1)} cell widths away. ` : ''}${taught[best] > .05 ? `It has learnt to ${learnt[best] > 0 ? 'like' : 'avoid'} ${TASTES[best]} more than it was born to.` : 'It has not learnt anything yet.'}` : 'It has no muscle, and goes where the water takes it.'
+  for (const [id, b, what] of [['its_prey', prey, 'Could bite'], ['its_foe', foe, 'Has to fear']]) {
+    const at = b && middle(b); $(id).hidden = !at; if (!at) continue
+    $(id).textContent = `${what} ${named(now.bodies[b * BODY])}, ${number(cellsOf(b))} cells, ${Math.round(Math.hypot(short(one.at[0], at[0]), at[1] - one.at[1], short(one.at[2], at[2])))} away`; $(id).onclick = () => follow(b)
+  }
 }
 
 // ---- Beginning

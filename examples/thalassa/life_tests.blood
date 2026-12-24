@@ -7,8 +7,8 @@ fn part(mut g: [u8], p: u64, of: [(u64, u8)]) { g[p * thalassa.ROW + thalassa.IS
 fn plain(core: u64, skin: u64) -> Vec<u8> {
     let g = [0u8 for _ in 0..thalassa.GENES]
     for p in 0..thalassa.PARTS { for k in [thalassa.LEAN, thalassa.ROUND, thalassa.TWIST, thalassa.STEER, thalassa.CURL] { g[p * thalassa.ROW + k] = 128 }; g[p * thalassa.ROW + thalassa.GRAIN] = 103 }
-    for k in 0..thalassa.WANTS { g[thalassa.WANT + k] = 128 }
-    for (k, v) in [(thalassa.SIZE, 255u8), (thalassa.PACE, 128), (thalassa.SNAP, 200), (thalassa.POSE, 128), (thalassa.THRIFT, 60)] { g[k] = v }
+    for k in thalassa.WANT..thalassa.ERR { g[k] = 128 }
+    for (k, v) in [(thalassa.SIZE, 166u8), (thalassa.PACE, 128), (thalassa.SNAP, 200), (thalassa.POSE, 128), (thalassa.THRIFT, 60)] { g[k] = v }
     part(mut g, 0, [(thalassa.LONG, 130), (thalassa.WIDE, 110), (thalassa.HIGH, 130), (thalassa.CORE, (core << 5).to_u8()), (thalassa.SKIN, (skin << 5).to_u8())])
     g
 }
@@ -40,7 +40,7 @@ fn swims(g: [u8], after: u64) -> (sanguine.Vec3, sanguine.Vec3) {
         thalassa.pose(js, mut frames, t.to_f32() * 0.05, 0.5, std.num.min(t.to_f32() / 20.0, 1.0), sanguine.Vec3 {})
         now = [frames[v.joint.to_u64()].at.add(frames[v.joint.to_u64()].turn.rotate(v.at)) for v in sites]
         if t == 0 { was = now.clone() }
-        m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, space)
+        m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, sanguine.Vec3 {}, 0.0, space)
         was = now.clone()
     }
     (thalassa.way(thalassa.Cell { z: 1u32 << 28 }, m.at, space.unit()), half)
@@ -54,12 +54,11 @@ fn dish(seed: u64) -> thalassa.Sea {
     for n in 0u64..45 {
         let g = rower(if n % 3 == 0 { thalassa.JAW } else { thalassa.GILL })
         g[thalassa.SCENT] = (n % 3 * 80).to_u8()
-        g[thalassa.TASTE] = 80
         g[thalassa.ERR] = 200
         for p in 0u64..2 { g[p * thalassa.ROW + thalassa.GRAIN] = (90 + n % 5 * 20).to_u8() }
         g[thalassa.WANT + thalassa.FOOD] = 255
-        g[thalassa.WANT + thalassa.SMALL] = if n % 3 == 0 { 255 } else { 60 }
-        // Plenty of grains that are small enough for them.
+        g[thalassa.WANT + thalassa.PREY] = if n % 3 == 0 { 255 } else { 60 }
+        // Plenty for them in every grain.
         for i in 0..s.held.len() { if n == 0 && s.cells[i].tag == 0 { s.tally.sun += 4000; s.tally.heat += s.held[i].to_u64(); s.held[i] = 4000 } }
         s.plant(g, r.below(s.near.len() / 2), mut r)
     }
@@ -67,7 +66,7 @@ fn dish(seed: u64) -> thalassa.Sea {
 }
 
 /// A particle that is no cell.
-fn loose(s: thalassa.Sea) -> u64 { let i = 0u64; while s.cells[i].tag > 0 { i += 1 }; i }
+fn loose(s: thalassa.Sea) -> u64 { let i = 0u64; while s.cells[i].tag >= 512 { i += 1 }; i }
 
 /// A cell with more in it than one of its size takes, and everything else as if that were right.
 fn swell(mut s: thalassa.Sea) {
@@ -77,6 +76,8 @@ fn swell(mut s: thalassa.Sea) {
     s.bodies[1].bulk += 2
     if job == thalassa.MUSCLE { s.bodies[1].muscle += 2 }
     if job == thalassa.EYE { s.bodies[1].eyes += 2 }
+    if job == thalassa.JAW { s.bodies[1].jaws += 2 }
+    if job == thalassa.GILL { s.bodies[1].gills += 2 }
 }
 
 fn energy(s: thalassa.Sea) -> u64 {
@@ -133,6 +134,15 @@ test "a rounded sea goes on, and what is no sea is refused" {
     for _ in 0..60 { s.step_alone() }
     let t = s.clone()
     t.rough()
+    // Some seas get as crowded as this in places.
+    let (spot, n) = (t.cells[loose(t)], 0u32)
+    for c in mut t.cells { if c.tag < 512 && n < 300 { c.x = spot.x; c.y = spot.y; c.z = spot.z; n += 1 } }
+    // Whatever is in them, as much is rounded up as down.
+    let (v, r) = (s.clone(), std.rand.seeded(7))
+    for i in 0..v.held.len() { if v.cells[i].tag < 512 { v.held[i] = r.below(2000).to_u32() } }
+    let before = energy(v)
+    v.rough()
+    assert std.num.max(energy(v), before) - std.num.min(energy(v), before) < 9000 * 4
     let u = thalassa.open(t.save())?
     for _ in 0..60 { u.step_alone() }
     assert u.living() > s.living() / 3 && energy(u) == u.tally.sun - u.tally.heat
@@ -149,7 +159,10 @@ test "a rounded sea goes on, and what is no sea is refused" {
     if s.free.len() == 0 { s.ends(2) }
     let file: thalassa.Sea = sanguine.load(thalassa.VERSION, s.save())?
     assert s.bodies[1].id != 0 && !(try thalassa.open(sanguine.save(thalassa.VERSION, file))).is_err()
-    let lies: [fn(mut thalassa.Sea); 78] = [
+    let lies: [fn(mut thalassa.Sea); 91] = [
+        { mut s => s.dead.push(0.0) }, { mut s => s.dead[5] = 1.0e30 }, { mut s => s.bodies[1].alarm = 1.5 }, { mut s => s.bodies[1].alarm = -0.5 },
+        { mut s => s.bodies[1].chew = 1.0e30 }, { mut s => s.bodies[1].chew = -1.0 }, { mut s => s.bodies[1].jaws += 1 }, { mut s => s.bodies[1].gills += 1 },
+        { mut s => s.bodies[1].reach += 1.0 }, { mut s => s.flesh[1].ahead = sanguine.vec3(2.0, 0.0, 0.0) }, { mut s => s.held[loose(s)] = 2 * thalassa.LUMP + 1 },
         { mut s => s.space.bits = 12 }, { mut s => s.space.tall = 0 }, { mut s => s.cells[7].tag = 1u32 << 30 }, { mut s => s.cells[7].z = 4000000000 },
         { mut s => s.flesh[1].here[2] = s.flesh[1].here[3] }, { mut s => s.flesh[1].motion.turn.w = 0.0 / 0.0 }, { mut s => s.held[2] = 4000000000 }, { mut s => s.bodies[1].cells += 1 },
         { mut s => s.free.push(1) }, { mut s => s.genes.truncate(s.genes.len() - 1) }, { mut s => s.genes[thalassa.GENES + thalassa.SIZE] ^= 128 }, { mut s => s.kinds[1].parent = 1 }, { mut s => s.food[5] = 1.0e30 },
@@ -159,7 +172,7 @@ test "a rounded sea goes on, and what is no sea is refused" {
         { mut s => s.tick = 1u64 << 32 }, { mut s => s.bins.push(0) }, { mut s => s.near.push(thalassa.Cell {}) }, { mut s => s.names.push(0) }, { mut s => s.who.push(0) },
         { mut s => s.want.push(0.0) }, { mut s => s.learnt.push(0.0) }, { mut s => s.did.push(0) }, { mut s => s.firsts.push(0) }, { mut s => s.light.push(0.0) }, { mut s => s.shade.push(0.0) }, { mut s => s.food.push(0.0) },
         { mut s => s.light[3] = 1.5 }, { mut s => s.shade[3] = -1.0 }, { mut s => s.want[7] = 1.5 }, { mut s => s.learnt[7] = 2.5 },
-        { mut s => s.cells[loose(s)].tag = 7 }, { mut s => s.cells[loose(s)].tag = s.free[0] << 9 },
+        { mut s => s.cells[loose(s)].tag = 7 }, { mut s => s.cells[loose(s)].tag = 512 }, { mut s => s.cells[loose(s)].tag = 4095 }, { mut s => s.cells[loose(s)].tag = s.free[0] << 12 },
         { mut s => s.bodies[1].energy = 1u32 << 30 }, { mut s => s.bodies[1].lit = 1u32 << 28 }, { mut s => s.bodies[1].aim = sanguine.vec3(2.0, 0.0, 0.0) }, { mut s => s.bodies[1].urge = 1.5 }, { mut s => s.bodies[1].urge = -0.5 }, { mut s => s.bodies[1].kind = 1u32 << 30 },
         { mut s => s.bodies[1].bulk += 1 }, { mut s => s.bodies[1].eyes += 1 }, { mut s => s.bodies[1].room += 1 }, { mut s => s.genes[thalassa.GENES + thalassa.IS] = 0 },
         { mut s => s.flesh[1].joints.push(thalassa.Joint {}) }, { mut s => s.flesh[1].sites.push(thalassa.Site {}) }, { mut s => s.flesh[1].frames.push(thalassa.Frame {}) }, { mut s => s.flesh[1].first.push(0) }, { mut s => s.flesh[1].ties.push(0) },
@@ -189,7 +202,7 @@ test "a child grows into what its parent was, cell by cell" {
         s.step_alone()
         for b in 1..s.bodies.len() {
             let l = s.bodies[b]
-            if t % 50 != 0 || l.stage != thalassa.STAGES || l.parent == 0 || s.genes[b * thalassa.GENES + thalassa.SIZE] != 255 { continue }
+            if t % 50 != 0 || l.stage != thalassa.STAGES || l.parent == 0 || s.genes[b * thalassa.GENES + thalassa.SIZE] != 166 { continue }
             let g: [u8] = s.genes[b * thalassa.GENES..(b + 1) * thalassa.GENES]
             if l.cells.to_u64() * 10 >= thalassa.sites(thalassa.joints(g, 1.0), g).len() * 9 { grown += 1 }
         }
@@ -274,8 +287,10 @@ test "who touches whom is found as by asking everybody, also around the edge" {
                 for j in 0..s.cells.len() {
                     let o = s.cells[j]
                     if o.body() == b || thalassa.way(c, o, unit).len_sq() >= thalassa.GRASP * thalassa.GRASP { continue }
-                    if thalassa.large(o, s.held[j]) > thalassa.RICH * s.held[s.flesh[b].here[i].to_u64() - 1] { continue }
-                    let takes = if o.tag == 0 { v.job.to_u64() == thalassa.GILL } else { v.job.to_u64() == thalassa.JAW && thalassa.alike(s.genes[b * thalassa.GENES + thalassa.TASTE], s.genes[o.body() * thalassa.GENES + thalassa.SCENT]) }
+                    let (job, me, they) = (v.job.to_u64(), s.bodies[b], s.bodies[o.body()])
+                    let takes = if o.tag == 0 { job == thalassa.GILL } else if o.tag == thalassa.DEAD { job == thalassa.JAW } else {
+                        (job == thalassa.JAW && me.bites(they) || job == thalassa.SPINE && they.bites(me)) && !thalassa.alike(s.genes[b * thalassa.GENES + thalassa.SCENT], s.genes[o.body() * thalassa.GENES + thalassa.SCENT])
+                    }
                     if takes { slow += 1 }
                 }
             }
@@ -300,8 +315,9 @@ test "muscles take a body to the light, and without them or arms to bend it stay
         g[thalassa.BORN] = 255
         let r = std.rand.seeded(6)
         let b = s.plant(g, 1000, mut r)
+        // Not for so long that it gets half around the sea.
         let (from, water) = (s.flesh[b].motion.at, 0.0f32)
-        for t in 0u64..1500 {
+        for t in 0u64..450 {
             // What hangs in the water goes with it, and that is no merit.
             if !s.flesh[b].down { water += thalassa.current(s.flesh[b].motion.at, s.space, s.tick).x }
             // Ever brighter to the east of where it was.
@@ -325,7 +341,7 @@ test "what is too much work for its muscles a body does more slowly" {
         // Its oars hardly swing, or far.
         let g = rower(thalassa.FAT)
         g[thalassa.ROW + thalassa.SWING] = if k == 0 { 20 } else { 255 }
-        for v in [thalassa.PACE, thalassa.BORN] { g[v] = 255 }
+        for v in [thalassa.PACE, thalassa.BORN, thalassa.SIZE, thalassa.ROW + thalassa.LONG] { g[v] = 255 }
         let r = std.rand.seeded(6)
         let b = s.plant(g, 100, mut r)
         s.bodies[b].urge = 1.0
@@ -335,7 +351,7 @@ test "what is too much work for its muscles a body does more slowly" {
             beats[k] += (s.flesh[b].time - was + 1.0) % 1.0
         }
     }
-    assert beats[0] > 28.0 && beats[1] < 24.0
+    assert beats[0] > 40.0 && beats[1] < 0.75 * beats[0]
 }
 
 test "one that is the same on both sides swims straight, and stops when its muscles do" {
@@ -351,7 +367,7 @@ test "one that is the same on both sides swims straight, and stops when its musc
         thalassa.pose(js, mut frames, t.to_f32() * 0.05, 0.5, if t < 400 { std.num.min(t.to_f32() / 20.0, 1.0) } else { 0.0 }, sanguine.Vec3 {})
         now = [frames[v.joint.to_u64()].at.add(frames[v.joint.to_u64()].turn.rotate(v.at)) for v in sites]
         if t == 0 || t == 400 { was = now.clone() }
-        m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, space)
+        m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, sanguine.Vec3 {}, 0.0, space)
         was = now.clone()
     }
     let way = thalassa.way(thalassa.Cell { z: 1u32 << 28 }, m.at, space.unit())
@@ -384,7 +400,7 @@ test "without water nobody gets anywhere, however it beats" {
             thalassa.pose(js, mut frames, t.to_f32() * 0.1, 0.5, 1.0, sanguine.Vec3 {})
             let now = [frames[v.joint.to_u64()].at.add(frames[v.joint.to_u64()].turn.rotate(v.at)) for v in sites]
             if t == 0 { was = now.clone() }
-            m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, space)
+            m.swim(frames, sites, was, now, here, sanguine.Vec3 {}, sanguine.Vec3 {}, sanguine.Vec3 {}, 0.0, space)
             was = now.clone()
             assert m.push.len() < 0.05
             // The middle of its mass, not that of its trunk.
@@ -463,80 +479,160 @@ test "the six numbers that say how a body moves are right" {
     }
 }
 
-/// Two bodies next to each other, of one cell at most a side: the first bites, and the other is made of this.
-fn pair(seed: u64, skin: u64, scent: u8, grain: u8) -> thalassa.Sea {
-    let s = thalassa.sea(seed, thalassa.Space { bits: 5, tall: 4 }, 200)
+/// Two bodies next to each other: the first bites, and the other has this skin, this scent and this size.
+fn pair(seed: u64, skin: u64, scent: u8, size: u8) -> thalassa.Sea {
+    let s = thalassa.sea(seed, thalassa.Space { bits: 5, tall: 4 }, 400)
     s.dawn()
     let r = std.rand.seeded(8)
     for n in 0u64..2 {
         let g = plain(thalassa.FAT, if n == 0 { thalassa.JAW } else { skin })
         g[thalassa.SCENT] = if n == 0 { 0 } else { scent }
-        g[thalassa.TASTE] = if n == 0 { 100 } else { 0 }
         g[thalassa.LEARN] = 128
-        if n == 1 { g[thalassa.GRAIN] = grain }
+        if n == 1 { g[thalassa.SIZE] = size }
         let b = s.plant(g, 100, mut r)
         s.flesh[b].motion = thalassa.Motion { at: thalassa.Cell { x: 1u32 << 31, y: 1u32 << 31, z: 1u32 << 30 }.moved(sanguine.vec3(3.6 * n.to_f32(), 0.0, 0.0), s.space) }
-        for i in 0..s.flesh[b].here.len() { let v = s.flesh[b].here[i].to_u64(); if v > 0 { s.cells[v - 1] = s.flesh[b].motion.at.moved(s.flesh[b].sites[i].at, s.space); s.cells[v - 1].tag = (b << 9 | i).to_u32() } }
+        settle(mut s, b)
     }
+    // Only a little, but it is the larger one.
+    s.bodies[1].bulk += 1
+    s.sort()
     s
 }
 
-test "jaws bite the scent that they fit and no larger cells, shells keep them off, and spines hurt them" {
-    let (bitten, stung) = ([0u64; 5], [0u64; 5])
-    for (n, skin, scent, grain) in [(0u64, thalassa.GILL, 100u8, 103u8), (1, thalassa.GILL, 160, 103), (2, thalassa.SHELL, 100, 103), (3, thalassa.SPINE, 100, 103), (4, thalassa.GILL, 100, 130)] {
-        for seed in 1u64..9 {
-            let s = pair(seed, skin, scent, grain)
-            for _ in 0..20 { s.step_alone() }
-            bitten[n] += s.tally.bitten
-            stung[n] += s.tally.stung
-        }
+/// Puts the cells of a body where they belong.
+fn settle(mut s: thalassa.Sea, b: u64) {
+    for i in 0..s.flesh[b].here.len() {
+        let (v, m, p) = (s.flesh[b].here[i].to_u64(), s.flesh[b].motion, s.flesh[b].sites[i])
+        if v == 0 { continue }
+        let j = s.flesh[b].joints[p.joint.to_u64()]
+        s.cells[v - 1] = m.at.moved(m.turn.rotate(j.place.add(j.turned.rotate(p.at))), s.space)
+        s.cells[v - 1].tag = (b << 12 | p.job.to_u64() << 9 | i).to_u32()
     }
-    assert bitten[0] > 20 && stung[0] == 0
-    assert bitten[1] == 0 && bitten[2] == 0 && stung[1] + stung[2] == 0
-    assert stung[3] > 3 && bitten[3] < bitten[0]
-    // Cells a little larger than the jaw.
-    assert bitten[4] == 0
 }
 
-test "a grain is as wide as a cell that took as much to make, and a gill takes no wider one" {
-    for n in 0u32..80 { let w = 0.7 + 0.01 * n.to_f32(); assert (thalassa.width(thalassa.RICH * thalassa.build(w)) - w).abs() < 0.001 }
-    for held in [thalassa.RICH * thalassa.BUILD - 9, thalassa.RICH * thalassa.BUILD + 30] {
+/// The particle that is the last cell of body b, or that of cell n and those after it.
+fn cell(s: thalassa.Sea, b: u64, n: u64) -> u64 {
+    let i = n
+    if n == 0 { i = s.flesh[b].here.len() - 1; while s.flesh[b].here[i] == 0 { i -= 1 } } else { while s.flesh[b].here[i] == 0 { i += 1 } }
+    s.flesh[b].here[i].to_u64() - 1
+}
+
+test "jaws bite strangers but no family and nobody as large, shells keep them off, and spines hurt them" {
+    let (bitten, stung) = ([0u64; 5], [0u64; 5])
+    for (n, skin, scent) in [(0u64, thalassa.GILL, 100u8), (1, thalassa.GILL, thalassa.ALIEN - 1), (2, thalassa.SHELL, 100), (3, thalassa.SPINE, 100), (4, thalassa.GILL, 100)] {
+        let s = pair(3, skin, scent, 166)
+        if n == 4 { s.bodies[2].bulk = s.bodies[1].bulk }
+        for b in 1u64..3 { s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick) }
+        assert (s.flesh[1].touch.len() > 0) == (n != 1 && n != 4) && (s.flesh[2].touch.len() > 0) == (n == 3)
+        // One jaw and one cell of its prey, again and again.
+        if n != 1 && n != 4 { s.flesh[1].touch.truncate(2) }
+        for k in 0u64..1000 {
+            let (t, r) = (s.clone(), std.rand.seeded(k))
+            t.eat(mut r)
+            bitten[n] += t.tally.bitten
+            stung[n] += t.tally.stung
+        }
+    }
+    // A cell of a shell is five times as hard to bite off.
+    assert bitten[0] > 200 && bitten[0] > 4 * bitten[2] && bitten[0] < 7 * bitten[2] && bitten[1] + bitten[4] == 0
+    assert stung[3] > 100 && stung[0] + stung[1] + stung[2] + stung[4] == 0
+}
+
+test "the larger the prey the less is left of the meal, and whoever has its mouth full waits" {
+    let got = [0u32; 2]
+    for n in 0u64..2 {
+        let (s, r) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8))
+        // The same bite, off one that is a third as heavy as the other, or about as heavy.
+        s.bodies[1].bulk = if n == 0 { 3 } else { 1 } * s.bodies[2].bulk + 1
+        for b in 1u64..3 { s.bodies[b].energy = 1000 }
+        let (mine, its) = (cell(s, 1, 0).to_u32() + 1, cell(s, 2, 0).to_u32() + 1)
+        s.flesh[1].touch = [if k % 2 == 0 { mine } else { its } for k in 0u64..80]
+        let t = s.clone()
+        s.eat(mut r)
+        got[n] = s.bodies[1].meat
+        assert s.tally.bitten == 1 && s.bodies[1].chew > 1.0 && s.bodies[2].wounds == 1 && s.bodies[2].alarm == 1.0
+        t.bodies[1].chew = 5.0
+        t.eat(mut r)
+        assert t.tally.bitten == 0 && t.bodies[1].chew == 4.0
+    }
+    // 1 / (1 + 1/9) and 1 / (1 + 1).
+    assert got[0] * 10 > got[1] * 17 && got[0] * 10 < got[1] * 19
+}
+
+test "a jaw holds on to its prey and draws it closer, and lets go while it swallows" {
+    let gap = [0.0f32; 2]
+    for n in 0u64..2 {
+        let s = pair(3, thalassa.GILL, 100, 166)
+        s.flesh[2].motion.at = s.flesh[1].motion.at.moved(sanguine.vec3(4.6, 0.0, 0.0), s.space)
+        for _ in 0..30 {
+            // Nobody loses a cell here: this is about where they go.
+            s.bodies[1].chew = if n == 0 { 0.0 } else { 9.0 }
+            s.dawn()
+            for b in 1u64..3 { s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick) }
+            for b in 1u64..3 { settle(mut s, b) }
+            s.tick += 1
+        }
+        let off = thalassa.way(s.flesh[1].motion.at, s.flesh[2].motion.at, s.space.unit())
+        gap[n] = sanguine.vec3(off.x, off.y, 0.0).len()
+    }
+    assert gap[0] < gap[1] - 0.3
+}
+
+test "a grain is as wide as a cell that took as much to make, gills take only dust, and jaws only what is dead" {
+    for n in 0u32..80 { let w = 0.7 + 0.01 * n.to_f32(); assert (thalassa.width(thalassa.RICH * thalassa.build(w)) - w).abs() < 0.003 }
+    for (job, tag) in [(thalassa.GILL, 0u32), (thalassa.GILL, thalassa.DEAD), (thalassa.JAW, 0), (thalassa.JAW, thalassa.DEAD)] {
         let s = thalassa.sea(3, thalassa.Space { bits: 5, tall: 4 }, 12000)
         s.step_alone()
         let r = std.rand.seeded(8)
-        let b = s.plant(plain(thalassa.GILL, thalassa.GILL), 100, mut r)
-        for i in 0..s.cells.len() { if s.cells[i].tag == 0 { s.held[i] = held } }
-        s.dawn()
-        for i in 0..s.cells.len() { if s.cells[i].tag == 0 { s.held[i] = held } }
+        let b = s.plant(plain(job, job), 100, mut r)
+        for c in mut s.cells { if c.tag < 512 { c.tag = tag } }
+        s.sort()
         s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick)
-        assert (s.flesh[b].touch.len() > 0) == (held < thalassa.RICH * thalassa.BUILD)
+        assert (s.flesh[b].touch.len() > 0) == ((job == thalassa.GILL) == (tag == 0))
+        s.eat(mut r)
+        assert (s.bodies[b].dust > 0) == (job == thalassa.GILL && tag == 0) && (s.bodies[b].meat > 0) == (job == thalassa.JAW && tag > 0)
     }
 }
 
-test "loose grains come to be as large as the light allows, and shrink in the dark" {
+test "dust soaks up light until it is full, and what is dead sinks and rots until it is dust again" {
     let regions = thalassa.Space { bits: 4, tall: 3 }
     let (light, shade) = ([0.25f32 for _ in 0..regions.bins()], [0.0f32 for _ in 0..256])
-    let (held, cells) = ([0u32, 30000, 5000], [thalassa.Cell {}, thalassa.Cell {}, thalassa.Cell { tag: 600 }])
-    for _ in 0..10000 { thalassa.soak(mut held, cells, light, shade, regions) }
-    // A thousandth is rounded down, so they end a little higher.
-    for i in 0u64..2 { assert held[i] >= thalassa.FULL / 2 && held[i] < thalassa.FULL / 2 + 1001 }
-    assert held[2] == 5000
-    // And however bright it is, no larger than that.
-    for v in mut light { v = 1.0 }
-    for _ in 0..10000 { thalassa.soak(mut held, cells, light, shade, regions) }
-    assert held[0] >= thalassa.FULL - 24 && held[0] < thalassa.FULL + 24
+    let (held, cells) = ([0u32, 1500, 5000, 4000], [thalassa.Cell {}, thalassa.Cell {}, thalassa.Cell { tag: 1200 }, thalassa.Cell { tag: thalassa.DEAD }])
+    for n in 0..1000 {
+        thalassa.soak(mut held, cells, light, shade, regions)
+        // Five in a tick, which is a quarter of what full light gives.
+        if n == 99 { assert held[0] == 500 && held[1] == 2000 && held[3] < 4000 }
+    }
+    assert held[0] == thalassa.FULL && held[1] == thalassa.FULL && held[2] == 5000 && held[3] < 2000
+    let s = thalassa.sea(3, thalassa.Space { bits: 5, tall: 4 }, 2000)
+    for i in 0u64..1000 { s.cells[i].tag = thalassa.DEAD; s.held[i] = 200 }
+    let (deep, many) = ([0.0f64; 2], [0.0f64; 2])
+    for n in 0u64..2 {
+        for c in s.cells { if c.tag == thalassa.DEAD { deep[n] += c.z.to_f64() * s.space.unit().to_f64(); many[n] += 1.0 } }
+        if n == 0 { for _ in 0..100 { s.step_alone() } }
+    }
+    assert many[1] > 800.0 && deep[1] / many[1] > deep[0] / many[0] + 1.0
+    let (j, r) = (loose(s), std.rand.seeded(8))
+    for much in [thalassa.GONE, thalassa.GONE - 1] {
+        s.cells[j].tag = thalassa.DEAD
+        s.held[j] = much
+        s.tick = 0
+        s.sense(mut r)
+        assert (s.cells[j].tag == thalassa.DEAD) == (much == thalassa.GONE)
+    }
 }
 
 test "no two threads knock about their grains alike" {
     let (space, moved) = (thalassa.Space { bits: 5, tall: 4 }, [thalassa.Cell { x: 9, y: 9, z: 1u32 << 30 } for _ in 0u64..600])
-    for k in 0u64..3 { thalassa.float(k, mut moved[k * 200..k * 200 + 200], 1, 7, space) }
+    let held = [0u32 for _ in 0u64..200]
+    for k in 0u64..3 { thalassa.float(k, mut moved[k * 200..k * 200 + 200], held, 1, 7, space) }
     let same = 0u32
     for i in 0u64..400 { if moved[i] == moved[i + 200] { same += 1 } }
     assert same == 0
 }
 
 test "strangers cannot be in the same place" {
-    let s = pair(3, thalassa.SHELL, 100, 103)
+    let s = pair(3, thalassa.SHELL, 100, 166)
     for b in 1u64..3 { s.genes[b * thalassa.GENES + thalassa.SCENT] = 0 }
     let at = s.flesh[1].motion.at
     s.flesh[2].motion.at = at.moved(sanguine.vec3(1.0, 0.0, 0.0), s.space)
@@ -549,22 +645,23 @@ test "strangers cannot be in the same place" {
 test "what somebody else has got hold of first is theirs, and crumbs do not spoil a meal" {
     let r = std.rand.seeded(8)
     for _ in 0u64..20 {
-        let s = pair(3, thalassa.GILL, 100, 103)
+        let s = pair(3, thalassa.GILL, 100, 166)
         let j = loose(s)
         // Two that filter, reach for the same grain, and lack a cell that it could be.
         for b in 1u64..3 {
             for v in mut s.flesh[b].sites { v.job = thalassa.GILL.to_u32() }
-            s.loses(s.flesh[b].here[s.flesh[b].here.len() - 1].to_u64() - 1)
+            s.bodies[b].gills = s.bodies[b].bulk
+            s.loses(cell(s, b, 0))
             s.bodies[b].energy = 9000
-            let mine = s.flesh[b].here[1]
+            let mine = cell(s, b, 1).to_u32() + 1
             s.flesh[b].touch = [if k % 2 == 0 { mine } else { j.to_u32() + 1 } for k in 0u64..80]
         }
         s.held[j] = 100
         s.eat(mut r)
         assert s.tally.grown == 1 && s.tally.bitten == 0
     }
-    let s = pair(3, thalassa.GILL, 100, 103)
-    let (j, mine) = (loose(s), s.flesh[2].here[1])
+    let s = pair(3, thalassa.GILL, 100, 166)
+    let (j, mine) = (loose(s), cell(s, 2, 1).to_u32() + 1)
     s.genes[2 * thalassa.GENES + thalassa.LEARN] = 128
     s.wishes(2)
     s.bodies[2].energy = 0
@@ -574,18 +671,17 @@ test "what somebody else has got hold of first is theirs, and crumbs do not spoi
     assert s.bodies[2].energy > 2000 && s.want[2 * thalassa.WANTS + thalassa.FOOD] > 0.1
 }
 
-test "whoever bites its own kind learns about that and not about strangers" {
-    let (s, r, w) = (pair(3, thalassa.GILL, 100, 103), std.rand.seeded(8), thalassa.WANTS)
-    s.genes[thalassa.GENES + thalassa.SCENT] = 100
-    let (mine, its) = (s.flesh[1].here[1], s.flesh[2].here[1])
+test "a bite teaches the one to go for its prey, and the other to stay away from jaws" {
+    let (s, r, w) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8), thalassa.WANTS)
+    let (mine, its) = (cell(s, 1, 1).to_u32() + 1, cell(s, 2, 1).to_u32() + 1)
     s.flesh[1].touch = [if k % 2 == 0 { mine } else { its } for k in 0u64..80]
     s.eat(mut r)
-    assert s.tally.bitten == 1 && s.learnt[w + thalassa.KIN] > 0.1 && s.learnt[2 * w + thalassa.KIN] < -0.1
-    for k in [thalassa.SMALL, thalassa.LARGE] { assert s.learnt[w + k] == 0.0 && s.learnt[2 * w + k] == 0.0 }
+    assert s.tally.bitten == 1 && s.learnt[w + thalassa.PREY] > 0.1 && s.learnt[2 * w + thalassa.THREAT] < -0.1
+    assert s.learnt[w + thalassa.THREAT] == 0.0 && s.learnt[2 * w + thalassa.PREY] == 0.0
 }
 
 test "cells are lost by chance as often as is said, wherever they are" {
-    let (s, r, lost) = (pair(3, thalassa.GILL, 100, 103), std.rand.seeded(8), 0u64)
+    let (s, r, lost) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8), 0u64)
     let cells = s.bodies[1].cells + s.bodies[2].cells
     for b in 1u64..3 { s.bodies[b].energy = s.bodies[b].room }
     for _ in 0..40000 { let t = s.clone(); t.wear(mut r); lost += t.tally.lost }
@@ -594,10 +690,11 @@ test "cells are lost by chance as often as is said, wherever they are" {
 }
 
 test "whoever has more than any body can hold eats no more" {
-    let s = pair(3, thalassa.GILL, 100, 103)
-    // It lacks a cell, and would eat for that alone.
-    s.loses(s.flesh[1].here[s.flesh[1].here.len() - 1].to_u64() - 1)
-    let (mine, its) = (s.flesh[1].here[1], s.flesh[2].here[1])
+    let s = pair(3, thalassa.GILL, 100, 166)
+    // It lacks a cell, and would eat for that alone. It is still the larger one.
+    s.loses(cell(s, 1, 0))
+    s.bodies[2].bulk /= 2
+    let (mine, its) = (cell(s, 1, 1).to_u32() + 1, cell(s, 2, 1).to_u32() + 1)
     s.flesh[1].touch = [if k % 2 == 0 { mine } else { its } for k in 0u64..80]
     let (t, r) = (s.clone(), std.rand.seeded(1))
     s.bodies[1].energy = 0xffffffff
@@ -678,7 +775,7 @@ test "whoever grows up without a trunk and cannot pay for one has ended" {
     while s.grows(b, j, 0) { j = loose(s) }
     for i in 0..s.flesh[b].here.len() { if s.flesh[b].sites[i].joint == 0 { s.loses(s.flesh[b].here[i].to_u64() - 1) } }
     s.tears(b)
-    s.bodies[b].energy = 2000
+    s.bodies[b].energy = 200
     assert s.bodies[b].stage < thalassa.STAGES && s.bodies[b].cells > 0
     s.breed(mut r)
     assert s.bodies[b].id == 0 && s.bodies[b].cells == 0
@@ -694,7 +791,7 @@ test "no line of copies stops making mistakes for good, and small ones go up as 
     for _ in 0u64..100000 {
         let g = old.clone()
         thalassa.mistakes(mut g, mut r)
-        for k in thalassa.SCENT..thalassa.ERR { let d = g[k].to_i64() - 128; if d != 0 && d.abs() < 60 { sum += d; n += 1 } }
+        for k in thalassa.SCENT + 1..thalassa.ERR { let d = g[k].to_i64() - 128; if d != 0 && d.abs() < 60 { sum += d; n += 1 } }
     }
     assert n > 10000 && (4 * sum).abs() < n
 }
@@ -718,39 +815,87 @@ test "a copy of a part grows on the one it came from about half the time, wherev
 }
 
 test "whoever is first in the list has no first bite" {
-    let first = [0i32; 2]
+    let first = 0u32
     for n in 0u64..600 {
-        let s = pair(3, thalassa.JAW, 100, 103)
-        s.seed = n
-        // One cell each, and many chances, so that whoever is first to try is the only one to bite.
-        for b in 1u64..3 { while s.bodies[b].cells > 1 { let i = s.flesh[b].here.len() - 1; while s.flesh[b].here[i] == 0 || i == 1 { i -= 1 }; s.loses(s.flesh[b].here[i].to_u64() - 1) }; s.flesh[b].torn = false }
+        let s = pair(3, thalassa.JAW, 100, 166)
+        let j = loose(s)
+        s.cells[j].tag = thalassa.DEAD
+        s.held[j] = 1000
+        // Many chances for both at the same morsel, so that whoever is asked first gets it.
+        for b in 1u64..3 { let mine = cell(s, b, 1).to_u32() + 1; s.flesh[b].touch = [if k % 2 == 0 { mine } else { j.to_u32() + 1 } for k in 0u64..40] }
         let r = std.rand.seeded(n)
-        for b in 1u64..3 { let (mine, its) = (s.flesh[b].here[1], s.flesh[3 - b].here[1]); s.flesh[b].touch = [if k % 2 == 0 { mine } else { its } for k in 0u64..40] }
         s.eat(mut r)
-        for b in 1u64..3 { if s.bodies[b].cells == 0 { first[2 - b] += 1 } }
+        assert (s.bodies[1].meat > 0) != (s.bodies[2].meat > 0)
+        if s.bodies[1].meat > 0 { first += 1 }
     }
-    assert first[0] + first[1] > 400 && (first[0] - first[1]).abs() < 100
+    assert first > 250 && first < 350
 }
 
-test "mistakes have no favourites: not among parts, not among scents" {
+test "nobody bites its own kind, even if that was first at a morsel both had hold of" {
+    let own = 0u32
+    for n in 0u64..100 {
+        let s = pair(3, thalassa.JAW, 0, 166)
+        let (j, mine, its) = (loose(s), cell(s, 1, 1).to_u32() + 1, cell(s, 2, 1).to_u32() + 1)
+        s.cells[j].tag = thalassa.DEAD
+        // The smaller one is still growing, and makes a cell of what it eats. It stays the smaller one.
+        for _ in 0u64..2 { s.loses(cell(s, 2, 0)) }
+        for b in 1u64..3 { s.flesh[b].touch = [if k % 2 == 0 { if b == 1 { mine } else { its } } else { j.to_u32() + 1 } for k in 0u64..400]; s.bodies[b].energy = if b == 1 { 1000 } else { 50000 } }
+        let r = std.rand.seeded(n)
+        s.eat(mut r)
+        if s.cells[j].body() == 2 { own += 1 }
+        assert s.tally.bitten == 0 && s.bodies[2].wounds == 0
+    }
+    assert own > 20
+}
+
+test "a bite off one with more in it and more wounds than anybody ever has does no harm" {
+    let (s, r) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8))
+    s.bodies[2].energy = (1 << 30) - 1
+    s.bodies[2].cells = 2
+    s.bodies[2].wounds = 0xffff_ffff
+    s.flesh[1].touch = [if k % 2 == 0 { cell(s, 1, 0).to_u32() + 1 } else { cell(s, 2, 0).to_u32() + 1 } for k in 0u64..80]
+    s.eat(mut r)
+    assert s.tally.bitten == 1 && s.bodies[2].wounds == 0xffff_ffff
+}
+
+test "mistakes have no favourites among parts, and what goes round in a circle has no end" {
     let r = std.rand.seeded(9)
     let old = [90u8 for _ in 0..thalassa.GENES]
     for p in 0..thalassa.PARTS { old[p * thalassa.ROW + thalassa.IS] = if p < 3 { 255 } else { 0 } }
     old[thalassa.ERR] = 255
-    let (changed, ends) = ([0u32; 3], 0u32)
-    let scents = old.clone()
+    old[thalassa.PHASE] = 250
+    let (changed, over, all) = ([0u32; 3], 0u32, 0u32)
     for _ in 0..40000 {
         let g = old.clone()
         thalassa.mistakes(mut g, mut r)
         for p in 0u64..3 { if g[p * thalassa.ROW + thalassa.LONG] != 90 || g[p * thalassa.ROW + thalassa.SKIN] != 90 { changed[p] += 1 } }
-        // The scent goes on from mistake to mistake.
-        thalassa.mistakes(mut scents, mut r)
-        scents[thalassa.ERR] = 255
-        if scents[thalassa.SCENT] == 0 || scents[thalassa.SCENT] == 255 { ends += 1 }
+        if g[thalassa.PHASE] != 250 { all += 1; if g[thalassa.PHASE] < 60 { over += 1 } }
     }
     assert changed[1] > 500 && changed[0] * 5 > changed[1] * 3 && changed[0] < 2 * changed[1] && changed[2] * 4 < changed[1] * 5 && changed[1] * 4 < changed[2] * 5
-    // Two of 256 scents, so about 300 times.
-    assert ends > 100 && ends < 900
+    assert all > 200 && 4 * over > all
+}
+
+test "whoever is copied with a mistake smells a little different, so that cousins of long ago are strangers" {
+    let r = std.rand.seeded(4)
+    let old = [90u8 for _ in 0..thalassa.GENES]
+    old[thalassa.IS] = 255
+    let (steps, wrong) = ([0u32; 5], 0u32)
+    for _ in 0..20000 {
+        let g = old.clone()
+        if !thalassa.mistakes(mut g, mut r) { assert g == old; continue }
+        wrong += 1
+        let step = g[thalassa.SCENT].wrapping_sub(88)
+        if step < 5 { steps[step.to_u64()] += 1 }
+    }
+    // Two down to two up, each as often. Few are changed more than that, by a mistake in the scent itself.
+    for n in steps { assert n * 100 > 16 * wrong && n * 100 < 22 * wrong }
+    let far = 0u32
+    for _ in 0..200 {
+        let g = old.clone()
+        for _ in 0..200 { thalassa.mistakes(mut g, mut r) }
+        if !thalassa.alike(g[thalassa.SCENT], 90) { far += 1 }
+    }
+    assert far > 150
 }
 
 test "a meal makes a body want more of the same, a wound less, and it is a gene whether anything is learnt" {
@@ -759,13 +904,13 @@ test "a meal makes a body want more of the same, a wound less, and it is a gene 
     s.genes[b * thalassa.GENES + thalassa.LEARN] = 128
     for k in 0..w { s.genes[b * thalassa.GENES + thalassa.WANT + k] = 128 }
     s.wishes(b)
-    s.taught(b, thalassa.SMALL, 1.0, 1.0)
-    s.taught(b, thalassa.LARGE, -1.0, 1.0)
-    assert (s.want[b * w + thalassa.SMALL] - 0.5).abs() < 0.01 && (s.want[b * w + thalassa.LARGE] + 0.5).abs() < 0.01 && s.want[b * w + thalassa.KIN].abs() < 0.01
+    s.taught(b, thalassa.PREY, 1.0, 1.0)
+    s.taught(b, thalassa.THREAT, -1.0, 1.0)
+    assert (s.want[b * w + thalassa.PREY] - 0.5).abs() < 0.01 && (s.want[b * w + thalassa.THREAT] + 0.5).abs() < 0.01 && s.want[b * w + thalassa.KIN].abs() < 0.01
     s.genes[b * thalassa.GENES + thalassa.LEARN] = 0
-    let before = s.want[b * w + thalassa.SMALL]
-    s.taught(b, thalassa.SMALL, 1.0, 1.0)
-    assert s.want[b * w + thalassa.SMALL] == before
+    let before = s.want[b * w + thalassa.PREY]
+    s.taught(b, thalassa.PREY, 1.0, 1.0)
+    assert s.want[b * w + thalassa.PREY] == before
 }
 
 test "food is felt more where it is, so whoever follows it gets there" {
@@ -850,7 +995,7 @@ test "a child is born with its back up, and without muscles it is not shot out o
         let (v, p) = (s.flesh[b].here[i].to_u64() - 1, s.flesh[b].sites[i])
         let on = s.flesh[b].joints[p.joint.to_u64()]
         s.cells[v] = s.flesh[b].motion.at.moved(on.place.add(on.turned.rotate(p.at)), s.space)
-        s.cells[v].tag = (b << 9 | i).to_u32()
+        s.cells[v].tag = (b << 12 | s.flesh[b].sites[i].job.to_u64() << 9 | i).to_u32()
     }
     s.breed(mut r)
     let c = 1u64
@@ -896,4 +1041,400 @@ test "without rings a body is the same on both sides, however its chains curl" {
         }
     }
     assert lopsided == 0
+}
+
+test "whoever starves lives on its own flesh, from the outside in, and lasts the longer the more it has" {
+    let lasts = [0u32; 2]
+    for n in 0u64..2 { for seed in 0u64..9 {
+        let (s, r) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(seed))
+        s.ends(1)
+        // The larger one, or one without most of it.
+        if n == 1 { while s.bodies[2].cells > 6 { s.loses(cell(s, 2, 0)) }; s.flesh[2].torn = false }
+        s.tally.heat += s.bodies[2].energy.to_u64()
+        s.bodies[2].energy = 0
+        while s.bodies[2].id != 0 {
+            let had = s.bodies[2].cells
+            s.wear(mut r)
+            lasts[n] += 1
+            // The first of all cells is the last to go.
+            assert s.bodies[2].id == 0 || s.flesh[2].here[0] > 0 || s.tally.lost > 0
+            assert s.bodies[2].id == 0 || had - s.bodies[2].cells <= 1 || s.tally.lost > 0
+            assert energy(s) == s.tally.sun - s.tally.heat
+        }
+        assert s.tally.starved > 1
+    } }
+    assert lasts[0] > 3 * lasts[1] / 2 && lasts[0] > 500
+}
+
+test "the story tells how many cells live on light, on dust and on flesh" {
+    let s = pair(3, thalassa.GILL, 100, 166)
+    let n = s.bodies[1].cells + s.bodies[2].cells
+    assert s.moment().0.lit + s.moment().0.dust + s.moment().0.meat == 0
+    for (sun, dust, meat) in [(3u32, 2u32, 1u32), (3, 1, 2), (2, 3, 1), (1, 3, 2), (1, 2, 3), (2, 1, 3)] {
+        for b in 1u64..3 { s.bodies[b].sun = sun; s.bodies[b].dust = dust; s.bodies[b].meat = meat }
+        let m = s.moment().0
+        assert m.lit == if sun == 3 { n } else { 0 } && m.dust == if dust == 3 { n } else { 0 } && m.meat == if meat == 3 { n } else { 0 }
+    }
+}
+
+test "a small body turns to what lies behind it sooner than a large one, and one without muscles never does" {
+    let took = [0u64; 3]
+    for k in 0u64..3 {
+        let s = thalassa.sea(3, thalassa.Space { bits: 6, tall: 4 }, 2000)
+        s.step_alone()
+        let g = rower(thalassa.FAT)
+        if k == 2 { g[thalassa.CORE] = (thalassa.FAT << 5).to_u8(); g[thalassa.SKIN] = (thalassa.FAT << 5).to_u8() }
+        g[thalassa.SIZE] = if k == 1 { 255 } else { 40 }
+        for v in [thalassa.PACE, thalassa.BORN] { g[v] = 255 }
+        let r = std.rand.seeded(6)
+        let b = s.plant(g, 1000, mut r)
+        let front = sanguine.vec3(1.0, 0.0, 0.0)
+        s.flesh[b].ahead = front
+        // It learns where its front is while it swims, so the turn is that of the body and not of what it takes for its front.
+        let back = s.flesh[b].motion.turn.rotate(front).scale(-1.0)
+        s.bodies[b].aim = back
+        s.bodies[b].urge = 1.0
+        while took[k] < 600 && s.flesh[b].motion.turn.rotate(front).dot(back) < 0.7 {
+            s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick)
+            s.flesh[b].ahead = front
+            took[k] += 1
+        }
+    }
+    assert took[0] * 3 < took[1] * 2 && took[1] < 600 && took[2] == 600
+}
+
+test "scents go round: the last is next to the first" {
+    for a in 0u32..256 { for b in 0u32..256 {
+        let far = std.num.min((a + 256 - b) % 256, (b + 256 - a) % 256)
+        assert thalassa.alike(a.to_u8(), b.to_u8()) == (far < thalassa.ALIEN.to_u32())
+    } }
+}
+
+test "a body wants more or less of a thing when it is hungry or alarmed" {
+    let s = pair(3, thalassa.GILL, 100, 166)
+    let g = 2 * thalassa.GENES + thalassa.WANT
+    s.genes[g + thalassa.THREAT] = 160
+    s.genes[g + thalassa.WANTS + thalassa.THREAT] = 255
+    s.genes[g + 2 * thalassa.WANTS + thalassa.THREAT] = 0
+    s.wishes(2)
+    let (calm, much) = (32.0f32 / 127.5, [0.0f32; 4])
+    for (n, energy, alarm) in [(0u64, 1000u32, 0.0f32), (1, 0, 0.0), (2, 1000, 1.0), (3, 500, 0.5)] {
+        s.bodies[2].room = 1000
+        s.bodies[2].energy = energy
+        s.bodies[2].alarm = alarm
+        much[n] = s.wants(2, thalassa.THREAT)
+        assert s.wants(2, thalassa.FOOD).abs() < 0.01
+    }
+    assert (much[0] - calm).abs() < 0.01 && (much[1] - calm - 1.0).abs() < 0.01 && (much[2] - calm + 1.0).abs() < 0.01 && (much[3] - calm).abs() < 0.01
+}
+
+test "whoever is asked whom it hunts and whom it fears names the nearest that it could bite, or that could bite it" {
+    let s = pair(3, thalassa.MUSCLE, 100, 166)
+    let r = std.rand.seeded(8)
+    let b = s.plant(s.genes[2 * thalassa.GENES..3 * thalassa.GENES].to_vec(), 200, mut r)
+    for (far, prey, scent) in [(5.0f32, 2u64, 100u8), (3.0, b, 100), (3.0, 2, 0)] {
+        s.genes[b * thalassa.GENES + thalassa.SCENT] = scent
+        s.flesh[b].motion.at = s.flesh[1].motion.at.moved(sanguine.vec3(-far, 0.0, 0.0), s.space)
+        assert s.minds(1) == (prey, 0) && s.minds(2) == (0, 1) && s.minds(b) == (0, if scent == 0 { 0u64 } else { 1 })
+    }
+}
+
+test "a body sees jaws from afar, farther with eyes, and tells its kind" {
+    // The first bites, the second watches, and a third of the kind of the second is behind it.
+    let seen = [0u64; 3]
+    for n in 0u64..3 { for far in 3u64..40 {
+        let s = pair(3, if n == 1 { thalassa.EYE } else { thalassa.MUSCLE }, 100, 100)
+        if n == 2 { s.genes[thalassa.GENES + thalassa.SCENT] = 100 }
+        s.bodies[2].muscle = 1
+        s.flesh[2].motion.at = s.flesh[1].motion.at.moved(sanguine.vec3(far.to_f32(), 0.0, 0.0), s.space)
+        let r = std.rand.seeded(8)
+        s.tick = 2
+        s.sense(mut r)
+        if s.bodies[2].alarm > 0.0 { seen[n] = far }
+    } }
+    assert seen[0] == 5 && seen[1] == 12 && seen[2] == 0
+    let s = pair(3, thalassa.MUSCLE, 100, 166)
+    let r = std.rand.seeded(8)
+    let b = s.plant(s.genes[2 * thalassa.GENES..3 * thalassa.GENES].to_vec(), 200, mut r)
+    for (heed, own) in [(0u8, true), (255, true), (255, false)] {
+        s.genes[b * thalassa.GENES + thalassa.HEED] = heed
+        s.genes[b * thalassa.GENES + thalassa.SCENT] = if own { 100 } else { 200 }
+        // It has the second between itself and the jaws, and only that one is alarmed.
+        s.bodies[1].jaws = 0
+        s.bodies[2].alarm = 1.0
+        s.bodies[b].alarm = 0.0
+        s.flesh[b].motion.at = s.flesh[2].motion.at.moved(sanguine.vec3(4.0, 0.0, 0.0), s.space)
+        s.tick = (4 - b % 4) % 4
+        s.sense(mut r)
+        assert (s.bodies[b].alarm > 0.1) == (heed == 255 && own)
+    }
+}
+
+test "alarm fades, also in one without muscles, and in two of a kind that see each other" {
+    for (skin, scent) in [(thalassa.LEAF, 100u8), (thalassa.MUSCLE, 100), (thalassa.MUSCLE, 0)] {
+        let (s, r) = (pair(3, skin, scent, 166), std.rand.seeded(8))
+        s.bodies[1].jaws = 0
+        for b in 1u64..3 { s.genes[b * thalassa.GENES + thalassa.HEED] = 255; s.bodies[b].alarm = 1.0; if skin == thalassa.MUSCLE { s.bodies[b].muscle = 400 } }
+        for t in 0u64..400 { s.tick = t; s.sense(mut r) }
+        assert s.bodies[1].alarm < 0.01 && s.bodies[2].alarm < 0.01
+    }
+}
+
+test "who sees whom is found as by asking everybody, also around the edge" {
+    let s = thalassa.sea(5, thalassa.Space { bits: 7, tall: 4 }, 30000)
+    s.step_alone()
+    let r = std.rand.seeded(5)
+    for n in 0u64..400 {
+        let g = plain(thalassa.MUSCLE, if n % 3 == 0 { thalassa.JAW } else if n % 5 == 0 { thalassa.EYE } else { thalassa.GILL })
+        g[thalassa.SCENT] = (n % 7 * 36).to_u8()
+        g[thalassa.HEED] = (n % 256).to_u8()
+        g[thalassa.SIZE] = (128 + r.below(128)).to_u8()
+        g[thalassa.BORN] = 255
+        let b = s.plant(g, r.below(s.near.len()), mut r)
+        if b > 0 { s.bodies[b].alarm = r.unit_f32(); s.flesh[b].motion.v = sanguine.vec3(0.2 * r.unit_f32(), 0.0, 0.0) }
+    }
+    let (t, some) = (s.clone(), 0u32)
+    s.sense(mut r)
+    // One after the other, as those who were asked before are alarmed by now.
+    for b in 1..t.bodies.len() {
+        let l = t.bodies[b]
+        if l.id == 0 || (t.tick + b) % 4 != 0 || l.muscle == 0 { continue }
+        let (alarm, threat) = (0.9 * l.alarm, 0.0f32)
+        for o in 1..t.bodies.len() {
+            let i = t.bodies[o]
+            if i.id == 0 || o == b { continue }
+            let far = thalassa.way(t.flesh[b].motion.at, t.flesh[o].motion.at, t.space.unit()).len()
+            let gap = std.num.max(far - 0.7 * (l.reach + i.reach), 0.0)
+            let eyes = (l.eyes.to_f32() / thalassa.BUILD.to_f32()).sqrt()
+            let seen = std.num.min((12.0 + 6.0 * eyes) * thalassa.width(thalassa.RICH * i.bulk) * 0.25 * (0.5 + std.num.min(5.0 * t.flesh[o].motion.v.len(), 1.0)), 32.0)
+            if gap >= seen || far <= 0.1 || far >= 64.0 { continue }
+            let near = 1.0 - gap / seen
+            if thalassa.alike(t.genes[b * thalassa.GENES + thalassa.SCENT], t.genes[o * thalassa.GENES + thalassa.SCENT]) {
+                alarm = std.num.max(alarm, thalassa.share(t.genes[b * thalassa.GENES + thalassa.HEED]) * 0.9 * near * i.alarm)
+            } else if i.bites(l) { threat = std.num.max(threat, near * std.num.min(4.0 * i.jaws.to_f32() / l.bulk.to_f32(), 1.0)) }
+        }
+        t.bodies[b].alarm = std.num.max(alarm, threat)
+        if threat > 0.0 || alarm > 0.9 * l.alarm { some += 1 }
+        assert (t.bodies[b].alarm - s.bodies[b].alarm).abs() < 1.0e-6 && (t.minds(b).1 > 0) == (threat > 0.0)
+    }
+    assert some > 20
+}
+
+test "whoever can be seen is found wherever both are, also around the edge" {
+    let (s, r) = (pair(3, thalassa.MUSCLE, 100, 100), std.rand.seeded(8))
+    // One that is as large as can be, and one that sees as far as anybody can.
+    for b in 1u64..3 { s.bodies[b] = thalassa.Body { id: 1, bulk: 160000 * (3 - b.to_u32()), jaws: 160000, eyes: 160000, muscle: 1, reach: 8.0 } }
+    s.flesh[1].motion.v.x = 1.0
+    s.tick = 2
+    let seen = 0u32
+    for bits in 5u32..8 {
+        s.space = thalassa.Space { bits: bits, tall: 4 }
+        s.light = [0.0f32 for _ in 0..s.regions().bins()]
+        s.food = s.light.clone()
+        s.dead = s.light.clone()
+        for _ in 0u64..1000 {
+            let v = r.next()
+            s.flesh[1].motion.at = thalassa.Cell { x: (v >> 32).to_u32(), y: (v & 0xffffffff).to_u32() }
+            s.flesh[2].motion.at = s.flesh[1].motion.at.moved(sanguine.vec3(100.0 * r.unit_f32() - 50.0, 100.0 * r.unit_f32() - 50.0, 0.0), s.space)
+            s.bodies[2].alarm = 0.0
+            s.sense(mut r)
+            let far = thalassa.way(s.flesh[1].motion.at, s.flesh[2].motion.at, s.space.unit()).len()
+            if far - 11.2 < 32.0 && far > 0.1 { seen += 1 }
+            assert (s.bodies[2].alarm > 0.0) == (far - 11.2 < 32.0 && far > 0.1)
+        }
+    }
+    assert seen > 500
+}
+
+test "a body goes to what it wants, by nature, when hungry or when alarmed" {
+    let (east, w) = (sanguine.vec3(1.0, 0.0, 0.0), thalassa.WANT)
+    // Who, what for, how far to the east the other one is, and where it should go.
+    for (b, k, far, to) in [
+        (1u64, thalassa.PREY, 4.0f32, 1.0f32), (2, thalassa.THREAT, 4.0, 1.0), (2, thalassa.KIN, 1.5, -1.0), (2, thalassa.KIN, 8.0, 1.0),
+        (2, thalassa.ALONG, 6.0, 1.0), (1, thalassa.FOOD, 30.0, -1.0), (2, thalassa.FOOD, 30.0, 1.0),
+    ] {
+        for mood in 0u64..3 { for on in [true, false] {
+            let (o, kin, r) = (3 - b, k == thalassa.KIN || k == thalassa.ALONG, std.rand.seeded(8))
+            let s = pair(3, thalassa.GILL, if kin { 0 } else { 100 }, 100)
+            s.genes[b * thalassa.GENES + w + mood * thalassa.WANTS + k] = 255
+            s.wishes(b)
+            s.bodies[b].muscle = 1
+            s.bodies[b].energy = if mood == 1 && on { 0 } else { s.bodies[b].room }
+            s.bodies[b].alarm = if mood == 2 && on { 1.0 } else { 0.0 }
+            s.flesh[o].motion.at = s.flesh[b].motion.at.moved(east.scale(far), s.space)
+            s.flesh[b].motion.v = s.flesh[b].motion.turn.inverse().rotate(east.scale(-0.3))
+            // It swims east, which is not where its trunk points, and there is dust in the east and flesh in the west.
+            s.flesh[o].motion.turn = sanguine.Quat.about(sanguine.vec3(0.0, 0.0, 1.0), 1.5707964)
+            s.flesh[o].motion.v = s.flesh[o].motion.turn.inverse().rotate(east.scale(0.3))
+            for i in 0..s.food.len() { s.food[i] = if i % 16 > 7 { 1.0 } else { 0.0 }; s.dead[i] = 1.0 - s.food[i] }
+            s.tick = 4 - b
+            s.sense(mut r)
+            if mood == 0 || on { assert s.bodies[b].aim.x * to > 0.8 && s.bodies[b].urge > 0.11 } else if k != thalassa.THREAT { assert s.bodies[b].urge < 0.01 }
+        } }
+    }
+    // Of two it goes to the one that is closer, whichever that is.
+    for way in [1.0f32, -1.0] {
+        let (s, r) = (pair(3, thalassa.GILL, 100, 100), std.rand.seeded(8))
+        let third = s.plant(s.genes[2 * thalassa.GENES..3 * thalassa.GENES].to_vec(), 200, mut r)
+        for (o, far) in [(third, 4.75 - 1.25 * way), (2, -4.75 - 1.25 * way)] { s.flesh[o].motion.at = s.flesh[1].motion.at.moved(east.scale(far), s.space); s.flesh[o].motion.v.x = 0.3 }
+        s.genes[thalassa.GENES + w + thalassa.PREY] = 255
+        s.wishes(1)
+        s.bodies[1].muscle = 1
+        s.tick = 3
+        s.sense(mut r)
+        assert s.bodies[1].aim.x * way > 0.8
+    }
+    // One of its kind on either side pull as much, also if a line of the grid lies between it and one of them.
+    let (s, r) = (pair(3, thalassa.GILL, 0, 100), std.rand.seeded(8))
+    let third = s.plant(s.genes[2 * thalassa.GENES..3 * thalassa.GENES].to_vec(), 200, mut r)
+    s.flesh[2].motion.at.x = 0x7800_0000
+    for (o, far) in [(third, 11.0f32), (1, -11.0)] { s.flesh[o].motion.at = s.flesh[2].motion.at.moved(east.scale(far), s.space); s.flesh[o].motion.v.x = 0.3 }
+    s.genes[2 * thalassa.GENES + w + thalassa.KIN] = 255
+    s.wishes(2)
+    s.bodies[2].muscle = 1
+    for b in 1..s.bodies.len() { s.bodies[b].reach = 2.0; s.bodies[b].bulk = 8000 }
+    s.tick = 2
+    s.sense(mut r)
+    assert s.bodies[2].urge < 0.02
+    s.flesh[third].motion.at = s.flesh[1].motion.at
+    s.sense(mut r)
+    assert s.bodies[2].urge > 0.1
+}
+
+test "a spine costs the jaw its cell and its appetite, and only those who bite are stung" {
+    assert !(thalassa.Body { bulk: 2 }).bites(thalassa.Body { bulk: 1 })
+    let s = pair(3, thalassa.SPINE, 100, 166)
+    for b in 1u64..3 { s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick) }
+    s.flesh[1].touch.clear()
+    for n in 0u64..2 {
+        let (t, r) = (s.clone(), std.rand.seeded(8))
+        // By the time it bites it may be no larger any more.
+        if n == 1 { t.bodies[1].bulk = t.bodies[2].bulk }
+        t.eat(mut r)
+        let (jaw, spine) = (s.bodies[1].cells - t.bodies[1].cells, s.bodies[2].cells - t.bodies[2].cells)
+        assert spine == 0 && jaw.to_u64() == t.tally.stung && (jaw > 0) == (n == 0) && (t.learnt[thalassa.WANTS + thalassa.PREY] < -0.1) == (n == 0)
+    }
+    let (u, r) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8))
+    u.flesh[1].go(1, u.bodies, u.genes, u.held, u.near, u.names, u.bins, u.space, u.tick)
+    u.bodies[1].bulk = u.bodies[2].bulk
+    u.eat(mut r)
+    assert u.tally.bitten == 0
+}
+
+test "a bite draws blood, a larger jaw bites better, and only meat has to be swallowed" {
+    let (s, r) = (pair(3, thalassa.GILL, 100, 166), std.rand.seeded(8))
+    for b in 1u64..3 { s.bodies[b].energy = 1000 }
+    // Two cells at once.
+    let (mine, a, c, n) = (cell(s, 1, 0).to_u32() + 1, cell(s, 2, 0).to_u32() + 1, cell(s, 2, 1).to_u32() + 1, 100u32)
+    s.bodies[2].cells = n
+    s.flesh[1].touch = [if k % 2 == 0 { mine } else if k < 80 { a } else { c } for k in 0u64..160]
+    s.eat(mut r)
+    let left = 1000 - 30 * (1000 / n)
+    assert s.tally.bitten == 2 && s.bodies[2].energy == left - 30 * (left / (n - 1))
+    assert (s.bodies[1].chew - s.bodies[1].meat.to_f32() * 40.0 / s.bodies[1].jaws.to_f32()).abs() < 0.01
+    for c in s.cells { assert c.tag != thalassa.DEAD }
+    // The other one takes dust, whatever it still chews.
+    let j = loose(s)
+    s.cells[j].tag = 0
+    s.held[j] = 1000
+    s.bodies[2].chew = 5.0
+    s.bodies[2].energy = 0
+    s.flesh[2].touch = [if k % 2 == 0 { cell(s, 2, 1).to_u32() + 1 } else { j.to_u32() + 1 } for k in 0u64..80]
+    s.flesh[1].touch.clear()
+    s.eat(mut r)
+    assert s.bodies[2].dust > 0 && s.bodies[2].chew == 4.0
+    let often = [0u32; 6]
+    for n in 0u64..6 {
+        let s = pair(3, thalassa.GILL, 100, 166)
+        let (i, j) = (cell(s, 1, 1), cell(s, 2, 1))
+        s.flesh[1].sites[s.cells[i].site()].size = if n == 1 { 0.7 } else { 1.0 }
+        s.flesh[2].sites[s.cells[j].site()].size = if n == 2 || n == 4 { 0.7 } else { 1.0 }
+        if n == 3 { s.held[j] = s.held[i] / 9 }
+        s.flesh[1].touch = if n < 4 { [i.to_u32() + 1, j.to_u32() + 1] } else { [] }
+        let o = loose(s)
+        s.cells[o].tag = 0
+        s.held[o] = 1000
+        s.flesh[2].touch = if n > 3 { [j.to_u32() + 1, o.to_u32() + 1] } else { [] }
+        s.bodies[2].energy = 0
+        for k in 0u64..1000 { let (t, r) = (s.clone(), std.rand.seeded(k)); t.eat(mut r); if t.tally.eaten > 0 { often[n] += 1 } }
+    }
+    assert 3 * often[1] < 2 * often[0] && 2 * often[2] > 3 * often[0] && often[3] == 0 && 3 * often[4] < 2 * often[5]
+}
+
+test "a jaw pulls at its prey as hard as that pulls at it, and neither while it swallows or if the prey is too fine for it" {
+    for n in 0u64..3 {
+        let s = pair(3, thalassa.GILL, 100, 166)
+        s.bodies[1].chew = if n == 1 { 9.0 } else { 0.0 }
+        if n == 2 { for v in s.flesh[2].here { if v > 0 { s.held[v.to_u64() - 1] /= 20 } } }
+        for b in 1u64..3 { s.flesh[b].go(b, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick) }
+        let (p, q) = (s.flesh[1].pushed.x, s.flesh[2].pushed.x)
+        assert if n == 0 { p > 0.1 && (p + q).abs() < 0.3 * p } else { p <= 0.0 && q >= 0.0 }
+    }
+}
+
+test "the smaller cells are the closer strangers come" {
+    let push = [0.0f32; 2]
+    for n in 0u64..2 {
+        let (s, size) = (pair(3, thalassa.GILL, 100, 166), if n == 0 { 0.6f32 } else { 1.0 })
+        s.bodies[1].chew = 9.0
+        for b in 1u64..3 { for i in 0..s.flesh[b].sites.len() { s.flesh[b].sites[i].size = size; let v = s.flesh[b].here[i].to_u64(); if v > 0 { s.held[v - 1] = thalassa.build(size) } } }
+        s.flesh[2].go(2, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick)
+        push[n] = s.flesh[2].pushed.x
+    }
+    assert push[1] > 0.02 && push[0] < 0.5 * push[1]
+}
+
+test "the less is in a grain the faster it rises, and many share the light" {
+    let (space, z, held) = (thalassa.Space { bits: 5, tall: 4 }, [0u32; 3], [0u32])
+    let (light, shade, cells) = ([1.0f32 for _ in 0..space.bins()], [40.0f32 for _ in 0..1024], [thalassa.Cell {}])
+    for n in 0u64..3 { let c = [thalassa.Cell { z: 1u32 << 30 }]; thalassa.float(0, mut c, [n.to_u32() * thalassa.FULL / 2], 1, 7, space); z[n] = c[0].z }
+    assert z[0] < z[1] && z[1] < z[2]
+    thalassa.soak(mut held, cells, light, shade, space)
+    assert held[0] == 5
+}
+
+test "what a dead body had stored stays in its flesh, and being and work cost" {
+    let s = pair(3, thalassa.GILL, 100, 166)
+    let (t, j, much) = (s.clone(), cell(s, 2, 0), 2000 / s.bodies[2].cells)
+    t.bodies[2].energy = 2000
+    t.ends(2)
+    assert t.cells[j].tag == thalassa.DEAD && t.held[j] == s.held[j] + much
+    let took = [0u32; 2]
+    for n in 0u64..2 {
+        let (t, r) = (s.clone(), std.rand.seeded(8))
+        t.bodies[2].energy = 1000
+        t.flesh[2].motion.work = 200.0 * n.to_f32()
+        t.wear(mut r)
+        took[n] = 1000 - t.bodies[2].energy
+    }
+    assert took[1] == took[0] + 100 && thalassa.upkeep(0) > 1.0
+}
+
+test "growing up changes nothing of what a body has been through, and what it lives on is counted" {
+    let s = pair(3, thalassa.LEAF, 100, 166)
+    for v in mut s.light { v = 1.0 }
+    s.shares()
+    assert s.bodies[2].lit > 0 && s.bodies[2].sun == s.bodies[2].lit
+    s.bodies[2].dust = 2; s.bodies[2].meat = 3; s.bodies[2].alarm = 0.5; s.bodies[2].chew = 4.0; s.bodies[2].wounds = 5; s.bodies[2].urge = 0.25; s.bodies[2].aim.x = 1.0
+    let l = s.bodies[2]
+    s.shape(2)
+    let m = s.bodies[2]
+    assert m.sun == l.sun && m.dust == l.dust && m.meat == l.meat && m.alarm == l.alarm && m.chew == l.chew && m.wounds == l.wounds && m.urge == l.urge && m.aim == l.aim
+}
+
+test "rowing is work, better far out, and less when tired" {
+    let (at, m) = ([sanguine.vec3(4.0, 0.0, 0.0), sanguine.vec3(-4.0, 0.0, 0.0)], thalassa.Motion { at: thalassa.Cell { z: 1u32 << 28 } })
+    let sites = [thalassa.Site { job: thalassa.MUSCLE.to_u32(), at: v } for v in at]
+    m.swim([thalassa.Frame {}], sites, at, at, [1u32, 1], sanguine.Vec3 {}, sanguine.Vec3 {}, sanguine.vec3(0.0, 0.0, 0.1), thalassa.OAR, thalassa.Space { bits: 7, tall: 5 })
+    assert m.w.z > 0.08 && m.work > 0.0
+    let turns = [0.0f32; 2]
+    for n in 0u64..2 {
+        let s = pair(3, thalassa.MUSCLE, 100, 166)
+        s.flesh[2].rate = if n == 0 { 1.0 } else { 0.01 }
+        s.flesh[2].turn = sanguine.vec3(0.0, 1.0, 0.0)
+        s.bodies[2].aim = s.flesh[2].motion.turn.rotate(sanguine.vec3(0.0, 1.0, 0.0))
+        s.flesh[2].go(2, s.bodies, s.genes, s.held, s.near, s.names, s.bins, s.space, s.tick)
+        turns[n] = s.flesh[2].motion.w.len()
+    }
+    assert turns[1] < 0.5 * turns[0]
 }

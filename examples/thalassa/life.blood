@@ -1,69 +1,98 @@
 /// A sea of particles, none ever made or lost. Each is loose, or a cell of one body. All that lives follows a few rules:
 ///
-///  1. What is loose soaks up light, and so do leaves.
-///     The more energy is in a particle, the larger it is.
-///  2. A gill takes hold of loose particles that touch it, a jaw of cells of other bodies that have the one scent it
-///     can bite, but of nothing that is larger than itself, and the body gets the energy.
+///  1. Dust soaks up light, and so do leaves. The more energy is in a grain, the larger it is.
+///  2. A gill takes hold of dust that touches it. A jaw takes what is dead, and bites cells off strangers that are smaller than
+///     its body. The larger they are the less is left of the meal, and nobody bites with its mouth full.
 ///  3. A body that is not complete makes what it got hold of its next cell, where its genes say. It starts as a small
 ///     copy of itself and grows.
 ///  4. One that is grown up and has as much energy as its genes ask for splits off a small body with a copy of them, often
 ///     with mistakes.
-///  5. Every cell takes energy, and so does the work of muscles. Without it a body falls apart, and is loose again.
-///  6. Muscles only bend joints, and a cell of muscle can only do so much work. The water does the rest.
-///  7. A body turns to what it wants and away from what it does not. Meals and wounds change what that is.
+///  5. Every mistake changes the scent a little too. Whoever smells about the same is of one kind, and does not bite.
+///     So those whose parents parted long ago are strangers.
+///  6. Every cell takes energy, and so does the work of muscles. Without it a body lives on its own flesh, until there is
+///     nothing left. What dies sinks and rots, and is dust again.
+///  7. Muscles only bend joints, and turn a body to where it wants to go. A cell of them can only do so much work.
+///  8. A body sees and smells what is near: food, light, its own kind and where they go, whom it could bite and who could
+///     bite it. How much it wants or shuns each, when it is calm, hungry or alarmed, is in its genes, and all that begins
+///     at nothing. Meals and wounds change it in a lifetime. Whoever sees one of its kind alarmed can take that over.
 namespace thalassa
 
 /// What it takes to make a cell that is 1 wide, and what is left in it when it dies. Cells are mostly water: a grain as
 /// wide has so many times as much in it.
-pub const BUILD: u32 = 1400
-pub const RICH: u32 = 3
-/// The most that a loose particle comes to hold, and how much it soaks up in a tick in full light, as a leaf cell does.
-pub const FULL: u32 = 12000
-priv const SOAK: f32 = 24.0
-/// One part in so many of its energy is what a loose particle loses in a tick.
-priv const FADE: u32 = 1000
-priv const LEAFY: f32 = 7.0
+pub const BUILD: u32 = 400
+pub const RICH: u32 = 7
+/// The most that dust, which is what is loose and was never alive or not for long, soaks up, and how much in a tick in full light.
+pub const FULL: u32 = 2800
+priv const SOAK: f32 = 20.0
+/// One part in so many of its energy is what dead flesh loses in a tick, and it soaks up nothing. How little of it is only
+/// dust again, and the most that it can hold.
+priv const ROT: u32 = 800
+const GONE: u32 = 100
+pub const LUMP: u32 = 5000
+/// How much light a leaf 1 wide soaks up in a tick.
+priv const LEAFY: f32 = 15.0
+/// The tag of a loose particle that is flesh. That of dust is 0.
+pub const DEAD: u32 = 1
+/// In a sea of so many particles life would begin anew in every tick.
+priv const CALLED: f32 = 5.0e6
 /// How many there is light for in one region of the surface.
-priv const SUN: f32 = 14.0
-/// What such a cell needs to stay alive for a tick, and how many cells' worth of that being a body at all takes.
-priv const UPKEEP: u32 = 1
-priv const BODY: u32 = 25
+priv const SUN: f32 = 10.0
+/// What a body of one such cell needs to stay alive for a tick. One with 16 times as much flesh needs 8 times as much.
+priv const UPKEEP: f32 = 4.0
+/// What it needs for being a body at all.
+priv const BEING: f32 = 5.0
 /// How much work a cell of muscle can do in a tick, and what work takes.
-priv const POWER: f32 = 0.1
-priv const EFFORT: f32 = 10.0
-/// A cell has room for one and a half times what it took to make, and one of fat for so many times that.
+priv const POWER: f32 = 2.0
+pub const EFFORT: f32 = 0.5
+/// A cell has room for as much as it took to make, and one of fat for so many times that.
 priv const STORE: u32 = 16
 /// One cell in so many is lost in a tick, just so.
 const LIFE: u64 = 8000
 /// How much of the energy in what it eats a body can use.
-priv const WHOLE: f32 = 0.7
+priv const WHOLE: f32 = 0.9
 /// How often gills and jaws take hold of what they touch, and a spine hurts the jaw.
-priv const GRIP: f32 = 0.3
-priv const BITE: f32 = 0.15
-priv const STING: f32 = 0.5
+priv const GRIP: f32 = 0.5
+priv const BITE: f32 = 0.3
+priv const STING: f32 = 0.1
+/// Nothing can hold on to what is less than one part in so many of itself.
+priv const SLIPS: f32 = 8.0
+/// How many cells' share of its energy somebody loses with a cell that is bitten off, and how much harder that is with a shell.
+priv const BLOOD: u32 = 30
+priv const HARD: f32 = 0.2
+/// How much a jaw cell that is 1 wide can swallow in a tick. Until it has, the body bites nobody.
+priv const SWALLOW: f32 = 10.0
+/// How fast what is dead sinks, and what is empty rises.
+priv const SINK: f32 = 0.02
 /// How far gills and jaws reach, and how close strangers of such cells come before they push each other.
 pub const GRASP: f32 = 2.0
 priv const APART: f32 = 1.9
+/// Jaws that are one part in so many of its own size are as bad as can be.
+priv const FEAR: f32 = 4.0
+/// How fast it turns to what it wants, and how far it strays by itself.
+priv const DRAW: f32 = 0.3
+priv const STRAY: f32 = 0.03
 /// A body grows up in so many steps.
 pub const STAGES: u32 = 5
 /// The share of muscle that a body needs for full strength.
 priv const STRONG: f32 = 0.15
 /// How far a body can see without eyes, how much farther with one such cell of them, and at most.
-priv const NEARBY: f32 = 8.0
+priv const NEARBY: f32 = 12.0
 priv const SIGHT: f32 = 6.0
 priv const FARTHEST: f32 = 32.0
 /// How far a pool of light reaches, how far it goes from its place, and how many there are in a sea of 64 bins a side.
-priv const GLOW: f32 = 60.0
+priv const GLOW: f32 = 80.0
 priv const ROAM: f32 = 100.0
 priv const GLOWS: u64 = 2
 /// How much darker it is at the bottom.
-priv const GLOOM: f32 = 0.7
-/// What there is to want.
+priv const GLOOM: f32 = 1.0
+/// What there is to go for or to avoid: food in the water, light, its own kind, the way that these go, those that it could
+/// bite, and those that could bite it.
 pub const FOOD: u64 = 0
-pub const KIN: u64 = 1
-pub const SMALL: u64 = 2
-pub const LARGE: u64 = 3
-pub const BRIGHT: u64 = 4
+pub const BRIGHT: u64 = 1
+pub const KIN: u64 = 2
+pub const ALONG: u64 = 3
+pub const PREY: u64 = 4
+pub const THREAT: u64 = 5
 
 @derive(Copy, sanguine.Component)
 pub struct Body {
@@ -71,10 +100,16 @@ pub struct Body {
     /// The number of the first body that it comes from, by any number of parents.
     pub line: u32 = 0,
     /// How many cells it has, and what it took to make them, those of muscle, and those of eyes. How far it has grown up.
-    pub cells: u32 = 0, pub bulk: u32 = 0, pub muscle: u32 = 0, pub eyes: u32 = 0, pub stage: u32 = 0,
+    pub cells: u32 = 0, pub bulk: u32 = 0, pub muscle: u32 = 0, pub eyes: u32 = 0, pub jaws: u32 = 0, pub gills: u32 = 0, pub stage: u32 = 0,
     pub energy: u32 = 0, pub room: u32 = 0,
-    /// Where it wants to go, and how much. What it got from light.
+    /// Where it wants to go, and how much. What it got from light in this tick.
     pub aim: sanguine.Vec3 = sanguine.Vec3 {}, pub urge: f32 = 0.0, pub lit: u32 = 0,
+    /// How alarmed it is, 0 to 1, and how much it has got in its life from light, from dust and from flesh.
+    pub alarm: f32 = 0.0, pub sun: u32 = 0, pub dust: u32 = 0, pub meat: u32 = 0,
+    /// How far it reaches from its middle, and for how many ticks it still has to swallow.
+    pub reach: f32 = 0.0, pub chew: f32 = 0.0,
+    /// How many cells others have bitten off it.
+    pub wounds: u32 = 0,
 }
 
 /// The flesh of a body: its plan, which particle is in which place of it, and how it moves.
@@ -89,6 +124,8 @@ pub struct Flesh {
     pub down: bool = false,
     /// When in the beat it is, how fast its muscles can go, and how it bends to turn.
     pub motion: Motion = Motion {}, pub time: f32 = 0.0, pub rate: f32 = 1.0, pub turn: sanguine.Vec3 = sanguine.Vec3 {},
+    /// How fast it has been going lately, seen from the trunk. Where that points is its front, whatever it looks like.
+    pub ahead: sanguine.Vec3 = sanguine.Vec3 {},
     /// Which of its cells touch what, two and two, and what others push it with.
     pub touch: Vec<u32> = [], pub pushed: sanguine.Vec3 = sanguine.Vec3 {}, pub spun: sanguine.Vec3 = sanguine.Vec3 {},
 }
@@ -99,9 +136,9 @@ pub struct Flesh {
 pub struct Kind { pub parent: u32 = 0, pub born: u32 = 0, pub cells: u32 = 0, pub most: u32 = 0, pub last: u32 = 0 }
 
 /// How things stood at some time: cells alive, those of bodies that swim, and in the largest body; bodies, and
-/// kinds of 50 cells or more.
+/// kinds of 50 cells or more; and the cells of bodies that have lived most on light, on dust, and on flesh.
 @derive(Copy, sanguine.Component)
-pub struct Moment { pub tick: u32 = 0, pub cells: u32 = 0, pub swim: u32 = 0, pub big: u32 = 0, pub bodies: u32 = 0, pub kinds: u32 = 0 }
+pub struct Moment { pub tick: u32 = 0, pub cells: u32 = 0, pub swim: u32 = 0, pub big: u32 = 0, pub bodies: u32 = 0, pub kinds: u32 = 0, pub lit: u32 = 0, pub dust: u32 = 0, pub meat: u32 = 0 }
 
 /// What happened, counted since the beginning.
 @derive(Copy, sanguine.Component)
@@ -119,7 +156,7 @@ pub struct Sea {
     /// By body what it wants now, 1 for most and -1 for least, and how much of that it has learnt.
     pub want: Vec<f32> = [], pub learnt: Vec<f32> = [],
     /// By region, twice as wide as a bin: the light, and the food. By region of the surface how many share the light.
-    pub light: Vec<f32> = [], pub food: Vec<f32> = [], pub shade: Vec<f32> = [],
+    pub light: Vec<f32> = [], pub food: Vec<f32> = [], pub dead: Vec<f32> = [], pub shade: Vec<f32> = [],
     /// Kinds, and the genes of the first of each. The first is no kind at all.
     pub kinds: Vec<Kind> = [], pub firsts: Vec<u8> = [],
     /// The story so far, and by moment how many cells did what.
@@ -143,6 +180,7 @@ pub fn sea(seed: u64, space: Space, many: u64) -> Sea requires space.bits <= 9 &
     let regions = s.regions().bins()
     s.light = [0.0f32 for _ in 0..regions]
     s.food = [0.0f32 for _ in 0..regions]
+    s.dead = [0.0f32 for _ in 0..regions]
     s.shade = [0.0f32 for _ in 0..regions >> (space.tall - 1).to_u64()]
     s.slot()
     s.kinds.push(Kind {})
@@ -178,7 +216,8 @@ pub fn Sea.step(mut s: Sea) needs { std.tasks.Tasks } {
     if s.tick % 32 == 0 { s.shine() }
     let (seed, tick, space, regions) = (s.seed, s.tick, s.space, s.regions())
     let before = sum(s.held)
-    std.tasks.par_for_chunks_mut(mut s.cells, PIECE) { k, mut some => float(k, mut some, seed, tick, space) }
+    let was: [u32] = s.held
+    std.tasks.par_for_chunks_mut(mut s.cells, PIECE) { k, mut some => float(k, mut some, was[k * PIECE..k * PIECE + some.len], seed, tick, space) }
     let (cells, light, shade): ([Cell], [f32], [f32]) = (s.cells, s.light, s.shade)
     std.tasks.par_for_chunks_mut(mut s.held, PIECE) { k, mut some => soak(mut some, cells[k * PIECE..k * PIECE + some.len], light, shade, regions) }
     s.lit(before)
@@ -201,7 +240,7 @@ fn Sea.dawn(mut s: Sea) {
     let (many, before, regions) = (s.cells.len(), sum(s.held), s.regions())
     for k in 0..(many + PIECE - 1) / PIECE {
         let (from, to) = (k * PIECE, std.num.min((k + 1) * PIECE, many))
-        float(k, mut s.cells[from..to], s.seed, s.tick, s.space)
+        float(k, mut s.cells[from..to], s.held[from..to], s.seed, s.tick, s.space)
         soak(mut s.held[from..to], s.cells[from..to], s.light, s.shade, regions)
     }
     s.lit(before)
@@ -222,23 +261,27 @@ fn sum(all: [u32]) -> u64 { let n = 0u64; for v in all { n += v.to_u64() }; n }
 
 /// What is loose goes with the water, and is knocked about a little.
 @inline(never)
-fn float(k: u64, mut some: [Cell], seed: u64, tick: u64, space: Space) {
+fn float(k: u64, mut some: [Cell], held: [u32], seed: u64, tick: u64, space: Space) requires some.len == held.len {
     let r = sanguine.random(seed, tick, (1 << 41) + k)
-    for c in mut some {
+    for i in 0..some.len {
+        let c = some[i]
         if c.tag >= 512 { continue }
         let h = r.next()
-        c = c.moved(current(c, space, tick).add(sanguine.vec3(kick(h, 0), kick(h, 16), kick(h, 32)).scale(JITTER)), space)
+        // Flesh sinks, and the less is in a grain of dust the faster it rises.
+        let sinks = if c.tag == DEAD { SINK } else { 0.0 - SINK * (1.0 - std.num.min(held[i].to_f32() / FULL.to_f32(), 1.0)) }
+        some[i] = c.moved(current(c, space, tick).add(sanguine.vec3(kick(h, 0), kick(h, 16), kick(h, 32)).scale(JITTER)).add(sanguine.vec3(0.0, 0.0, sinks)), space)
     }
 }
 
-/// It also soaks up light, and loses a share of what it has. So a grain grows large where it is bright, and stays small
-/// where it is dim or where many share the light.
+/// Dust also soaks up light until it is full, and grows with that: soon where it is bright, and slowly where it is dim or
+/// where many share the light. What is dead rots.
 @inline(never)
 fn soak(mut some: [u32], cells: [Cell], light: [f32], shade: [f32], regions: Space) requires some.len == cells.len {
     for i in 0..some.len {
         if cells[i].tag >= 512 { continue }
+        if cells[i].tag == DEAD { some[i] -= std.num.min(some[i] / ROT + 1, some[i]); continue }
         let g = regions.bin(cells[i])
-        some[i] = some[i] - some[i] / FADE + if some[i] < FULL { (SOAK * light[g] * left(shade, g)).to_u32() } else { 0 }
+        if some[i] < FULL { some[i] += (SOAK * light[g] * left(shade, g)).to_u32() }
     }
 }
 
@@ -258,7 +301,7 @@ fn Sea.settle(mut s: Sea) {
 }
 
 /// Water never rests: how far it knocks a particle in a tick.
-priv const JITTER: f32 = 0.12
+priv const JITTER: f32 = 0.15
 
 @inline
 fn kick(h: u64, b: u32) -> f32 { ((h >> b) & 0xffff).to_f32() / 32768.0 - 1.0 }
@@ -296,12 +339,12 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
     let strength = std.num.min(l.muscle.to_f32() / (STRONG * l.bulk.to_f32()), 1.0)
     // What is too much work for its muscles they do more slowly.
     f.rate = if f.motion.work * BUILD.to_f32() > POWER * l.muscle.to_f32() { 0.8 * f.rate } else { std.num.min(1.1 * f.rate, 1.0) }
-    f.time += (0.02 + 0.08 * share(g[PACE])) * (0.3 + 0.7 * l.urge) * f.rate
+    f.time += (0.02 + 0.18 * share(g[PACE])) * (0.3 + 0.7 * l.urge) * f.rate
     if f.time >= 1.0 { f.time -= 1.0 }
-    // It turns the short way from where its front points to where it wants to go, and never at once.
-    let to = f.motion.turn.inverse().rotate(l.aim)
-    let turn = sanguine.vec3(0.0, 0.0 - to.z, to.y)
-    if to.x < 0.0 { turn = turn.unit_or(sanguine.vec3(0.0, 0.0, 1.0)) }
+    // What lies between where it goes and where it wants to go is the side that it turns to, and never at once.
+    let (to, front) = (f.motion.turn.inverse().rotate(l.aim), f.ahead.unit_or(sanguine.vec3(1.0, 0.0, 0.0)))
+    let turn = to.add_scaled(front, 0.0 - to.dot(front))
+    if to.dot(front) < 0.0 { turn = turn.unit_or(front.cross(sanguine.vec3(0.0, 0.0, 1.0)).unit_or(sanguine.vec3(0.0, 1.0, 0.0))) }
     f.turn = f.turn.lerp(turn, 0.15 * f.rate)
     pose(f.joints, mut f.frames, f.time, 0.9 * sway(g[SNAP]), strength, f.turn)
     f.now.clear()
@@ -311,7 +354,9 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
     // Its back wants to be up. Up is where the depth is less.
     let up = f.motion.turn.rotate(sanguine.Quat.about(sanguine.vec3(0.0, 1.0, 0.0), 1.5707964 * sway(g[POSE])).rotate(sanguine.vec3(0.0, 0.0, 1.0)))
     let right = up.cross(sanguine.vec3(0.0, 0.0, -1.0)).scale(UPRIGHT * l.bulk.to_f32() / BUILD.to_f32())
-    f.motion.swim(f.frames, f.sites, f.was, f.now, f.here, f.pushed, f.spun.add(right), space)
+    // Its muscles also row it around, and what is farthest out can only go so fast. So what is large turns more slowly.
+    f.motion.swim(f.frames, f.sites, f.was, f.now, f.here, f.pushed, f.spun.add(right), front.cross(turn).scale(VEER / l.reach.max(1.0)), OAR * f.rate, space)
+    f.ahead = f.ahead.lerp(f.motion.v, FRONT)
     // The water takes along what hangs in it, and streams past what lies on the ground.
     if !f.down { f.motion.at = f.motion.at.moved(current(f.motion.at, space, tick), space) }
     f.down = false
@@ -338,8 +383,7 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
         f.down = f.down || h + r.z > deep - 1.0
         let over = std.num.min(h + r.z, 0.0) + std.num.max(h + r.z - deep, 0.0)
         let push = sanguine.vec3(0.0, 0.0, -0.05 * over)
-        let mine = RICH * held[f.here[i].to_u64() - 1]
-        let (gill, jaw) = (site.job.to_u64() == GILL, site.job.to_u64() == JAW)
+        let (gill, jaw, spine) = (site.job.to_u64() == GILL, site.job.to_u64() == JAW, site.job.to_u64() == SPINE)
         let (bx, by, bz) = (c.x >> s, c.y >> s, c.z >> s)
         for z in std.num.max(bz, 1) - 1..std.num.min(bz + 2, layers) { for dy in 0u32..3 {
             let row = ((z << (2 * bits)) | ((by.wrapping_add(dy).wrapping_sub(1) & last) << bits)).to_u64()
@@ -349,14 +393,17 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
                 let bin = row + (one.wrapping_add(part) & last).to_u64()
                 for j in bins[bin].to_u64()..bins[bin + if two == 1 { 3 } else { 1 }].to_u64() {
                     let o = near[j]
-                    if o.tag < 512 { if !gill { continue } } else if o.body() == b { continue }
+                    if o.tag < 512 { if !gill && !jaw { continue } } else if o.body() == b { continue }
                     let off = way(c, o, unit)
                     let far = off.len_sq()
                     if far >= GRASP * GRASP { continue }
-                    let its = large(o, held[names[j].to_u64()])
-                    if o.tag < 512 { if its <= mine { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }; continue }
-                    if jaw && its <= mine && alike(g[TASTE], genes[o.body() * GENES + SCENT]) { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }
-                    let apart = std.num.min(0.5 * APART * (site.size + width(its)), BIN)
+                    if o.tag < 512 { if if o.tag == DEAD { jaw } else { gill } { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }; continue }
+                    let (they, own) = (bodies[o.body()], alike(g[SCENT], genes[o.body() * GENES + SCENT]))
+                    if (jaw && l.bites(they) || spine && they.bites(l)) && !own { f.touch.push(f.here[i]); f.touch.push(names[j] + 1) }
+                    // A jaw holds on to what it can bite and pulls it closer, but not while it has to swallow.
+                    let (mine, that) = (held[f.here[i].to_u64() - 1], held[names[j].to_u64()])
+                    if !own && (jaw && l.chew <= 0.0 && l.bites(they) && !slips(mine, that) || o.job() == JAW && they.chew <= 0.0 && they.bites(l) && !slips(that, mine)) { push = push.add_scaled(off, HOLD); continue }
+                    let apart = std.num.min(0.5 * APART * (site.size + width(RICH * that)), BIN)
                     if far < apart * apart && far > 0.0001 { let l = far.sqrt(); push = push.add_scaled(off, (l - apart) / l * PUSH) }
                 }
             }
@@ -367,9 +414,48 @@ fn Flesh.go(mut f: Flesh, b: u64, bodies: [Body], genes: [u8], held: [u32], near
     std.mem.swap(mut f.was, mut f.now)
 }
 
-/// How large a particle is with so much in it: as large as a grain that holds this.
+/// Whether it could bite that one, if it is not of its own kind: whoever has jaws can, if the other is smaller.
 @inline
-fn large(c: Cell, held: u32) -> u32 { if c.tag < 512 { held } else { RICH * held } }
+pub fn Body.bites(a: Body, o: Body) -> bool { a.jaws > 0 && o.bulk < a.bulk }
+
+/// The share of the meal that is left for it: the larger the other is, the more goes into the fight.
+@inline
+pub fn Body.wins(a: Body, o: Body) -> f32 { let x = o.bulk.to_f32() / a.bulk.to_f32(); 1.0 / (1.0 + x * x) }
+
+/// How good a stranger that is so near is as prey, which is the better the smaller it is, and how bad as an enemy, which is the
+/// worse the more jaws it has.
+@inline
+fn Body.judges(l: Body, its: Body, near: f32) -> (f32, f32) {
+    (if l.bites(its) { near * l.wins(its) } else { 0.0 }, if its.bites(l) { near * std.num.min(FEAR * its.jaws.to_f32() / l.bulk.to_f32(), 1.0) } else { 0.0 })
+}
+
+/// How far it sees something 1 wide.
+@inline
+fn Body.sight(l: Body) -> f32 { NEARBY + SIGHT * (l.eyes.to_f32() / BUILD.to_f32()).sqrt() }
+
+/// The way from body b to body o, how far it is from skin to skin, more or less, and how near that seems to one that sees so
+/// far: from 0, where it sees nothing, to 1.
+@inline
+fn Sea.sees(s: Sea, b: u64, o: u64, sight: f32, unit: f32) -> (sanguine.Vec3, f32, f32) {
+    let (off, its) = (way(s.flesh[b].motion.at, s.flesh[o].motion.at, unit), s.bodies[o])
+    let (far, gap) = (off.len(), (off.len() - 0.7 * (s.bodies[b].reach + its.reach)).max(0.0))
+    // What is large is seen from afar, and so is what moves.
+    let seen = std.num.min(sight * width(RICH * its.bulk) * 0.25 * (0.5 + std.num.min(5.0 * s.flesh[o].motion.v.len(), 1.0)), FARTHEST)
+    (off, gap, if o != b && gap < seen && far > 0.1 && far < 2.0 * FARTHEST { 1.0 - gap / seen } else { 0.0 })
+}
+
+/// The one that body b would go for if it hunts, and the one that it has to fear most: 0 for nobody.
+pub fn Sea.minds(s: Sea, b: u64) -> (u64, u64) {
+    let (l, prey, threat) = (s.bodies[b], (0.0f32, 0u64), (0.0f32, 0u64))
+    for o in 1..s.bodies.len() {
+        if s.bodies[o].id == 0 || alike(s.genes[b * GENES + SCENT], s.genes[o * GENES + SCENT]) { continue }
+        let (_, _, near) = s.sees(b, o, l.sight(), s.space.unit())
+        let (good, bad) = l.judges(s.bodies[o], near)
+        if good > prey.0 { prey = (good, o) }
+        if bad > threat.0 { threat = (bad, o) }
+    }
+    (prey.1, threat.1)
+}
 
 /// How wide something so large is.
 @inline
@@ -385,12 +471,19 @@ pub fn width(large: u32) -> f32 {
 fn build(size: f32) -> u32 { (BUILD.to_f32() * size * size * size).to_u32() }
 
 /// What a cell weighs in water, and how much one of fat pulls up.
-priv const WEIGHT: f32 = 0.004
-priv const FLOAT: f32 = 0.012
+priv const WEIGHT: f32 = 0.0015
+priv const FLOAT: f32 = 0.004
 
 /// How hard strangers push each other, and how hard a body rights itself, for each of its cells.
 priv const PUSH: f32 = 0.6
 priv const UPRIGHT: f32 = 0.004
+/// How hard a jaw pulls at what it holds.
+priv const HOLD: f32 = 0.2
+/// How hard a cell of muscle rows to turn the body, and how fast its outermost cell goes then.
+const OAR: f32 = 20.0
+const VEER: f32 = 0.3
+/// How slowly it learns where its front is.
+priv const FRONT: f32 = 0.005
 
 fn Sea.live(mut s: Sea) {
     let r = sanguine.random(s.seed, s.tick, 1 << 40)
@@ -437,14 +530,19 @@ fn Sea.shares(mut s: Sea) {
         }
         let got = (LEAFY * sum).to_u32()
         s.bodies[b].lit = got
+        s.bodies[b].sun = s.bodies[b].sun.saturating_add(got)
         s.bodies[b].energy += got
         s.tally.sun += got.to_u64()
     }
     // Loose particles only take what they can still hold, and they are many, so one in four is asked.
     let i = s.tick % 4
-    while i < s.cells.len() { if s.cells[i].tag < 512 && s.held[i] < FULL { shade[regions.bin(s.cells[i]) % across] += 4.0 * SOAK / LEAFY * 0.25 }; i += 4 }
+    while i < s.cells.len() { if s.cells[i].tag == 0 && s.held[i] < FULL { shade[regions.bin(s.cells[i]) % across] += 4.0 * SOAK / LEAFY * 0.25 }; i += 4 }
     for g in 0..across { s.shade[g] += 0.1 * (shade[g] - s.shade[g]) }
 }
+
+/// Whether a cell that took so much to make is too fine for the jaw that took that much.
+@inline
+fn slips(jaw: u32, its: u32) -> bool { SLIPS * its.to_f32() < jaw.to_f32() }
 
 /// Gills take loose particles and jaws the cells of strangers.
 fn Sea.eat(mut s: Sea, mut r: std.rand.Rng) {
@@ -452,40 +550,54 @@ fn Sea.eat(mut s: Sea, mut r: std.rand.Rng) {
     let order = [b for b in 1..s.bodies.len() if s.bodies[b].id != 0]
     r.shuffle(mut order)
     for a in order {
+        // It can take several bites at once, and swallows then.
+        let full = s.bodies[a].chew > 0.0
+        s.bodies[a].chew = (s.bodies[a].chew - 1.0).max(0.0)
         for q in 0..s.flesh[a].touch.len() / 2 {
             let (i, j) = (s.flesh[a].touch[q * 2].to_u64() - 1, s.flesh[a].touch[q * 2 + 1].to_u64() - 1)
             let (c, o, l) = (s.cells[i], s.cells[j], s.bodies[a])
             // Things have happened since it was felt.
-            if c.body() != a || o.body() == a || l.id == 0 || large(o, s.held[j]) > large(c, s.held[i]) { continue }
-            let whole = l.cells.to_u64() >= s.flesh[a].sites.len()
-            // Whoever has all it can hold leaves the rest.
-            if (whole && l.energy >= l.room) || l.energy >= 1 << 30 { continue }
-            let (from, share, does) = (o.body(), 0u32, s.flesh[a].sites[c.site()].job.to_u64())
+            if c.body() != a || o.body() == a { continue }
+            if o.tag >= 512 && alike(s.genes[a * GENES + SCENT], s.genes[o.body() * GENES + SCENT]) { continue }
+            let (from, share, site, use) = (o.body(), 0u32, s.flesh[a].sites[c.site()], WHOLE)
+            let (does, whole) = (site.job.to_u64(), l.cells.to_u64() >= s.flesh[a].sites.len())
+            if does == SPINE {
+                // Who comes that close to a spine loses the cell that touches it.
+                if from == 0 || !s.bodies[from].bites(l) || r.unit_f32() >= STING { continue }
+                s.tally.stung += 1
+                s.taught(from, PREY, -1.0, 1.0)
+                s.loses(j)
+                continue
+            }
+            // Whoever has all it can hold leaves the rest, and whoever has its mouth full.
+            if (whole && l.energy >= l.room) || l.energy >= 1 << 30 || does == JAW && full { continue }
             // Somebody else may have got hold of it by now, or lost it.
-            if if from == 0 { does != GILL } else { does != JAW || !alike(s.genes[a * GENES + TASTE], s.genes[from * GENES + SCENT]) } { continue }
             if from == 0 {
-                if r.unit_f32() >= GRIP { continue }
+                if does != (if o.tag == DEAD { JAW } else { GILL }) || r.unit_f32() >= GRIP * site.size * site.size { continue }
             } else {
-                let job = s.flesh[from].sites[o.site()].job.to_u64()
-                if job == SHELL || r.unit_f32() >= BITE { continue }
-                if job == SPINE && r.unit_f32() < STING {
-                    s.tally.stung += 1
-                    s.taught(a, s.what(a, from), -1.0, 1.0)
-                    s.loses(i)
-                    continue
-                }
-                share = s.bodies[from].energy / std.num.max(s.bodies[from].cells, 1)
+                let its = s.flesh[from].sites[o.site()]
+                // The larger a jaw is, and the smaller what it bites, the better it bites.
+                if does != JAW || !l.bites(s.bodies[from]) || slips(s.held[i], s.held[j]) { continue }
+                if r.unit_f32() * its.size * its.size >= BITE * site.size * site.size * if its.job.to_u64() == SHELL { HARD } else { 1.0 } { continue }
+                // It bleeds.
+                share = std.num.min(BLOOD.saturating_mul(s.bodies[from].energy / std.num.max(s.bodies[from].cells, 1)), s.bodies[from].energy)
+                use = WHOLE * l.wins(s.bodies[from])
                 s.bodies[from].energy -= share
-                s.taught(from, s.what(from, a), -1.0, 1.0)
-                s.taught(a, s.what(a, from), 1.0, 1.0)
+                s.bodies[from].alarm = 1.0
+                s.bodies[from].wounds = s.bodies[from].wounds.saturating_add(1)
+                s.taught(from, THREAT, -1.0, 1.0)
+                s.taught(a, PREY, 1.0, 1.0)
                 s.tally.bitten += 1
                 s.loses(j)
             }
-            let got = (WHOLE * (s.held[j] + share).to_f32()).to_u32()
+            let got = (use * (s.held[j] + share).to_f32()).to_u32()
+            if does == JAW { s.bodies[a].chew += got.to_f32() / (SWALLOW * std.num.max(l.jaws, 1).to_f32() / BUILD.to_f32()) }
             s.tally.heat += (s.held[j] + share - got).to_u64()
             s.tally.eaten += got.to_u64()
             s.held[j] = 0
+            s.cells[j].tag = 0
             s.bodies[a].energy += got
+            if from == 0 && o.tag == 0 { s.bodies[a].dust = s.bodies[a].dust.saturating_add(got) } else { s.bodies[a].meat = s.bodies[a].meat.saturating_add(got) }
             if from == 0 { s.taught(a, FOOD, 1.0, 0.3 * std.num.min(got.to_f32() / BUILD.to_f32(), 1.0)) }
             // It is the next cell of the body, if there is one to come and energy for it.
             if !whole && s.grows(a, j, BUILD) { s.tally.grown += 1 }
@@ -499,18 +611,20 @@ fn Sea.joins(mut s: Sea, b: u64, n: u64, j: u64) {
     s.bodies[b].energy = s.bodies[b].energy + s.held[j] - cost
     s.held[j] = cost
     s.flesh[b].here[n] = j.to_u32() + 1
-    s.cells[j].tag = (b << 9 | n).to_u32()
     let job = s.flesh[b].sites[n].job.to_u64()
+    s.cells[j].tag = (b << 12 | job << 9 | n).to_u32()
     s.bodies[b].cells += 1
     s.bodies[b].bulk += cost
     if job == MUSCLE { s.bodies[b].muscle += cost }
     if job == EYE { s.bodies[b].eyes += cost }
+    if job == JAW { s.bodies[b].jaws += cost }
+    if job == GILL { s.bodies[b].gills += cost }
     s.bodies[b].room += room(job, cost)
 }
 
 /// How much energy a cell has room for that does this and took so much to make.
 @inline
-fn room(job: u64, held: u32) -> u32 { if job == FAT { STORE * held } else { held * 3 / 2 } }
+fn room(job: u64, held: u32) -> u32 { if job == FAT { STORE * held } else { held } }
 
 /// Particle j becomes the first cell to come of body b that has something to hold on to and that the body can pay for
 /// and have so much left, if there is one.
@@ -554,7 +668,7 @@ fn Sea.loses(mut s: Sea, j: u64) {
     let job = s.flesh[b].sites[c.site()].job.to_u64()
     s.flesh[b].here[c.site()] = 0
     s.flesh[b].torn = true
-    s.cells[j].tag = 0
+    s.cells[j].tag = DEAD
     // It takes its own momentum with it, as the body was turned when it got that. A share of the whole would leave the
     // rest spinning, if it was far out.
     let (m, f, w) = (s.flesh[b].motion, c.site(), s.held[j].to_f32() / BUILD.to_f32())
@@ -569,26 +683,44 @@ fn Sea.loses(mut s: Sea, j: u64) {
     s.bodies[b].bulk -= s.held[j]
     if job == MUSCLE { s.bodies[b].muscle -= s.held[j] }
     if job == EYE { s.bodies[b].eyes -= s.held[j] }
+    if job == JAW { s.bodies[b].jaws -= s.held[j] }
+    if job == GILL { s.bodies[b].gills -= s.held[j] }
     s.bodies[b].room -= room(job, s.held[j])
 }
+
+/// What it takes to keep so much flesh alive for a tick.
+@inline
+pub fn upkeep(bulk: u32) -> f32 { let x = (bulk.to_f32() / BUILD.to_f32()).sqrt(); BEING + UPKEEP * x * x.sqrt() }
 
 /// What living costs, and dying of hunger and of chance.
 fn Sea.wear(mut s: Sea, mut r: std.rand.Rng) {
     for b in 1..s.bodies.len() {
+        if s.bodies[b].id == 0 { continue }
+        let cost = (upkeep(s.bodies[b].bulk) + (EFFORT * s.flesh[b].motion.work).min(1.0e6)).to_u32()
+        // Who has nothing left lives on its own flesh, from the outside in.
+        let k = s.flesh[b].here.len()
+        while s.bodies[b].energy < cost && k > 0 {
+            k -= 1
+            if s.flesh[b].here[k] == 0 { continue }
+            let j = s.flesh[b].here[k].to_u64() - 1
+            s.loses(j)
+            let got = (WHOLE * s.held[j].to_f32()).to_u32()
+            s.tally.heat += (s.held[j] - got).to_u64()
+            s.bodies[b].energy += got
+            s.held[j] = 0
+            s.cells[j].tag = 0
+            s.tally.starved += 1
+        }
         let l = s.bodies[b]
-        if l.id == 0 { continue }
-        let cost = l.bulk / (BUILD / UPKEEP) + BODY * UPKEEP + (EFFORT * s.flesh[b].motion.work).min(1.0e6).to_u32()
-        let hungry = l.energy < cost
         let left = std.num.min(l.energy - std.num.min(cost, l.energy), l.room)
         s.tally.heat += (l.energy - left).to_u64()
         s.bodies[b].energy = left
-        let odds = if hungry { 16u64 } else { LIFE }
         // Cells to be lost, by skipping to the next one rather than by asking each.
-        let i = r.below(odds)
+        let i = r.below(LIFE)
         while i < s.flesh[b].here.len() {
             let n = s.flesh[b].here[i].to_u64()
-            if n > 0 { s.loses(n - 1); if hungry { s.tally.starved += 1 } else { s.tally.lost += 1 } }
-            i += odds
+            if n > 0 { s.loses(n - 1); s.tally.lost += 1 }
+            i += LIFE
         }
         if s.flesh[b].torn { s.tears(b) }
         // A body that is hardly there any more falls apart.
@@ -598,35 +730,52 @@ fn Sea.wear(mut s: Sea, mut r: std.rand.Rng) {
 
 /// Nothing is left of body b but particles.
 fn Sea.ends(mut s: Sea, b: u64) {
-    for i in 0..s.flesh[b].here.len() { let n = s.flesh[b].here[i].to_u64(); if n > 0 { s.loses(n - 1) } }
-    s.tally.heat += s.bodies[b].energy.to_u64()
+    // What it had stored stays in its remains, as far as they can hold it.
+    let (each, left) = (s.bodies[b].energy / std.num.max(s.bodies[b].cells, 1), s.bodies[b].energy)
+    for i in 0..s.flesh[b].here.len() {
+        let n = s.flesh[b].here[i].to_u64()
+        if n == 0 { continue }
+        s.loses(n - 1)
+        let more = std.num.min(each, LUMP - std.num.min(s.held[n - 1], LUMP))
+        s.held[n - 1] += more
+        left -= more
+    }
+    s.tally.heat += left.to_u64()
     s.bodies[b] = Body {}
     s.flesh[b] = Flesh {}
     s.free.push(b.to_u32())
 }
 
-/// How large body b is by now, where 1 is as large as anybody gets.
+/// How large body b is by now, as `joints` takes it.
 fn Sea.scale(s: Sea, b: u64) -> f32 {
-    let (big, small) = (0.35 + 0.65 * share(s.genes[b * GENES + SIZE]), 0.35 + 0.3 * share(s.genes[b * GENES + BORN]))
+    let (big, small) = (0.25 + 1.15 * share(s.genes[b * GENES + SIZE]), 0.35 + 0.3 * share(s.genes[b * GENES + BORN]))
     big * (small + (1.0 - small) * s.bodies[b].stage.to_f32() / STAGES.to_f32())
 }
 
+/// How far a body reaches from its middle.
+fn reach(joints: [Joint], sites: [Site]) -> f32 {
+    let far = 0.0f32
+    for v in sites { let j = joints[v.joint.to_u64()]; far = far.max(j.place.add(j.turned.rotate(v.at)).len()) }
+    far
+}
+
 /// Works out the plan of body b for how far it has grown up. Its cells move to their new places.
-fn Sea.shape(mut s: Sea, b: u64) {
+pub fn Sea.shape(mut s: Sea, b: u64) {
     let g: [u8] = s.genes[b * GENES..(b + 1) * GENES]
     let joints = joints(g, s.scale(b))
     let sites = sites(joints, g)
     let (first, ties) = ties(joints, sites)
     let old = std.mem.take(mut s.flesh[b].here)
     let l = s.bodies[b]
-    s.bodies[b] = Body { id: l.id, parent: l.parent, kind: l.kind, born: l.born, line: l.line, stage: l.stage, energy: l.energy, aim: l.aim, urge: l.urge }
+    s.bodies[b] = Body { id: l.id, parent: l.parent, kind: l.kind, born: l.born, line: l.line, stage: l.stage, energy: l.energy, aim: l.aim, urge: l.urge, alarm: l.alarm, sun: l.sun, dust: l.dust, meat: l.meat, chew: l.chew, wounds: l.wounds }
+    s.bodies[b].reach = reach(joints, sites)
     s.flesh[b].here = [0u32 for _ in 0..sites.len()]
     s.flesh[b].joints = joints
     s.flesh[b].sites = sites
     s.flesh[b].first = first
     s.flesh[b].ties = ties
     // A mistake can make the smallest body smaller than what there is for it.
-    for v in old { if v > 0 { s.cells[v.to_u64() - 1].tag = 0; s.grows(b, v.to_u64() - 1, 0) } }
+    for v in old { if v > 0 { s.cells[v.to_u64() - 1].tag = DEAD; s.grows(b, v.to_u64() - 1, 0) } }
     // Where they were before says nothing any more.
     s.flesh[b].was.clear()
 }
@@ -678,10 +827,12 @@ fn Sea.breed(mut s: Sea, mut r: std.rand.Rng) {
     }
 }
 
-/// Until life has taken hold, bodies with genes thrown together by chance turn up here and there.
+/// Bodies with genes thrown together by chance turn up here and there: many until life has taken hold, and then one now
+/// and again, which seldom lasts among those who have learnt to live.
 fn Sea.rain(mut s: Sea, mut r: std.rand.Rng) {
-    if s.living() * 20 > s.cells.len() { return }
-    for _ in 0..1 + s.cells.len() / 25000 {
+    let full = s.living() * 20 > s.cells.len()
+    if full && r.unit_f32() * CALLED >= s.cells.len().to_f32() { return }
+    for _ in 0..if full { 1 } else { 1 + s.cells.len() / 25000 } {
         let g = [0u8 for _ in 0..GENES]
         chance(mut r, mut g)
         s.plant(g, r.below(s.near.len()), mut r)
@@ -723,6 +874,13 @@ fn Sea.wishes(mut s: Sea, b: u64) {
     for k in 0..WANTS { s.want[b * WANTS + k] = (sway(s.genes[b * GENES + WANT + k]) + s.learnt[b * WANTS + k]).clamp(-1.0, 1.0) }
 }
 
+/// How much it wants that right now: more or less of it when hungry, and when alarmed.
+pub fn Sea.wants(s: Sea, b: u64, k: u64) -> f32 {
+    let (l, g) = (s.bodies[b], b * GENES + WANT + k)
+    let hunger = 1.0 - std.num.min(l.energy.to_f32() / std.num.max(l.room, 1).to_f32(), 1.0)
+    s.want[b * WANTS + k] + hunger * sway(s.genes[g + WANTS]) + l.alarm * sway(s.genes[g + 2 * WANTS])
+}
+
 /// What a body wants moves towards what it got: 1 for a good meal and -1 for a wound. That a meal is good and a wound
 /// is bad is a law; only how fast it learns is a gene.
 fn Sea.taught(mut s: Sea, b: u64, k: u64, got: f32, speed: f32) {
@@ -731,20 +889,24 @@ fn Sea.taught(mut s: Sea, b: u64, k: u64, got: f32, speed: f32) {
     s.want[at] = (sway(s.genes[b * GENES + WANT + k]) + s.learnt[at]).clamp(-1.0, 1.0)
 }
 
-/// What body o is to body b.
-fn Sea.what(s: Sea, b: u64, o: u64) -> u64 {
-    if alike(s.genes[b * GENES + SCENT], s.genes[o * GENES + SCENT]) { KIN } else if s.bodies[o].bulk < s.bodies[b].bulk { SMALL } else { LARGE }
-}
-
 /// Bodies look around and make up their minds where to go, each in every fourth tick.
 fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
     let (space, unit) = (s.regions(), s.space.unit())
     if s.tick % 4 == 0 {
         for v in mut s.food { v *= 0.5 }
-        for i in 0..s.cells.len() { if s.cells[i].tag < 512 { s.food[space.bin(s.cells[i])] += s.held[i].to_f32() / FULL.to_f32() } }
+        for v in mut s.dead { v *= 0.5 }
+        for i in 0..s.cells.len() {
+            let c = s.cells[i]
+            if c.tag >= 512 { continue }
+            if c.tag == DEAD && s.held[i] < GONE { s.cells[i].tag = 0 }
+            let much = s.held[i].to_f32() / FULL.to_f32()
+            if c.tag == DEAD { s.dead[space.bin(c)] += much } else { s.food[space.bin(c)] += much }
+        }
         spread(mut s.food, space)
+        spread(mut s.dead, space)
     }
-    // Who is in which part of the sea, as lists. A part is as wide as anybody can see.
+    // Who is in which part of the sea, as lists. A part is as wide as anybody can see from skin to skin. The middles of two
+    // large ones are farther apart than that, so one looks two parts to each side.
     let wide = std.num.max(s.space.bits, 5) - 4
     let (heads, next) = ([0u32 for _ in 0..1u64 << (2 * wide).to_u64()], [0u32 for _ in 0..s.bodies.len()])
     for b in 1..s.bodies.len() {
@@ -757,33 +919,57 @@ fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
     for b in 1..s.bodies.len() {
         let l = s.bodies[b]
         if l.id == 0 || (s.tick + b) % 4 != 0 { continue }
-        if l.muscle == 0 { s.bodies[b].urge = 0.0; continue }
-        s.taught(b, BRIGHT, l.lit.to_f32() / (l.bulk / (BUILD / UPKEEP) + 1).to_f32(), 0.02)
-        let (at, to) = (s.flesh[b].motion.at, sanguine.Vec3 {})
+        if l.muscle == 0 { s.bodies[b].urge = 0.0; s.bodies[b].alarm = 0.9 * l.alarm; continue }
+        s.taught(b, BRIGHT, l.lit.to_f32() / (upkeep(l.bulk) + 1.0), 0.02)
+        let at = s.flesh[b].motion.at
+        let jaws = l.jaws.to_f32() / std.num.max(l.jaws + l.gills, 1).to_f32()
+        let gills = 1.0 - jaws
+        // What pulls it, by what it is: each a way to go, about as long as 1 at most.
+        let (pulls, full) = ([sanguine.Vec3 {}; 6], [0.2f32; 6])
         for axis in [sanguine.vec3(1.0, 0.0, 0.0), sanguine.vec3(0.0, 1.0, 0.0), sanguine.vec3(0.0, 0.0, 1.0)] {
             let (p, q) = (space.bin(at.moved(axis.scale(-3.0 * BIN), s.space)), space.bin(at.moved(axis.scale(3.0 * BIN), s.space)))
-            to = to.add_scaled(axis, s.want[b * WANTS + FOOD] * (s.food[q] - s.food[p]) / (s.food[q] + s.food[p] + 0.1))
-            to = to.add_scaled(axis, s.want[b * WANTS + BRIGHT] * (s.light[q] - s.light[p]) / (s.light[q] + s.light[p] + 0.1))
+            // It smells what it can eat.
+            let (more, less) = (s.food[q] * gills + s.dead[q] * jaws, s.food[p] * gills + s.dead[p] * jaws)
+            pulls[FOOD] = pulls[FOOD].add_scaled(axis, (more - less) / (more + less + 0.1))
+            pulls[BRIGHT] = pulls[BRIGHT].add_scaled(axis, (s.light[q] - s.light[p]) / (s.light[q] + s.light[p] + 0.1))
         }
-        let sight = std.num.min(NEARBY + SIGHT * (l.eyes.to_f32() / BUILD.to_f32()).sqrt(), FARTHEST)
+        for k in [FOOD, BRIGHT, PREY, THREAT] { full[k] = 1.0 }
+        // Of those that it could bite, and of those that could bite it, only the closest counts.
+        let (prey, threat) = (0.0f32, 0.0f32)
+        let g: [u8] = s.genes[b * GENES..(b + 1) * GENES]
+        let sight = l.sight()
+        let (alarm, close, heed) = (0.9 * l.alarm, 3.0 + 12.0 * share(g[SPACE]), share(g[HEED]))
         let (cx, cy, last) = (at.x >> (32 - wide), at.y >> (32 - wide), (1u32 << wide) - 1)
-        let reach = std.num.min(last + 1, 3)
+        let reach = std.num.min(last + 1, 5)
         for dy in 0..reach { for dx in 0..reach {
-            let o = heads[((cy.wrapping_add(dy).wrapping_sub(1) & last) << wide | cx.wrapping_add(dx).wrapping_sub(1) & last).to_u64()].to_u64()
+            let o = heads[((cy.wrapping_add(dy).wrapping_sub(2) & last) << wide | cx.wrapping_add(dx).wrapping_sub(2) & last).to_u64()].to_u64()
             while o != 0 {
-                let off = way(at, s.flesh[o].motion.at, unit)
-                let far = off.len()
-                if o != b && far < sight && far > 0.1 {
-                    let k = s.what(b, o)
-                    let near = 1.0 - far / sight
-                    to = to.add_scaled(off, 2.0 * s.want[b * WANTS + k] * near * near / far)
+                let (its, (off, gap, near)) = (s.bodies[o], s.sees(b, o, sight, unit))
+                if near > 0.0 {
+                    let far = off.len()
+                    if alike(g[SCENT], s.genes[o * GENES + SCENT]) {
+                        // It likes them at some distance, and not on top of itself.
+                        pulls[KIN] = pulls[KIN].add_scaled(off, near / far * ((gap - close) / close).clamp(-1.0, 1.0))
+                        pulls[ALONG] = pulls[ALONG].add_scaled(s.flesh[o].motion.turn.rotate(s.flesh[o].motion.v), near / std.num.max(s.flesh[o].motion.v.len(), 0.02))
+                        full[KIN] += near
+                        full[ALONG] += near
+                        alarm = std.num.max(alarm, 0.9 * heed * near * its.alarm)
+                    } else {
+                        let (good, bad) = l.judges(its, near)
+                        if good > prey { prey = good; pulls[PREY] = off.scale(near / far) }
+                        if bad > threat { threat = bad; pulls[THREAT] = off.scale(bad / far) }
+                    }
                 }
                 o = next[o].to_u64()
             }
         } }
+        alarm = std.num.max(alarm, threat)
+        s.bodies[b].alarm = alarm
+        let to = sanguine.Vec3 {}
+        for k in 0..WANTS { to = to.add_scaled(pulls[k], s.wants(b, k) / full[k]) }
         let much = to.len()
         // It keeps to its way, and strays a little.
-        let aim = l.aim.scale(0.8).add(to.scale(0.4 / std.num.max(much, 1.0))).add(sanguine.vec3(r.normal_f32(), r.normal_f32(), 0.5 * r.normal_f32()).scale(0.08))
+        let aim = l.aim.scale(0.8).add(to.scale(DRAW)).add(sanguine.vec3(r.normal_f32(), r.normal_f32(), 0.5 * r.normal_f32()).scale(STRAY))
         s.bodies[b].aim = aim.unit_or(sanguine.vec3(1.0, 0.0, 0.0))
         s.bodies[b].urge = 0.8 * l.urge + 0.2 * std.num.min(much, 1.0)
     }
@@ -884,6 +1070,9 @@ pub fn Sea.moment(s: Sea) -> (Moment, [u32; 8]) {
         m.bodies += 1
         m.big = std.num.max(m.big, n)
         if s.flesh[b].motion.v.len() > 0.05 { m.swim += n }
+        // Who has not had anything yet lives on what it was born with.
+        let l = s.bodies[b]
+        if l.meat > std.num.max(l.sun, l.dust) { m.meat += n } else if l.dust > l.sun { m.dust += n } else if l.sun > 0 { m.lit += n }
         for i in 0..s.flesh[b].here.len() { if s.flesh[b].here[i] > 0 { did[s.flesh[b].sites[i].job.to_u64()] += 1 } }
     }
     for k in s.kinds { if k.cells >= 50 { m.kinds += 1 } }

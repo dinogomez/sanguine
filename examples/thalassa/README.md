@@ -1,11 +1,11 @@
 # Thalassa
 
-A sea of 96,000 particles of thousands of sizes. Most are dust. Some are cells of bodies that grow, swim, feed, bite,
+A sea of 48,000 particles. Many are dust, the others are cells of bodies that grow, swim, hunt, flee, defend themselves,
 learn, breed and die. What they look like, which organs they have and how many species there are is nowhere written down.
 
 ```bash
 blood build --release examples/thalassa -o out/thalassa
-out/thalassa 4 30000 one.sea story.csv one.rough    # sea 4, from nothing: a line every 1,000 ticks, then three files
+out/thalassa 2 30000 one.sea story.csv one.rough    # sea 2, from nothing: a line every 1,000 ticks, then three files
 out/thalassa one.sea 1000                           # on from there
 ```
 
@@ -15,74 +15,110 @@ side comes in on the other.
 
 ## The rules
 
-1. **Light.** Loose particles soak it up, and so do leaves. The more energy is in a particle, the larger it is.
-2. **Food.** A gill takes hold of loose particles that touch it. A jaw takes hold of cells of other bodies, if they have
-   the one scent that fits it. Neither can take hold of anything larger than itself.
+1. **Light.** Dust, which is all that is loose and not dead flesh, soaks it up, and so do leaves. The more energy is in a grain, the larger it is.
+2. **Food.** A gill takes hold of dust that touches it. A jaw takes what is dead, and bites cells off strangers, but only off
+   bodies smaller than its own. The closer the two are in size, the less of the meal is left after the fight, and nobody bites
+   while it still swallows. A shell is hard to bite through, and a hunter that touches a spine loses the cell that did.
 3. **Growth.** What a body has caught becomes its next cell, where its genes say. It starts as a small copy of itself.
 4. **Birth.** A body that is grown up and has as much energy as its genes ask for splits off a small one with a copy of
    them, often with mistakes.
-5. **Death.** Every cell costs energy, and so does work. Without energy a body falls apart, and is dust again. No particle
-   is ever made or lost.
-6. **Movement.** Muscles only bend joints. The water resists what is moved sideways more than what is moved lengthwise,
-   and all swimming is what comes of that. Nothing pushes a body to where it wants to go.
-7. **Learning.** A body turns to what it wants: food, whoever smells like itself, smaller or larger strangers, light. Meals make it want
-   more of the same, wounds less. A child inherits what its parent was born with, not what it learnt.
+5. **Kin.** Every mistake also changes the scent a little, up or down. Bodies that smell about the same do not bite each other. So
+   the descendants of one body become strangers to each other in time.
+6. **Death.** Every cell costs energy, and so does work. Without energy a body lives on its own flesh, from the outside in,
+   until nothing is left. What is dead sinks and rots, and is dust again. No particle is ever made or lost.
+7. **Movement.** Muscles only bend joints and turn the body. The water resists what is moved sideways more than what is moved
+   lengthwise, and all swimming is what comes of that. Nothing pushes a body to where it wants to go.
+8. **Wants.** A body notices food, light, its own kind and where they go, the nearest it could bite, and the nearest that could
+   bite it. Eighteen genes say how much it goes for each of these six, or away from it: when it is calm, how much more or less
+   when it is hungry, and when it is alarmed. In the first bodies they all say: not at all. Meals and wounds change the wants in a
+   lifetime. A child inherits what its parent was born with, not what it learnt.
+9. **Alarm.** A wound alarms a body, and so does whoever could bite it, the more the closer. It can take alarm from its own kind
+   too, if its genes say so.
 
 Pools of light wander, come and go, so there is no place where one can stay for good.
 
 ## Genes
 
-A genome is 216 bytes: up to eight parts, and a few things about the whole. Each part says on which other part it grows and
+A genome is 230 bytes: up to eight parts, and a few things about the whole: how large it gets, how fast it beats, what it wants, how
+fast it learns, how often copying goes wrong. Each part says on which other part it grows and
 where, how long, wide and thick it is, how many there are around it (one, a mirrored pair, a ring) and in a row, how large
 its cells are, which of eight jobs they do inside and at the skin, and how it swings. The jobs are leaf, gill, jaw, muscle,
 shell, spine, eye and fat.
 
 Copying goes wrong in four ways: a gene changes a little, or altogether; a part is copied and is then free to become
-something else; one is lost; or a new one is thrown together. The first bodies are thrown together by chance, and there are
-new ones only while there is little life.
+something else; one is lost; or a new one is thrown together. The first bodies are thrown together by chance, and
+now and again a new one is.
 
 A species is a branch of the tree: everybody whose genes are close to those of its first. No rule reads it.
 
 ## How it pans out
 
-Four seas from nothing, 100,000 ticks each: 30 to 45 minutes on one thread. `4 100000` makes the last one again, to the bit.
+Four seas from nothing, 100,000 ticks each. `2 100000` makes the second one again, to the bit.
 
 | at tick 10,000 and at tick 100,000 | sea 1 | sea 2 | sea 3 | sea 4 |
 |---|---|---|---|---|
-| living cells | 4,950 and 26,862 | 7,385 and 42,099 | 5,528 and 8,810 | 4,892 and 29,580 |
-| bodies | 168 and 548 | 147 and 450 | 363 and 619 | 182 and 381 |
-| size of the typical grown body, in cells 1 wide | 26 and 106 | 55 and 130 | 21 and 17 | 24 and 64 |
-| cells that are muscle | 9% and 47% | 10% and 34% | 0% and 0% | 3% and 19% |
-| how far the typical body gets in 1,000 ticks, in cells | 2 and 113 | 6 and 14 | 3 and 3 | 2 and 7 |
-| first bodies that everybody alive comes from | 82 and 1 | 12 and 1 | 5 and 1 | 37 and 2 |
-| species of 50 cells or more | 29 and 29 | 18 and 48 | 12 and 19 | 25 and 41 |
+| living cells | 24,058 and 30,756 | 24,672 and 32,563 | 30,049 and 35,570 | 26,357 and 37,974 |
+| bodies | 603 and 186 | 1,004 and 834 | 499 and 265 | 533 and 710 |
+| size of a grown body: one in ten is smaller, the typical one, one in ten is larger | 40, 84, 122 and 170, 306, 618 | 31, 58, 97 and 40, 67, 83 | 46, 62, 82 and 328, 469, 576 | 54, 90, 130 and 61, 101, 154 |
+| cells that are leaves | 10% and 42% | 12% and 24% | 2% and 68% | 12% and 24% |
+| cells that are jaws | 2% and 10% | 18% and 17% | 11% and 4% | 7% and 15% |
+| cells that are spines or shells | 17% and 27% | 9% and 6% | 0% and 0% | 13% and 9% |
+| flesh, alive or dead, in what they eat | 0% and 50% | 16% and 55% | 5% and 34% | 5% and 50% |
+| species of 50 cells or more | 33 and 25 | 54 and 20 | 19 and 31 | 36 and 39 |
 
-Sea 1 is full of thin, fast swimmers, sea 2 of large bodies close together. In sea 4 stars and swimmers with arms live lower
-down, and small ones with large cells and much fat float above them. In sea 3 small lumps of gills breed fast, and swimming
-never took hold.
+At first small bodies live on dust. Then some grow leaves and some grow jaws, and from there on every sea goes its own way:
 
-To see what is of use, bodies with genes of tick 60,000 were put into a new sea, half of them as they were and half of them
-without something, twice for each. How many cells descend from either, 5,000 ticks later:
+- **Sea 2 has hunters and prey.** At the end 56 hunters of about 620 cells, two fifths of them jaws and hardly any leaves,
+  live on hundreds of grazers a tenth their size. Those come in two kinds: 357 with spines, and 309 with more leaves instead.
+- **Sea 1 has armour.** Its largest are omnivores of about 550 cells, a fifth of them shells, with spines and eyes. They hunt leafy
+  rowers half their size, which are one fifth spines.
+- **Sea 3 has giants that nobody bites.** 231 of its 265 bodies are of one species, about 470 cells large and mostly leaves.
+- **Sea 4 has much of everything in one body**: leaves, gills, jaws, spines and fat in bodies of about 110 cells that bite each
+  other, and next to them smaller ones without jaws and with more spines.
 
-- **Muscles that never move**, seas 1, 2 and 4: whoever could swim was ahead in all six, by 2 to 75 times.
-- **No learning**, the same seas: those that learn were ahead by 28% to 75% in five, and by 1% in the sixth, which says nothing:
-  two halves of sea 2 that lacked nothing ended up 8% and 14% apart.
-- **Bodies of tick 10,000 against those of tick 60,000**, seas 1 and 2: the later ones were ahead in all four, by 15 to 170 times.
+What they do was measured over the last 1,000 ticks, for all that are at least half grown up. Straight at something counts 100%,
+any way at all 0%, and straight away from it −100%.
 
-Not everything that is common is of use. A quarter of all cells in sea 2 were shells at tick 60,000, though hardly anybody bites
-there. With gills in their place such bodies did about 20 times better, and by tick 100,000 shells were down to 14%. Sea 4 has
-many jaws instead, and there gills in their place made no difference (4% and 10% fewer).
+| | sea 1 | sea 2 | sea 3 | sea 4 |
+|---|---|---|---|---|
+| hunters swim towards the nearest they could bite | 36% | 24% | 22% | 0% |
+| whoever is alarmed swims away from the nearest that could bite it | 15% | 19% | 18% | 16% |
+| goes the way its nearest kin goes, and the way anybody goes | 24% and 6% | 19% and 2% | 17% and 5% | 32% and 10% |
+| cell widths to the nearest kin, and to it if all were placed by chance | 17 and 22 | 13 and 17 | 12 and 14 | 9 and 13 |
+| cells bitten off | 5,676 | 11,964 | 586 | 3,193 |
+| cells that hunters lose to spines | 87 | 1,437 | 114 | 1,991 |
 
-Hunters did not come to much in any of the four: about a quarter of the cells are jaws at most, and few of them ever bite.
-Eyes all but vanish.
+Nobody told them to. To see what is of use, half of all bodies, by lot, got something that the other half did not get, in the seas
+of tick 50,000. This is how many cells there were for each cell of the other half after 1,000 ticks, give or take the error of
+the mean of five or six tries:
+
+| | sea 1 | sea 2 | sea 3 | sea 4 |
+|---|---|---|---|---|
+| hunters that go for prey, against such that do not | 2.8 ± 3% | 4.0 ± 13% | 1.4 ± 9% | 1.4 ± 6% |
+| grazers that turn away from hunters, against such that do not | 2.2 ± 11% | 2.6 ± 15% | | 1.1 ± 6% |
+| grazers that stay with their kin and go along, against such that do not | 1.1 ± 13% | 0.7 ± 13% | | 1.1 ± 4% |
+| those that learn, against such that do not | 2.3 ± 8% | 2.7 ± 3% | 2.2 ± 6% | 1.5 ± 3% |
+| those with jaws, against such with gills instead | 1.1 ± 5% | 1.4 ± 6% | 1.0 ± 6% | 1.2 ± 2% |
+| grazers against grazers, nothing changed | 1.3 ± 21% | 1.1 ± 7% | | 1.0 ± 4% |
+
+In sea 3 too few had no jaws at that time. So hunting, fleeing and learning pay, and by a lot. Three things are less than they seem:
+
+- **Herds.** That kin are together and go the same way is a fact, but whether it is of use depends on the sea, and in sea 2, where
+  most is bitten, it does harm. Some of it may just be that children start next to their parents and want the same.
+- **Spines** are about worth what they cost. With gills in their place, spiny bodies did neither better nor worse, within 3% to 9%,
+  at tick 100,000 in seas 1, 2 and 4.
+- **What they are born to want** made little difference, 9% at most. What they learn in their lives makes up for it: a few meals,
+  and they like to hunt.
 
 ## What is put in, and what is not
 
-Put in: the eight jobs, the way genes are read, so that limbs come in pairs, rings and chains, and the numbers in the rules.
+Put in: the eight jobs, the way genes are read, so that limbs come in pairs, rings and chains, that a meal feels good and a wound
+bad, that the larger one bites the smaller one, that muscles row towards what a body wants, and the numbers in the rules.
 I tried out many until seas came about in which much happens. So this shows what such rules can lead to, not what they must
 lead to.
 
-Not put in: which jobs go together, any body, any way to swim, plants, hunters, species, what is fit, or a goal.
+Not put in: which jobs go together, any body, any way to swim, who hunts, who flees, who stays with whom, species, what is fit,
+or a goal.
 
 ## What the tests hold it to
 
@@ -104,6 +140,10 @@ Sixty-six mistakes were planted in copies, one at a time, and for each of them a
   how it goes on, and [ALIEN](https://github.com/chrxh/alien), which does this with particles on a graphics card.
 - Wants that change with what comes of them, and the genes for that: Rescorla and Wagner, 1972; Ackley and Littman,
   *Interactions between Learning and Evolution*, 1991.
+- Whoever is larger eats whoever is smaller, and food chains come of it: Loeuille and Loreau, *Evolutionary Emergence of
+  Size-Structured Food Webs*, PNAS 102, 2005.
+- That hunters lose sight of one among many is enough for herds to evolve: Olson, Hintze, Dyer, Knoester and Adami, J. R. Soc.
+  Interface 10, 2013. I tried that here too. It changed nothing, so it is not in.
 - A gene that does nothing, to see what chance alone does: Bedau and others, 1998.
 - Particles that hold on to each other by type: Ventrella's *Clusters*, and Particle Life. An earlier version of this sea
   worked that way. It made clumps, but no animals.

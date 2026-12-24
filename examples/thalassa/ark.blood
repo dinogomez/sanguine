@@ -2,7 +2,10 @@
 namespace thalassa
 
 /// Goes up when anything in `Sea` changes.
-const VERSION: u64 = 7
+const VERSION: u64 = 8
+/// The time a tick takes grows with the square of how many are in one bin, so there is a limit. The most in a sea is about 70, and
+/// 209 where everybody has the smallest cells there are.
+priv const CROWD: u32 = 400
 
 pub fn Sea.save(s: Sea) -> Vec<u8> {
     let t = s.clone()
@@ -12,26 +15,24 @@ pub fn Sea.save(s: Sea) -> Vec<u8> {
     t.who = []
     for flesh in mut t.flesh {
         let f = std.mem.replace(mut flesh, Flesh {})
-        flesh = Flesh { torn: f.torn, down: f.down, here: f.here, was: f.was, motion: f.motion, time: f.time, rate: f.rate, turn: f.turn, pushed: f.pushed, spun: f.spun }
+        flesh = Flesh { torn: f.torn, down: f.down, here: f.here, was: f.was, motion: f.motion, time: f.time, rate: f.rate, turn: f.turn, ahead: f.ahead, pushed: f.pushed, spun: f.spun }
     }
     sanguine.save(VERSION, t)
 }
 
 /// Rounds what nobody will miss, so that a saved sea packs well. It then goes on alike, but not the same.
 pub fn Sea.rough(mut s: Sea) {
+    let before = sum(s.held)
     for i in 0..s.cells.len() {
         let c = s.cells[i]
         s.cells[i] = Cell { x: c.x & 0xfff00000, y: c.y & 0xfff00000, z: c.z & 0xfff00000, tag: c.tag }
-        if c.tag < 512 { s.held[i] = s.held[i] >> 8 << 8 }
+        if c.tag < 512 { s.held[i] = (s.held[i] + 32) >> 6 << 6 }
     }
     // Where cells were a tick before is found anew in the first tick.
     for f in mut s.flesh { f.was.clear() }
     for v in mut s.food { v = (v * 4.0).round() / 4.0 }
-    // What was rounded away is made up for, so that the sums still hold.
-    let sum = 0u64
-    for v in s.held { sum += v.to_u64() }
-    for l in s.bodies { sum += l.energy.to_u64() }
-    s.tally.heat = s.tally.sun - std.num.min(sum, s.tally.sun)
+    for v in mut s.dead { v = (v * 4.0).round() / 4.0 }
+    s.lit(before)
 }
 
 /// The sea in those bytes. An error if they are not what `save` writes, or say what cannot be.
@@ -56,7 +57,7 @@ pub fn open(bytes: [u8]) -> Sea fails { std.Malformed } {
             let j = s.flesh[b].joints[v.joint.to_u64()]
             let g = s.space.bin(m.at.moved(m.turn.rotate(j.place.add(j.turned.rotate(v.at))), s.space))
             full[g] += 1
-            if full[g] > 200 { fail std.Malformed { at: 0 } }
+            if full[g] > CROWD { fail std.Malformed { at: 0 } }
         }
     }
     s
@@ -67,18 +68,20 @@ fn Sea.whole(s: Sea, b: u64) -> bool { s.flesh[b].whole(b, s.bodies[b], s.cells,
 
 fn Flesh.whole(f: Flesh, b: u64, l: Body, cells: [Cell], held: [u32]) -> bool {
     if f.here.len() != f.sites.len() || (f.was.len() != f.sites.len() && f.was.len() > 0) { return false }
-    let (many, bulk, muscle, eyes, all) = (0u32, 0u32, 0u32, 0u32, 0u32)
+    let (many, bulk, muscle, eyes, jaws, gills, all) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32)
     for i in 0..f.here.len() {
         if f.here[i] == 0 { continue }
         let (n, job) = (f.here[i].to_u64() - 1, f.sites[i].job.to_u64())
-        if n >= cells.len || cells[n].tag.to_u64() != (b << 9 | i) || held[n] != build(f.sites[i].size) { return false }
+        if n >= cells.len || cells[n].tag.to_u64() != (b << 12 | f.sites[i].job.to_u64() << 9 | i) || held[n] != build(f.sites[i].size) { return false }
         many += 1
         bulk += held[n]
         if job == MUSCLE { muscle += held[n] }
         if job == EYE { eyes += held[n] }
+        if job == JAW { jaws += held[n] }
+        if job == GILL { gills += held[n] }
         all += room(job, held[n])
     }
-    many > 0 && l.cells == many && l.bulk == bulk && l.muscle == muscle && l.eyes == eyes && l.room == all
+    many > 0 && l.cells == many && l.bulk == bulk && l.muscle == muscle && l.eyes == eyes && l.jaws == jaws && l.gills == gills && l.room == all && l.reach == reach(f.joints, f.sites)
 }
 
 /// Whether everything in it is within its limits. Comparisons are false for whatever is not a number.
@@ -87,19 +90,19 @@ pub fn Sea.sound(s: Sea) -> bool {
     if p.bits > 9 || p.tall < 1 || p.tall >= p.bits || n < 1 || n >= 1 << 20 || m < 1 || m > 1 << 20 || k < 1 || s.tick >= 1 << 32 || s.bins.len() + s.near.len() + s.names.len() + s.who.len() > 0 { return false }
     let regions = s.regions().bins()
     if s.held.len() != n || s.flesh.len() != m || s.genes.len() != m * GENES || s.want.len() != m * WANTS || s.learnt.len() != m * WANTS || s.did.len() != s.story.len() * 8 { return false }
-    if s.firsts.len() != k * GENES || s.light.len() != regions || s.food.len() != regions || s.shade.len() != regions >> (p.tall - 1).to_u64() { return false }
+    if s.firsts.len() != k * GENES || s.light.len() != regions || s.food.len() != regions || s.dead.len() != regions || s.shade.len() != regions >> (p.tall - 1).to_u64() { return false }
     let ok = true
     for x in s.light { ok = ok && x >= 0.0 && x <= 1.0 }
     for x in s.food { ok = ok && x >= 0.0 && x < 1.0e6 }
+    for x in s.dead { ok = ok && x >= 0.0 && x < 1.0e6 }
     for x in s.shade { ok = ok && x >= 0.0 && x < 1.0e7 }
-    // The time a tick takes grows with the square of how many are in one place, so there is a limit; 40 is much in a sea.
     let (cells, full) = ([0u32 for _ in 0..m], [0u32 for _ in 0..p.bins()])
     for i in 0..n {
         let c = s.cells[i]
-        if c.z > p.deep().cast_unsigned() || c.body() >= m || (c.tag > 0 && c.tag < 512) || s.held[i] > 2 * FULL { return false }
+        if c.z > p.deep().cast_unsigned() || c.body() >= m || (c.tag > DEAD && c.body() == 0) || s.held[i] > 2 * LUMP { return false }
         cells[c.body()] += 1
         full[p.bin(c)] += 1
-        ok = ok && full[p.bin(c)] <= 200
+        ok = ok && full[p.bin(c)] <= CROWD
     }
     let spare = [false for _ in 0..m]
     for f in s.free { let b = f.to_u64(); if b == 0 || b >= m || spare[b] || s.bodies[b].id != 0 { return false }; spare[b] = true }
@@ -109,7 +112,7 @@ pub fn Sea.sound(s: Sea) -> bool {
             ok = ok && l == Body {} && s.flesh[b] == Flesh {} && (b == 0 || cells[b] == 0)
             continue
         }
-        ok = ok && s.genes[b * GENES + IS] >= 128 && l.cells == cells[b] && l.kind.to_u64() < k && l.stage <= STAGES && l.energy < 1 << 30 && l.lit < 1 << 28 && l.aim.len() < 1.01 && l.urge >= 0.0 && l.urge <= 1.0 && s.flesh[b].sound(p)
+        ok = ok && s.genes[b * GENES + IS] >= 128 && l.cells == cells[b] && l.kind.to_u64() < k && l.stage <= STAGES && l.energy < 1 << 30 && l.lit < 1 << 28 && l.aim.len() < 1.01 && l.urge >= 0.0 && l.urge <= 1.0 && l.alarm >= 0.0 && l.alarm <= 1.0 && l.chew >= 0.0 && l.chew < 1.0e9 && s.flesh[b].sound(p)
     }
     for v in s.want { ok = ok && v.abs() <= 1.0 }
     for v in s.learnt { ok = ok && v.abs() <= 2.0 }
@@ -123,7 +126,7 @@ pub fn Sea.sound(s: Sea) -> bool {
 fn Flesh.sound(f: Flesh, p: Space) -> bool {
     let (m, q) = (f.motion, f.motion.turn)
     let ok = f.joints.len() + f.sites.len() + f.frames.len() + f.first.len() + f.ties.len() + f.now.len() + f.out.len() + f.touch.len() == 0 && m.at.z <= p.deep().cast_unsigned()
-    ok = ok && (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0).abs() < 0.01 && f.time >= 0.0 && f.time < 1.0 && f.rate > 0.0 && f.rate <= 1.0 && f.turn.len() < 1.1
+    ok = ok && (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0).abs() < 0.01 && f.time >= 0.0 && f.time < 1.0 && f.rate > 0.0 && f.rate <= 1.0 && f.turn.len() < 1.1 && f.ahead.len() < 1.6
     ok = ok && m.v.len() < 1.6 && m.w.len() < 0.6 && m.push.len() < 1.0e6 && m.spin.len() < 1.0e7 && f.pushed.len() < 1.0e6 && f.spun.len() < 1.0e7
     for v in f.was { ok = ok && v.len() < 1000.0 }
     ok

@@ -27,12 +27,15 @@ pub fn Space.bin(s: Space, c: Cell) -> u64 {
 }
 
 /// Where a cell is, in units of the sea's side over 2^32, so that it goes round by itself, and whose it is: the body in
-/// the upper 23 bits, 0 for nobody, and which of its cells in the lower 9.
+/// the upper 20 bits, 0 for nobody, what it does there in the next 3, and which of its cells it is in the lower 9.
 @derive(Copy, sanguine.Component)
 pub struct Cell { pub x: u32 = 0, pub y: u32 = 0, pub z: u32 = 0, pub tag: u32 = 0 }
 
 @inline
-pub fn Cell.body(c: Cell) -> u64 { (c.tag >> 9).to_u64() }
+pub fn Cell.body(c: Cell) -> u64 { (c.tag >> 12).to_u64() }
+
+@inline
+pub fn Cell.job(c: Cell) -> u64 { (c.tag >> 9 & 7).to_u64() }
 
 @inline
 pub fn Cell.site(c: Cell) -> u64 { (c.tag & 511).to_u64() }
@@ -55,7 +58,7 @@ pub fn Cell.moved(c: Cell, by: sanguine.Vec3, space: Space) -> Cell {
 fn units(v: f32, unit: f32) -> u32 { (v / unit).clamp(-2.0e9, 2.0e9).to_i32().cast_unsigned() }
 
 /// How fast the water goes.
-priv const FLOW: f32 = 0.06
+priv const FLOW: f32 = 0.03
 
 /// Where the water goes there: along in streams that differ from place to place, slower near the ground,
 /// and over in slow rolls from top to bottom. As much comes to every place as leaves it, so nothing piles up anywhere.
