@@ -1,11 +1,13 @@
 /// How cells push each other: who is near whom, what that does to them, and the small steps they take.
 namespace thalassa
 
-/// Cells are 1 wide, and feel others of their body this far away. Strangers keep a little more than touch between them.
+/// Cells are 1 wide, and feel others of their body this far away. Strangers keep a gap between them.
 pub const REACH: f32 = 1.6
-priv const GAP: f32 = 1.5
+priv const GAP: f32 = 1.85
+/// Whoever is nearer than that is counted as a neighbour.
+priv const NEXT: f32 = 1.5
 /// How far roots and mouths reach.
-pub const GRASP: f32 = 1.9
+pub const GRASP: f32 = 2.0
 /// How wide a bin is: what is nearer than that to anybody is in the bins around it.
 pub const WIDE: f32 = 2.0
 /// Cells handled together by one thread.
@@ -165,7 +167,7 @@ fn Part.within(mut p: Part, cells: [Cell], at: Places, c: Cell, i: u64, from: u6
         let (x, y, z) = (std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(xs, j), cx).to_f32(), std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(ys, j), cy).to_f32(), std.simd.i32x8.wrapping_sub(std.simd.i32x8.load_slice(zs, j), cz).to_f32())
         let far = x * x + y * y + z * z
         let hits = (far < all(GRASP * GRASP / unit / unit)).bitmask()
-        let close = (far < all(GAP * GAP / unit / unit)).bitmask()
+        let close = (far < all(NEXT * NEXT / unit / unit)).bitmask()
         if to - j < 8 { hits = hits & ((1u32 << (to - j).to_u32()) - 1) }
         while hits != 0 {
             let n = j + hits.trailing_zeros().to_u64()

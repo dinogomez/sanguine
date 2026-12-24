@@ -8,6 +8,8 @@ pub const BUILD: u32 = 1200
 /// What a cell needs to stay alive for a tick, and how many cells' worth of that being a body at all takes.
 priv const UPKEEP: u32 = 10
 priv const BODY: u32 = 6
+/// Food has to be carried to every cell from the middle of the body: so far away, one needs twice as much.
+priv const CARRY: f32 = 8.0
 /// What a perfect leaf gets in a tick in full light.
 priv const LIGHT: f32 = 600.0
 /// How many of those there is light for in one region.
@@ -19,10 +21,10 @@ priv const GLOWS: u64 = 8
 priv const NIGHT: f32 = 0.4
 priv const DAY: f32 = 1500.0
 /// How strongly a single cell is taken along by the water.
-priv const DRIFT: f32 = 0.03
+priv const DRIFT: f32 = 0.12
 /// What moving at full strength takes, for each full muscle, and how fast it is for a body that is all muscle.
 priv const EFFORT: f32 = 24.0
-priv const SWIM: f32 = 1.0
+priv const SWIM: f32 = 2.0
 /// What it takes a cell to be able to learn as fast as can be: a twentieth of its upkeep.
 priv const SCHOOL: f32 = 0.6
 /// What any cell can hold, and a cell of nothing but fat on top of that.
@@ -51,7 +53,7 @@ pub struct Body {
     pub id: u32 = 0, pub parent: u32 = 0, pub kind: u32 = 0, pub born: u32 = 0, pub cells: u32 = 0, pub line: u32 = 0,
     pub energy: u32 = 0, pub room: u32 = 0,
     pub at: Cell = Cell {}, pub head: sanguine.Vec3 = sanguine.Vec3 {}, pub open: f32 = 1.0, pub muscle: f32 = 0.0, pub nose: f32 = 0.0,
-    pub effort: f32 = 0.0, pub lit: u32 = 0,
+    pub effort: f32 = 0.0, pub lit: u32 = 0, pub long: f32 = 0.0,
 }
 
 /// A branch of the tree of life: everybody whose genes are close to those of its first. Nothing in the sea depends on
@@ -196,7 +198,7 @@ fn Sea.settle(mut s: Sea, mut r: std.rand.Rng) {
         if from == to { continue }
         let j = (s.parts[p].near[from + r.below(to - from)] >> NEAR).to_u64()
         let o = s.cells[j]
-        if o.kind() == c.kind() || o.body() != c.body() || way(c, o, unit).len() > GAP { continue }
+        if o.kind() == c.kind() || o.body() != c.body() || way(c, o, unit).len() > NEXT { continue }
         let gain = s.better(n, j, o.kind()) + s.better(j, n, c.kind())
         if gain <= 0 && r.unit_f32() >= (gain.to_f32() / 8.0).exp() { continue }
         let both = (c.tag ^ o.tag) & 7
@@ -309,13 +311,16 @@ fn Sea.shine(mut s: Sea) {
     }
 }
 
+/// How much light there still is in a region, below the leaves that are there already.
+fn Sea.left(s: Sea, g: u64) -> f32 { s.light[g] / (1.0 + s.shade[g % s.shade.len()] / SUN) }
+
 /// How long a pool takes to wander about, and the colours to move on by one step of 256.
-priv const WANDER: f32 = 10000.0
+priv const WANDER: f32 = 6000.0
 priv const DRIFTS: f32 = 400.0
 
 /// Adds up each body, and leaves catch light: the more of them there are around, at whatever depth, the less for each.
 fn Sea.feed(mut s: Sea) {
-    for b in mut s.bodies { b.cells = 0; b.room = 0; b.open = 0.0; b.muscle = 0.0; b.nose = 0.0; b.lit = 0 }
+    for b in mut s.bodies { b.cells = 0; b.room = 0; b.open = 0.0; b.muscle = 0.0; b.nose = 0.0; b.lit = 0; b.long = 0.0 }
     for v in mut s.shade { v = 0.0 }
     let sums = [sanguine.Vec3 {} for _ in 0..s.bodies.len()]
     let catch = [0.0f32 for _ in 0..s.cells.len()]
@@ -330,7 +335,9 @@ fn Sea.feed(mut s: Sea) {
         s.bodies[b].open += open
         s.bodies[b].muscle += s.able[of + MUSCLE].to_f32() / 255.0
         s.bodies[b].nose += s.able[of + NOSE].to_f32() / 255.0
-        sums[b] = sums[b].add(way(s.bodies[b].at, c, unit))
+        let off = way(s.bodies[b].at, c, unit)
+        sums[b] = sums[b].add(off)
+        s.bodies[b].long += off.dot(off) / (CARRY * CARRY)
         if s.able[of + LEAF] > 8 {
             let g = s.regions().bin(c)
             if s.light[g] > 0.0 {
@@ -344,7 +351,7 @@ fn Sea.feed(mut s: Sea) {
     for i in 0..s.cells.len() {
         if catch[i] <= 0.0 { continue }
         let g = s.regions().bin(s.cells[i])
-        let got = (LIGHT * catch[i] * s.light[g] / (1.0 + s.shade[g % s.shade.len()] / SUN)).to_u32()
+        let got = (LIGHT * catch[i] * s.left(g)).to_u32()
         s.tally.sun += got.to_u64()
         s.bodies[s.cells[i].body()].energy += got
         s.bodies[s.cells[i].body()].lit += got
@@ -502,7 +509,7 @@ fn Sea.wear(mut s: Sea, mut r: std.rand.Rng) {
     for b in 1..s.bodies.len() {
         let l = s.bodies[b]
         if l.id == 0 { continue }
-        let cost = (l.cells + BODY) * UPKEEP + (SCHOOL * l.cells.to_f32() * s.genes[b * GENES + LEARN].to_f32() / 255.0 + EFFORT * l.effort * l.effort * l.muscle).to_u32()
+        let cost = (l.cells + BODY) * UPKEEP + (UPKEEP.to_f32() * l.long + SCHOOL * l.cells.to_f32() * s.genes[b * GENES + LEARN].to_f32() / 255.0 + EFFORT * l.effort * l.effort * l.muscle).to_u32()
         hungry[b] = l.energy < cost
         let left = std.num.min(l.energy - std.num.min(cost, l.energy), l.room)
         s.tally.heat += (l.energy - left).to_u64()
@@ -618,7 +625,7 @@ fn Sea.sense(mut s: Sea, mut r: std.rand.Rng) {
             let (p, q) = (space.bin(l.at.moved(axis.scale(-2.0 * WIDE), s.space)), space.bin(l.at.moved(axis.scale(2.0 * WIDE), s.space)))
             for k in 0..FOODS { let (u, v) = (s.smell[k][p], s.smell[k][q]); to = to.add_scaled(axis, s.want[b * WANTS + k] * (v - u) / (v + u + FAINT)) }
             let hue = s.genes[b * GENES + HUE]
-            let (u, v) = (s.light[p] * fits(hue, s.hue[p]), s.light[q] * fits(hue, s.hue[q]))
+            let (u, v) = (s.left(p) * fits(hue, s.hue[p]), s.left(q) * fits(hue, s.hue[q]))
             to = to.add_scaled(axis, s.want[b * WANTS + BRIGHT] * (v - u) / (v + u + FAINT))
         }
         // The more it smells with, the less of it is chance. Without a nose there is still some smell.

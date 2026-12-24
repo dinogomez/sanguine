@@ -73,9 +73,18 @@ pub fn mistakes(mut g: [u8], mut r: std.rand.Rng) -> bool requires g.len == GENE
         while (used >> a.to_u32()) & 1 == 0 { a = (a + 1) % TYPES }
         if r.below(8) == 0 {
             // A type is copied over another with all that others feel about it, and is free to become something else.
+            // There are few of the new one at first, so it can try things that a whole body could not.
             let b = r.below(TYPES)
             for k in 0..ROW { g[b * ROW + k] = g[a * ROW + k] }
-            for u in 0..TYPES { for of in [PULL, CALL] { g[u * ROW + of + b] = g[u * ROW + of + a] } }
+            for u in 0..TYPES { g[u * ROW + PULL + b] = g[u * ROW + PULL + a]; g[u * ROW + CALL + b] = g[u * ROW + CALL + a] / 6 }
+            continue
+        }
+        if r.below(8) == 0 {
+            // Two abilities change places: what was good at one thing is good at another at once.
+            let (i, j) = (a * ROW + r.below(PULL), a * ROW + r.below(PULL))
+            let was = g[i]
+            g[i] = g[j]
+            g[j] = was
             continue
         }
         let i = if r.below(2) == 0 { a * ROW + r.below(ROW) } else { HUE + r.below(GENES - HUE) }
