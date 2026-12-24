@@ -6,7 +6,8 @@
 ///     can bite, but of nothing that is larger than itself, and the body gets the energy.
 ///  3. A body that is not complete makes what it got hold of its next cell, where its genes say. It starts as a small
 ///     copy of itself and grows.
-///  4. One that is grown up and full of energy splits off a small body with a copy of its genes, often with mistakes.
+///  4. One that is grown up and has as much energy as its genes ask for splits off a small body with a copy of them, often
+///     with mistakes.
 ///  5. Every cell takes energy, and so does the work of muscles. Without it a body falls apart, and is loose again.
 ///  6. Muscles only bend joints, and a cell of muscle can only do so much work. The water does the rest.
 ///  7. A body turns to what it wants and away from what it does not. Meals and wounds change what that is.

@@ -5,12 +5,13 @@ nothing loaded from anywhere.
 
 ```bash
 blood build --release examples/thalassa -o out/thalassa
-out/thalassa 1 30000 one.rough                # a sea to begin with
-examples/thalassa_window/build.sh one.rough   # makes out/thalassa.html
+out/thalassa 1 1000 tick-1000.rough 29000 tick-30000.rough
+examples/thalassa_window/build.sh tick-30000.rough tick-1000.rough   # makes out/thalassa.html
 ```
 
 WebAssembly needs a clang as new as Blood's own; `BLOOD_CC` says where one is, if the system's is older. A `.rough` file
-is a sea with its places in fewer bits, which makes the page smaller; it goes on from there a little differently.
+is a sea with its places in fewer bits, which makes the page smaller; it goes on from there a little differently. The page
+opens with the first one and offers all of them under the names of their files, about 1.2 MB each.
 
 One can turn the view, come closer, follow a body until it dies, and see what each cell does, what the body wants, what it
 has learnt, how far it got, and which species come from which. A new sea from nothing starts at any seed; it is narrower,
@@ -23,7 +24,7 @@ the sea in a worker, so that it stays smooth however long a tick takes, and draw
 
 - **Every particle is a ball** that a shader works out for each pixel, so it costs four corners. It is as large as it is in
   the sea, but for dust, which is drawn smaller so that it hides nobody.
-- **Colour** tells species apart: each has its own, near that of the one it came from, and it is the same in the tree. Gills
+- **Colour** tells species apart: each has its own, made from the same number as its name, and it is the same in the tree. Gills
   have that colour, and what other cells do shifts it round the colour circle, so that organs stand out. *Show what cells
   do* gives each of the eight jobs one colour in all bodies instead.
 - **No walls.** Every particle is drawn where it is nearest to the middle of the picture, the short way round, so there is

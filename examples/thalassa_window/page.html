@@ -30,15 +30,17 @@ canvas.chart { display: block; width: 100%; margin-top: 8px }
 #tree { cursor: pointer }
 #keys { position: fixed; left: 28px; bottom: 24px; max-width: calc(100% - 390px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
 #speed { display: flex }
-button, input { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161ad9; border-radius: 8px; padding: 0 15px }
-button { cursor: pointer; white-space: nowrap }
-button:hover { background: #26282f }
+button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161ad9; border-radius: 8px; padding: 0 15px }
+input, select { font-size: 16px }
+button, select { cursor: pointer; white-space: nowrap }
+select { width: 140px }
+button:hover, select:hover { background: #26282f }
 button[aria-pressed=true] { background: var(--ink); color: #101114; border-color: var(--ink) }
 #speed button { border-radius: 0; margin-left: -1px }
 #speed button:first-child { border-radius: 8px 0 0 8px; margin: 0 }
 #speed button:last-child { border-radius: 0 8px 8px 0 }
 form { display: flex }
-form input { width: 82px; border-radius: 0 8px 8px 0; border-left: 0; font-size: 16px; font-variant-numeric: tabular-nums }
+form input { width: 82px; border-radius: 0 8px 8px 0; border-left: 0; font-variant-numeric: tabular-nums }
 form button { border-radius: 8px 0 0 8px }
 #sorry { position: fixed; inset: 0; display: grid; place-content: center; padding: 32px; text-align: center; background: #000; font-size: 18px }
 [hidden] { display: none !important }
@@ -64,27 +66,25 @@ form button { border-radius: 8px 0 0 8px }
     <ul class="small gap">
       <li>A gill takes in dust that it touches, and a jaw bites cells of bodies with the one scent that fits it. Neither can take hold of anything larger than itself.</li>
       <li>What a body takes in becomes its next cell. It starts small and grows up.</li>
-      <li>One that is full of energy splits off a child, often with mistakes in its genes.</li>
+      <li>One that is grown up splits off a child once it has as much energy as its genes ask for, often with mistakes in the genes.</li>
       <li>Cells and work cost energy. Who runs out falls apart, and is dust again.</li>
       <li>Muscles only bend joints. Swimming is what the water makes of that.</li>
       <li>Everyone goes for what they like. Each meal and each wound changes what that is.</li>
     </ul>
-    <p class="small gap">No rule says who is fit, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one, and gives it a colour of its own, near that of the old one. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
+    <p class="small gap">No rule says who is fit, what swims well, or what a species is. This page calls it a new species once its genes are far enough from those of the first of the old one, and gives it a colour of its own. Dust is drawn smaller than it is, so that it hides nobody.</p></section>
 </aside>
 <div id="keys">
   <div id="speed" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="fast">Fast</button><button id="full">Full</button></div>
   <button id="meet">Follow a body</button>
   <button id="jobs" aria-pressed="false">Show what cells do</button>
-  <button id="old" disabled>Evolved sea</button>
+  <select id="old" aria-label="Go to another age or another sea" disabled><option value="" disabled selected>Other ages</option></select>
   <form id="again"><button disabled>From nothing</button><input id="seed" inputmode="numeric" maxlength="9" placeholder="seed" aria-label="Seed of the new sea"></form>
 </div>
 <div id="sorry" hidden></div>
 <script id="wasm" type="text/plain">
 @WASM@
 </script>
-<script id="ark" type="text/plain">
 @ARK@
-</script>
 <script>
 // Numbers that `look` and `one` in window.blood write.
 const HEAD = 8, CELL = 4, BODY = 3, KIND = 6, MOMENT = 14, ONE = 30
@@ -296,10 +296,11 @@ function adopt({ all, one: told, rate, got }) {
   if (one) { one.was = one.at; one.at = middle(one.body) ?? one.at; one.way = one.way.map((v, k) => v + (k == 1 ? one.at[k] - one.was[k] : short(one.was[k], one.at[k]))); one.trail = [...one.trail.filter(t => t[0] > now.tick - 150), [now.tick, ...one.way]] }
   report()
 }
-/// A colour for each species, of 256 around the circle: near that of the one it came from, but not the same.
+/// A colour for each species, of 256 around the circle, some way from that of the one it came from. It comes of the number
+/// that its name is made from, and so it never changes.
 function tints(kinds) {
   const hues = new Uint8Array(kinds)
-  for (let k = 1; k < kinds; k++) { const from = now.kinds[k * KIND], by = k * .618034 % 1; hues[k] = from ? hues[from] + (30 + 60 * by) * (k & 1 ? 1 : -1) : 256 * by }
+  for (let k = 1; k < kinds; k++) { const from = now.kinds[k * KIND], dice = now.kinds[k * KIND + 5], by = dice / 2 ** 32; hues[k] = from ? hues[from] + (30 + 60 * by) * (dice & 1 ? 1 : -1) : 256 * by }
   return hues
 }
 /// The middle of the square, a quarter of the sea wide, in which most is alive.
@@ -438,12 +439,29 @@ const RATES = { pause: 0, slow: 8, fast: 24, full: 1000 }
 let speed = 'fast', earlier = 'fast'
 function go(name) { if (name != 'pause') earlier = name; speed = name; asked = performance.now(); tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
 for (const k in RATES) $(k).onclick = () => go(k)
-const fresh = () => { leave(); met.clear(); now = next = null; era++; drawn = -1e9; $('age').textContent = 'A new sea' }
+let picks = 0, pointed = false
+const fresh = () => { leave(); met.clear(); now = next = null; picks++; era++; drawn = -1e9; $('age').textContent = 'A new sea' }
 // One from nothing is narrower, so that time goes faster in it.
-$('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').placeholder = seed; fresh(); tell({ seed: [seed, 6] }); go('full') }
-$('old').onclick = () => { fresh(); tell({ ark: evolved }); go(earlier) }
+$('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n >= 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').placeholder = seed; $('old').value = ''; fresh(); tell({ seed: [seed, 6] }); go('full') }
+// The other seas come after the script, so that nobody has to wait for them. What they are called is what their files were.
+const arks = document.getElementsByClassName('ark')
+const loaded = new Promise(done => document.addEventListener('DOMContentLoaded', done))
+function offer() {
+  for (const [k, { title }] of [...[...arks].entries()].sort(([, a], [, b]) => a.title.localeCompare(b.title, 'en', { numeric: true }))) $('old').append(el('option', { value: k, textContent: title.replace(/-/g, ' ').replace(/\d+/g, number).replace(/^./, c => c.toUpperCase()) }))
+  if (!picks) $('old').value = 0
+  $('old').disabled = false
+}
+// Whoever picks with the mouse gets the keys for the view back; whoever does with the keys can go on to the next.
+$('old').onpointerdown = () => { pointed = true }
+$('old').onkeydown = () => { pointed = false }
+$('old').onchange = async ({ target }) => {
+  const n = ++picks
+  if (pointed) canvas.focus()
+  try { const bytes = await unpack(arks[target.value]); if (n == picks) { fresh(); tell({ ark: bytes }); go('fast') } }
+  catch (x) { console.error(x); sorry('This sea did not arrive whole. Reload the page to try again.') }
+}
 onkeydown = e => {
-  if (e.target.tagName == 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
+  if (/INPUT|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return
   const turn = !e.target.closest?.('#panel') && { ArrowLeft: [-.15, 0], ArrowRight: [.15, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1] }[e.key]
   if (turn) { aim.yaw += turn[0]; aim.pitch = within(aim.pitch + turn[1], -1.5, 1.5); touched = performance.now() }
   else if (e.key == '+' || e.key == '=') closer(1.2)
@@ -517,7 +535,7 @@ function layers() {
 }
 
 /// What the sea says about who is followed. It may still be about the one before.
-const TASTES = ['dust', 'its own kind', 'strangers smaller than itself', 'strangers larger than itself', 'light']
+const TASTES = ['dust', 'those that smell like itself', 'strangers smaller than itself', 'strangers larger than itself', 'light']
 function about(told) {
   if (!one || told?.[0] != one.body) return
   // Whoever was clicked on may have died since the picture was taken, and their place be empty or somebody else's.
@@ -533,8 +551,7 @@ function about(told) {
 
 // ---- Beginning
 
-let evolved
-const unpack = async id => { const text = $(id).textContent.trim(), raw = Uint8Array.from(atob(text), c => c.charCodeAt(0)); return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }
+const unpack = async from => { const text = from.textContent.trim(), raw = Uint8Array.from(atob(text), c => c.charCodeAt(0)); return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }
 worker.onmessage = ({ data }) => {
   if (data.broken) { console.error(data.broken); return sorry(data.early ? 'This page needs WebAssembly with SIMD, which this browser does not offer or does not allow here.' : 'The sea has stopped with an error. Reload the page to begin again.') }
   if (!data.all) return about(data.one)
@@ -548,8 +565,9 @@ else {
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); sorry('The graphics card has dropped the picture. If it does not come back, reload the page.') })
   canvas.addEventListener('webglcontextrestored', () => { $('sorry').hidden = true; build(); if (now) adopt({ all: now.all, rate: 0, got: 0 }) })
   build(); onerror = null
-  Promise.all([unpack('wasm'), unpack('ark')]).then(([wasm, ark]) => { evolved = ark; tell({ wasm }); tell({ ark }); go('fast'); $('old').disabled = $('again')[0].disabled = false; requestAnimationFrame(frame) }).catch(x => { console.error(x); sorry('This browser cannot open the sea.') })
+  Promise.all([unpack($('wasm')), unpack(arks[0])]).then(([wasm, ark]) => { tell({ wasm }); tell({ ark }); go('fast'); $('again')[0].disabled = false; requestAnimationFrame(frame); return loaded }).then(offer).catch(x => { console.error(x); sorry('This browser cannot open the sea.') })
 }
 </script>
+@MORE@
 </body>
 </html>

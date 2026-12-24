@@ -21,10 +21,11 @@ pub fn Sea.save(s: Sea) -> Vec<u8> {
 pub fn Sea.rough(mut s: Sea) {
     for i in 0..s.cells.len() {
         let c = s.cells[i]
-        s.cells[i] = Cell { x: c.x & 0xffff0000, y: c.y & 0xffff0000, z: c.z & 0xffff0000, tag: c.tag }
+        s.cells[i] = Cell { x: c.x & 0xfff00000, y: c.y & 0xfff00000, z: c.z & 0xfff00000, tag: c.tag }
         if c.tag < 512 { s.held[i] = s.held[i] >> 8 << 8 }
     }
-    for b in 0..s.flesh.len() { for i in 0..s.flesh[b].was.len() { let v = s.flesh[b].was[i]; s.flesh[b].was[i] = sanguine.vec3((v.x * 64.0).round() / 64.0, (v.y * 64.0).round() / 64.0, (v.z * 64.0).round() / 64.0) } }
+    // Where cells were a tick before is found anew in the first tick.
+    for f in mut s.flesh { f.was.clear() }
     for v in mut s.food { v = (v * 4.0).round() / 4.0 }
     // What was rounded away is made up for, so that the sums still hold.
     let sum = 0u64
