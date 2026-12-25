@@ -31,7 +31,7 @@ Three rules are new:
 - **A daughter that stays reads the next page of the genes.** At first all pages are the same. A body only comes to have different
   cells if mistakes in one page pay.
 
-Nobody digests what is built like themselves.
+Nobody digests what is built like themselves, going by the first page.
 
 ### What counts as success
 
@@ -47,3 +47,23 @@ seas of twelve show it.
 4. **Different lives.** Among the kinds with 5 % there are two that spend most of what feeds them on different food.
 5. **From one.** All of it comes from a single cell in every sea, and is gone when daughters cannot stay joined (sign 1 and 2) or when
    half-hearted tools are half as good (sign 3 or 4 weaker in nine seas of twelve).
+
+### How strictly that is read
+
+Added after a review of the code and still before the run on the twelve seeds. Nothing above is loosened by it.
+
+- The table has a line for each hundredth of a run. Signs 1 and 2 are averages over the last ten. Signs 3 and 4 have to hold in nine of
+  the last ten. A sea without life at the end shows no sign.
+- What is broken does not make two cells or two bodies different.
+- Two kinds that are less than a quarter apart on average are one. A kind lives on a food only if more than half of what it spends on
+  feeding goes there, and that is at least a tenth of its budget in all.
+- Signs 3 and 4 have to hold twice: for the bodies as they are, and for what they would be if each had all the cells that its genes
+  speak of. A sea of copies of one body passes the first way, because young, old and torn bodies differ, but not the second.
+- For sign 5, the averages over the last ten lines are compared, each seed with itself. A tie is not weaker. That there are no
+  bodies when daughters cannot stay only shows that the count is right.
+
+The last point makes sign 5 weak, and mistakes alone could make bodies that are good for nothing. So one more sign is needed:
+
+6. **Bodies pay.** Where daughters can stay joined but gain nothing by it, with nothing shared and each cell as easy to swallow as if it
+   were alone, less of what lives is in bodies of three cells or more, in nine seas of twelve. Sharing and being hard to swallow are
+   also taken away one at a time, and so is biting, to see which of them it was. Those three are reported, whatever they show.

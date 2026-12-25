@@ -5,13 +5,24 @@ namespace origin
 @derive(Copy)
 pub struct Sort { pub mass: f64 = 0.0, pub cells: u64 = 0, pub bodies: u64 = 0, pub parts: [f64; 8] = [0.0f64; 8] }
 
-/// What most of what feeds it is spent on.
-pub fn Sort.food(k: Sort) -> u64 { if k.parts[DIGEST] >= k.parts[LIGHT].max(k.parts[VENT]) { DIGEST } else if k.parts[LIGHT] >= k.parts[VENT] { LIGHT } else { VENT } }
+/// On what more than half of its energy comes from if it spends at least a tenth on getting any. Else `BROKEN`, for nothing.
+pub fn Sort.food(k: Sort) -> u64 {
+    let all = k.parts[VENT] + k.parts[LIGHT] + k.parts[DIGEST]
+    for f in [VENT, LIGHT, DIGEST] { if 2.0 * k.parts[f] > all && 10.0 * all >= k.mass { return f } }
+    BROKEN
+}
 
-/// How far apart their budgets are, of 1.
-fn Sort.from(a: Sort, b: Sort) -> f64 { let d = 0.0f64; for k in 0..PARTS { d += (a.parts[k] / a.mass - b.parts[k] / b.mass).abs() }; d / 2.0 }
+/// How far apart their budgets are, of 1. What is broken does not make them different.
+fn Sort.from(a: Sort, b: Sort) -> f64 { let d = 0.0f64; for k in 0..BROKEN { d += (a.parts[k] / a.mass - b.parts[k] / b.mass).abs() }; d / 2.0 }
 
-pub fn head() -> str { "tick,cells,bodies,living,dead,water,born,starved,eaten,fell,rotted,bitten,many,mixed,largest,vent,light,digest,store,repair,guard,swim,broken,kinds,foods,food1,share1,cells1,food2,share2,cells2,food3,share3,cells3,food4,share4,cells4,food5,share5,cells5\n" }
+/// Both together.
+fn Sort.with(a: Sort, b: Sort) -> Sort {
+    let c = Sort { mass: a.mass + b.mass, cells: a.cells + b.cells, bodies: a.bodies + b.bodies }
+    for k in 0..PARTS { c.parts[k] = a.parts[k] + b.parts[k] }
+    c
+}
+
+pub fn head() -> str { "tick,cells,bodies,living,dead,water,born,starved,eaten,fell,rotted,bitten,many,mixed,largest,vent,light,digest,store,repair,guard,swim,broken,kinds,foods,food1,share1,cells1,food2,share2,cells2,food3,share3,cells3,food4,share4,cells4,food5,share5,cells5,gkinds,gfoods,gmany,gmixed\n" }
 
 /// All bodies, each at the place of its first cell. Elsewhere there is nothing.
 pub fn Sea.bodies(s: Sea) -> Vec<Sort> {
@@ -30,55 +41,98 @@ pub fn Sea.bodies(s: Sea) -> Vec<Sort> {
     all
 }
 
-/// The kinds of bodies, the commonest first. Each is at least a quarter of the budget away from all others that are listed before it.
+/// The same bodies, but as each would be if it had all the cells that its genes speak of. So young and old, whole and torn are one.
+pub fn Sea.plans(s: Sea, bodies: [Sort]) -> Vec<Sort> {
+    let plans: Vec<Sort> = []
+    for i in 0..bodies.len() {
+        let (b, n, p) = (bodies[i], 1.0f64, Sort { mass: bodies[i].mass, bodies: 1 })
+        if b.mass <= 0.0 { plans.push(b); continue }
+        let (sum, g) = (0.0f64, s.cells[i].genes)
+        for q in 0..PAGES {
+            let m = n * s.worth.size[g[q * PAGE + SIZE].to_u64()].to_f64()
+            sum += m
+            p.cells += n.to_u64()
+            for k in 0..PARTS { p.parts[k] += m * g[q * PAGE + k].to_f64() / 255.0 }
+            n *= g[q * PAGE + MANY].to_f64()
+        }
+        for k in 0..PARTS { p.parts[k] *= b.mass / sum }
+        plans.push(p)
+    }
+    plans
+}
+
+/// The kinds of bodies, the commonest first. Any two are at least a quarter of the budget apart.
 pub fn kinds(bodies: [Sort]) -> Vec<Sort> {
-    let (found, first): (Vec<Sort>, Vec<Sort>) = ([], [])
-    for b in bodies {
-        if b.mass <= 0.0 { continue }
-        let (best, near) = (found.len(), APART.to_f64() / 255.0)
+    let (all, found, first): (Vec<Sort>, Vec<Sort>, Vec<Sort>) = ([], [], [])
+    for b in bodies { if b.mass > 0.0 { all.push(b) } }
+    std.slice.sort_by(mut all) { a, b => if a.mass > b.mass { .Less } else if a.mass < b.mass { .Greater } else { .Equal } }
+    let limit = APART.to_f64() / 255.0
+    for b in all {
+        let (best, near) = (found.len(), limit)
         for k in 0..first.len() { let d = first[k].from(b); if d < near { near = d; best = k } }
-        if best == found.len() { if found.len() == 200 { continue }; first.push(b); found.push(b); continue }
-        let f = found[best]
-        f.mass += b.mass
-        f.cells += b.cells
-        f.bodies += 1
-        for k in 0..PARTS { f.parts[k] += b.parts[k] }
-        found[best] = f
+        if best < found.len() { found[best] = found[best].with(b) } else if found.len() < 200 { first.push(b); found.push(b) }
+    }
+    // The two that are nearest become one, until all are apart.
+    while found.len() > 1 {
+        let (a, b, near) = (0u64, 0u64, limit)
+        for i in 0..found.len() { for j in 0..i { let d = found[i].from(found[j]); if d < near { near = d; a = i; b = j } } }
+        if a == 0 { break }
+        found[b] = found[b].with(found[a])
+        found[a] = found[found.len() - 1]
+        found.truncate(found.len() - 1)
     }
     std.slice.sort_by(mut found) { a, b => if a.mass > b.mass { .Less } else if a.mass < b.mass { .Greater } else { .Equal } }
     found
 }
 
+/// How many kinds have 5 % of that, and on how many foods they live.
+fn count(found: [Sort], all: f64) -> (u64, u64) {
+    let (n, foods) = (0u64, [0u64; 8])
+    for k in found { if k.mass >= 0.05 * all { n += 1; foods[k.food()] = 1 } }
+    (n, foods[VENT] + foods[LIGHT] + foods[DIGEST])
+}
+
+/// What share of that is in bodies in which two of those pages differ in at least a quarter of the budget. One bit is a page.
+fn Sea.mixed(s: Sea, bodies: [Sort], pages: [u32]) -> f64 {
+    let mixed = 0.0f64
+    for i in 0..bodies.len() {
+        let far = 0u32
+        for p in 0..PAGES { for q in 0..p { if pages[i] >> p.to_u32() & pages[i] >> q.to_u32() & 1 > 0 { far = std.num.max(far, apart(s.cells[i].genes, p, s.cells[i].genes, q)) } } }
+        if far >= APART { mixed += bodies[i].mass }
+    }
+    mixed
+}
+
 /// A line of the table: how many there are, what share of all that lives is in bodies of three cells or more, and in those with cells
 /// that differ, the budget of all, how many kinds have 5 %, on how many foods, and the five commonest: food, share, cells in a body.
+/// Then the same four numbers for what the genes speak of, whether it has grown or not.
 pub fn Sea.line(s: Sea) -> str {
     let (bodies, sum, many, largest) = (s.bodies(), Sort {}, 0.0f64, 0u64)
-    for b in bodies {
-        sum.mass += b.mass
-        sum.bodies += b.bodies
+    let (plans, planned) = (s.plans(bodies), 0.0f64)
+    for i in 0..bodies.len() {
+        let b = bodies[i]
+        sum = sum.with(b)
         if b.cells >= 3 { many += b.mass }
+        if plans[i].cells >= 3 { planned += b.mass }
         largest = std.num.max(largest, b.cells)
-        for k in 0..PARTS { sum.parts[k] += b.parts[k] }
     }
-    // Which pages there are in each body, one bit each.
-    let (root, pages) = ([0u64 for _ in 0..s.cells.len()], [0u32 for _ in 0..s.cells.len()])
-    for i in 0..s.cells.len() { let c = s.cells[i]; root[i] = if c.up == 0 { i } else { root[c.up.to_u64() - 1] }; pages[root[i]] |= 1u32 << c.page }
-    let mixed = 0.0f64
+    let (root, pages, all) = ([0u64 for _ in 0..s.cells.len()], [0u32 for _ in 0..s.cells.len()], [1u32 for _ in 0..s.cells.len()])
     for i in 0..s.cells.len() {
-        let far = 0u32
-        for p in 0..PAGES { for q in 0..p { if pages[i] >> p.to_u32() & 1 > 0 && pages[i] >> q.to_u32() & 1 > 0 { far = std.num.max(far, apart(s.cells[i].genes, p, s.cells[i].genes, q)) } } }
-        if far >= APART { mixed += bodies[i].mass }
+        let c = s.cells[i]
+        root[i] = if c.up == 0 { i } else { root[c.up.to_u64() - 1] }
+        pages[root[i]] |= 1u32 << c.page
+        for p in 1..PAGES { if all[i] >> (p - 1).to_u32() & 1 > 0 && c.genes[(p - 1) * PAGE + MANY] > 0 { all[i] |= 1u32 << p.to_u32() } }
     }
     let (dead, water, t, per) = (0u64, 0u64, s.tally, sum.mass.max(0.000001))
     for d in s.dead { dead += d.to_u64() }
     for w in s.water { water += w.to_u64() }
-    let out = "${s.tick},${s.cells.len()},${sum.bodies},${sum.mass},${dead / 10000},${water / 10000},${t.born},${t.starved},${t.eaten},${t.fell / 10000},${t.rotted / 10000},${t.bitten / 10000},${many / per},${mixed / per},${largest}"
+    let out = "${s.tick},${s.cells.len()},${sum.bodies},${sum.mass},${dead / 10000},${water / 10000},${t.born},${t.starved},${t.eaten},${t.fell / 10000},${t.rotted / 10000},${t.bitten / 10000},${many / per},${s.mixed(bodies, pages) / per},${largest}"
     for p in sum.parts { out.push(",${p / per}") }
-    let (found, foods, n) = (kinds(bodies), [0u64; 3], 0u64)
-    for k in found { if k.mass >= 0.05 * per { n += 1; foods[k.food()] = 1 } }
-    out.push(",${n},${foods[0] + foods[1] + foods[2]}")
+    let (found, of_genes) = (kinds(bodies), kinds(plans))
+    let ((n, foods), (gn, gfoods)) = (count(found, per), count(of_genes, per))
+    out.push(",${n},${foods}")
     for k in 0u64..5 { if k < found.len() { let f = found[k]; out.push(",${f.food()},${f.mass / per},${f.cells.to_f64() / f.bodies.to_f64()}") } else { out.push(",0,0,0") } }
-    out.push("\n")
+    out.push(",${gn},${gfoods},${planned / per},${s.mixed(bodies, all) / per}\n")
     out
 }
 
@@ -122,7 +176,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     let at = word.find("=") ?? 0
     let v = std.num.parse_f32(word[std.num.min(at + 1, word.len())..]) ?? -1.0
     let name = word[0..at]
-    let most = if name == "rich" { 20.0f32 } else if name == "flow" { 2.0 } else if name == "spread" { 0.1 } else if name == "sink" { 0.2 } else if name == "melt" || name == "wear" || name == "share" { 1.0 } else { 100.0 }
+    let most = if name == "rich" { 20.0f32 } else if name == "flow" { 2.0 } else if name == "spread" { 0.1 } else if name == "sink" { 0.2 } else if name == "melt" || name == "wear" || name == "share" || name == "whole" { 1.0 } else { 100.0 }
     if !(v >= 0.0 && v <= most) { return false }
     match word[0..at] {
         "rich" => { l.rich = v }, "smoke" => { l.smoke = v }, "sun" => { l.sun = v },
@@ -133,7 +187,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
         "wear" => { l.wear = v }, "mend" => { l.mend = v }, "toil" => { l.toil = v }, "skin" => { l.skin = v },
         "pace" => { l.pace = v }, "effort" => { l.effort = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         "sink" => { l.sink = v }, "melt" => { l.melt = v }, "flow" => { l.flow = v }, "spread" => { l.spread = v },
-        "bend" => { l.bend = v }, "join" => { l.join = v }, "share" => { l.share = v },
+        "bend" => { l.bend = v }, "join" => { l.join = v }, "share" => { l.share = v }, "whole" => { l.whole = v },
         _ => { return false }
     }
     true

@@ -250,7 +250,15 @@ test "mistakes keep the budgets whole, copy a page when a first daughter stays, 
         if g[MANY] > 0 { bodies += 1; assert apart(g, 0, g, 1) < 255 }
         assert g[(PAGES - 1) * PAGE + MANY] == 0
     }
-    assert broken > 1000 && bodies > 400 && bodies < 2000
+    assert broken > 1000 && bodies > 200 && bodies < 1000
+    // Mistakes alone do not make for bodies: a first daughter comes as often as it goes.
+    let (one, more, fewer) = (first(), 0i64, 0i64)
+    one[MANY] = 1
+    for _ in 0..40000 {
+        if mistake(first(), 0.5, mut r)[MANY] == 1 { more += 1 }
+        if mistake(one, 0.5, mut r)[MANY] == 0 { fewer += 1 }
+    }
+    assert more > 300 && (more - fewer).abs() < 120
 }
 
 test "a number of the world is set by its name, and nonsense is refused" {
@@ -310,4 +318,20 @@ test "who touches whom is what looking at all pairs finds" {
         if some { preys += 1 }
     }
     assert pushed > 20 && preys > 10
+}
+
+test "one kind of body stays one kind while it grows and when it is torn, and what is broken makes no other kind" {
+    let s = still(dark())
+    for _ in 0..4 { s.cells.push(cell([(LIGHT, 200), (SIZE, 51)], 3.5, 3.5, 1.0)) }
+    for i in 0u64..4 { s.cells[i].genes[MANY] = 2; for (k, v) in [(LIGHT, 0u8), (DIGEST, 200)] { s.cells[i].genes[PAGE + k] = v } }
+    // The first is young, the second has both daughters, and of the last one only a daughter is left.
+    s.cells[2].up = 2
+    s.cells[2].page = 1
+    s.cells[3].page = 1
+    let bodies = s.bodies()
+    let plans = kinds(s.plans(bodies))
+    assert kinds(bodies).len() >= 2 && plans.len() == 1 && plans[0].bodies == 3 && plans[0].cells == 9 && plans[0].food() == DIGEST
+    let (a, b) = (cell([(LIGHT, 100), (VENT, 100)], 3.5, 3.5, 1.0), cell([(LIGHT, 60), (VENT, 60)], 3.5, 3.5, 1.0))
+    s.cells = [a, b]
+    assert kinds(s.bodies()).len() == 1 && kinds(s.bodies())[0].food() == BROKEN
 }
