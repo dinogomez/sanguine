@@ -395,12 +395,12 @@ test "a file that says what cannot be is refused" {
     assert open(s.save())?.story.len() == 1
     let (live, joined, dead) = (0u64, 0u64, 0u64)
     for i in 0..s.cells.len() { let c = s.cells[i]; if c.line > 0 { if c.up > 0 { joined = i } else if c.buds == 0 { live = i } } else if c.mass > 0 { dead = i } }
-    // A bud of a bud, and two buds of one mother.
+    // A bud of a bud that is looked at before its mother, and two buds of one mother.
     let (limb, pair, last) = (0u64, (0u64, 0u64), [0u64 for _ in s.cells])
     for i in 0..s.cells.len() {
         if s.cells[i].up == 0 { continue }
         let up = s.cells[i].up.to_u64() - 1
-        if s.cells[up].up > 0 { limb = i }
+        if s.cells[up].up > 0 && i < up { limb = i }
         if last[up] > 0 { pair = (last[up], i) }
         last[up] = i
     }

@@ -5,7 +5,7 @@
 ///     luca one.sea 1000
 namespace luca
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
     let good = args.len() > 1
     if good { for a in args[1..] { good = good && (a.ends_with(".sea") || a.ends_with(".csv") || (a.parse_u64() ?? 0) > 0) } }

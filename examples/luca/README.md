@@ -52,6 +52,26 @@ of a kind that becomes something new.
 A branch of the tree begins when a mistake gives a body another way of living: another set of jobs, or several leaves in place of
 one. Branches that never had 12 bodies at a time are forgotten once they are gone, unless others came from them.
 
+## How it pans out
+
+Fifteen seas, seeds 1 to 12, 45, 58 and 98, each 60,000 ticks long. This is what share of all bodies lived how, on average. It goes
+by what their genes build when they are grown up: the young have not grown it all yet, and some have lost a part.
+
+| tick | cells | single leaves | chains of leaves | armed plants | swimming plants | plants that eat | creeping mouths | swimming hunters |
+|---|---|---|---|---|---|---|---|---|
+| 5,000 | 4,800 | 53 % | 18 % | 2 % | 10 % | 3 % | 11 % | 2 % |
+| 10,000 | 5,000 | 48 % | 21 % | 3 % | 3 % | 6 % | 14 % | 5 % |
+| 20,000 | 5,500 | 42 % | 28 % | 5 % | 1 % | 5 % | 5 % | 13 % |
+| 40,000 | 7,200 | 31 % | 33 % | 14 % | 1 % | 7 % | 2 % | 11 % |
+| 60,000 | 9,300 | 21 % | 37 % | 25 % | 1 % | 8 % | 1 % | 7 % |
+
+So first come mouths that creep, then hunters that swim and push them out, and then plants with spikes and shells, after which there
+are fewer hunters again. Being eaten is what most die of, 57 in 100. The heaviest body weighs hundreds of times as much as the
+lightest. No two seas are alike: in 13 of the 15 more than 3 in 100 bodies were swimming hunters from tick 15,000 on, in the other
+two fewer. Eyes do not last, probably because in so full a sea nobody has to look far for food.
+
+A sea of 9,000 cells takes about 3 ms for a tick on one core of a small server, and it gives the same bits in a browser.
+
 ## Where the rules come from
 
 - That cells which do not part after dividing are enough to begin with bodies: snowflake yeast, [Ratcliff and others
