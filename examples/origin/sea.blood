@@ -3,14 +3,17 @@
 ///  1. A cell needs two things. Energy keeps it alive, and material lets it grow. Material is never made or lost.
 ///  2. Energy comes in as light, and as chemicals from the vents, and leaves as heat. Flesh holds some, alive or dead.
 ///  3. A cell takes up material from the water through its surface, so a small one is quicker at it for its size.
-///  4. It wears out all the time, and does everything worse the more it is worn. Repair costs energy.
-///  5. Without energy it dies. What is left sinks, and dissolves very slowly.
-///  6. A cell that is large enough divides in two. That costs a lot of energy.
+///  4. It wears out all the time, and feeds and swims worse the more it is worn. Repair costs energy.
+///  5. Without energy, or when too little of it is left, it dies. The dead sink, and dissolve very slowly.
+///  6. A cell that is large enough divides. That costs a lot of energy.
 ///  7. Its genes say how it shares out a fixed budget: on using chemicals, catching light, digesting, storing, repairing, protecting
-///     itself and swimming. What digests works on the dead and on whoever is near. The larger the prey, the harder that is.
-///  8. When a cell divides, a copy of the genes goes wrong now and then. Half of all mistakes break something: that part of the budget
-///     does nothing.
-///  9. Currents turn the water over, and with it the material.
+///     itself and swimming. Half-hearted tools are worse than half as good.
+///  8. What digests works on the dead, and on whoever it touches, unless that is built like itself. The larger the body of the prey,
+///     the harder that is.
+///  9. Daughters stay joined if the genes say so. They then read the next page of the genes, and share energy and material with their
+///     mother. A cell that has all such daughters sets free others, which begin on the first page.
+/// 10. When a cell is set free, its copy of the genes goes wrong now and then. Many mistakes break something.
+/// 11. Currents turn the water over, and with it the material.
 namespace origin
 
 /// So many units are 1 of material, and as many are 1 of energy.
@@ -26,16 +29,22 @@ pub const GUARD: u64 = 5
 pub const SWIM: u64 = 6
 pub const BROKEN: u64 = 7
 pub const PARTS: u64 = 8
-/// How heavy a cell gets before it divides, from a quarter to 16.
+/// How heavy a cell gets before it divides, how many daughters stay joined to it, and where on it they are.
 pub const SIZE: u64 = 8
-/// Where it goes when it is short of energy, and then when it is not: up or down, and to or away from others. 128 is neither.
-pub const RISE: u64 = 9
-pub const SEEK: u64 = 10
-pub const GENES: u64 = 13
-
-/// Where energy and material come from.
-pub const DEAD: u64 = 2
-pub const ALIVE: u64 = 3
+pub const MANY: u64 = 9
+pub const PLACE: u64 = 10
+/// All of that is a page of the genes, and there are so many of them.
+pub const PAGE: u64 = 11
+pub const PAGES: u64 = 4
+/// After the pages, where a body goes when it is short of energy, and then when it is not: up or down, and to or away from others.
+/// 128 is neither.
+pub const RISE: u64 = 44
+pub const SEEK: u64 = 45
+pub const GENES: u64 = 48
+/// How far apart two budgets are, of 255, that count as different.
+pub const APART: u32 = 64
+/// How many cells a body has at most.
+priv const CROWD: u32 = 64
 
 /// The numbers of this world, in material, energy, boxes and ticks. Each is set from outside by its name, to search for good ones and
 /// to take a rule away. These came out best of some 150 that were tried on seas of seeds from 101 up.
@@ -63,17 +72,28 @@ pub struct Law {
     pub err: f32 = 0.1, pub harm: f32 = 0.5,
     /// How fast the dead sink and dissolve, how strong the currents are, and how fast what is in the water spreads.
     pub sink: f32 = 0.062, pub melt: f32 = 0.00046, pub flow: f32 = 0.33, pub spread: f32 = 0.033,
+    /// What a share of the budget is worth is that share to the power of this, and whether daughters can stay joined.
+    pub bend: f32 = 1.6, pub join: f32 = 1.0,
+    /// How fast what is joined evens out its energy and material.
+    pub share: f32 = 0.2,
 }
 
 @derive(Copy)
 pub struct Cell {
     pub x: f32 = 0.0, pub y: f32 = 0.0,
+    /// Where it faces: away from its mother, if it is joined to her.
+    pub hx: f32 = 0.0, pub hy: f32 = -1.0,
     /// Its material, how much of that is worn out, and its energy.
     pub mass: u32 = 0, pub worn: u32 = 0, pub fuel: u32 = 0,
-    pub genes: [u8; 13] = [0u8; 13],
-    /// Where its energy and its material came from. Both halves of a cell that divides remember half of it.
-    pub fed: [f32; 4] = [0.0f32; 4], pub got: [f32; 4] = [0.0f32; 4],
+    /// Which page of the genes it reads, its mother, plus 1, if it is joined to her, which of her daughters it is, and which
+    /// daughters it has itself, one bit each. A mother always comes before her daughters.
+    pub page: u32 = 0, pub up: u32 = 0, pub slot: u32 = 0, pub buds: u32 = 0,
+    pub genes: [u8; 48] = [0u8; 48],
 }
+
+/// What is known of a whole body, kept with its first cell.
+@derive(Copy)
+pub struct Body { pub mass: f32 = 0.0, pub cells: u32 = 0, pub thrust: f32 = 0.0, pub dx: f32 = 0.0, pub dy: f32 = 0.0 }
 
 @derive(Copy)
 pub struct Tally {
@@ -89,21 +109,28 @@ pub struct Sea {
     pub wide: u64 = 0, pub deep: u64 = 0,
     /// What is in each box: material in the water, chemicals, and the dead.
     pub water: Vec<i32> = [], pub smoke: Vec<i32> = [], pub dead: Vec<i32> = [],
-    pub cells: Vec<Cell> = [], pub tally: Tally = Tally {},
+    pub cells: Vec<Cell> = [], pub tally: Tally = Tally {}, priv worth: Worth = Worth {},
     /// Worked out anew in every tick: where the cells of each box begin when they are in order of boxes, who they are, how much
     /// lives in it, and how much light its cells catch for each unit that they spend on it.
-    priv bins: Vec<u32> = [], priv order: Vec<u32> = [], priv crowd: Vec<f32> = [], priv shine: Vec<f32> = [],
+    priv bins: Vec<u32> = [], priv order: Vec<u32> = [], pub root: Vec<u32> = [], pub all: Vec<Body> = [],
+    /// Whom each cell bites, plus 1, and how far others push it.
+    priv prey: Vec<u32> = [], priv push: Vec<(f32, f32)> = [], priv crowd: Vec<f32> = [], priv shine: Vec<f32> = [],
     /// How strongly the water turns at the upper left corner of each box, and of the boxes that would be below the last row.
     priv turns: Vec<f32> = [],
 }
 
-/// Those that first lived could use chemicals, repair themselves and store a little. A quarter of what they had did nothing.
-pub fn first() -> [u8; 13] { [120, 0, 0, 30, 40, 0, 0, 65, 85, 128, 128, 128, 128] }
+/// The first cell could use chemicals, repair itself and store a little. A quarter of what it had did nothing, and all pages say the
+/// same. No daughter stays with it.
+pub fn first() -> [u8; 48] {
+    let (page, g): ([u8; 11], [u8; 48]) = ([140, 0, 0, 20, 30, 0, 0, 65, 100, 0, 128], [128u8; 48])
+    for k in 0..PAGES * PAGE { g[k] = page[k % PAGE] }
+    g
+}
 
 /// A sea with one cell, at the middle one of three vents.
 pub fn sea(seed: u64, wide: u64, deep: u64, law: Law) -> Sea {
     let n = wide * deep
-    let s = Sea { seed: seed, law: law, wide: wide, deep: deep, smoke: [0i32 for _ in 0..n], dead: [0i32 for _ in 0..n] }
+    let s = Sea { seed: seed, law: law, worth: worth(law), wide: wide, deep: deep, smoke: [0i32 for _ in 0..n], dead: [0i32 for _ in 0..n] }
     s.water = [(law.rich * UNIT).to_i32() for _ in 0..n]
     let c = Cell { x: wide.to_f32() / 2.0 + 0.5, y: deep.to_f32() - 0.5, mass: (0.5 * UNIT).to_u32(), fuel: (0.5 * UNIT).to_u32(), genes: first() }
     // Its material comes from the water, and its energy with it.
@@ -118,34 +145,77 @@ pub fn sea(seed: u64, wide: u64, deep: u64, law: Law) -> Sea {
 @inline
 pub fn Sea.box(s: Sea, x: f32, y: f32) -> u64 { std.num.min(y.to_u64(), s.deep - 1) * s.wide + std.num.min(x.to_u64(), s.wide - 1) }
 
-/// The share of its budget that a cell spends on that.
-@inline
-pub fn Cell.on(c: Cell, part: u64) -> f32 { c.genes[part].to_f32() / 255.0 }
+/// What each number of the genes comes to, worked out once: a share of the budget in what a cell can do, from 0 to 1, and its size, from
+/// a quarter to 8.
+@derive(Copy)
+pub struct Worth { pub can: [f32; 256] = [0.0f32; 256], pub size: [f32; 256] = [0.0f32; 256] }
 
-/// How heavy it gets before it divides.
+fn worth(l: Law) -> Worth {
+    let t = Worth {}
+    for n in 0u64..256 {
+        if n > 0 { t.can[n] = (l.bend * (n.to_f32() / 255.0).log2()).exp2() }
+        t.size[n] = 0.25 * (n.to_f32() / 51.0).exp2()
+    }
+    t
+}
+
 @inline
-pub fn Cell.size(c: Cell) -> f32 { 0.25 * (c.genes[SIZE].to_f32() / 255.0 * 6.0).exp2() }
+fn Cell.on(c: Cell, part: u64, t: Worth) -> f32 { t.can[c.genes[c.page.to_u64() * PAGE + part].to_u64()] }
+
+/// How heavy it gets before it divides, and how large it is from its middle to its rim.
+@inline
+fn Cell.size(c: Cell, t: Worth) -> f32 { t.size[c.genes[c.page.to_u64() * PAGE + SIZE].to_u64()] }
+@inline
+pub fn radius(mass: u32) -> f32 { 0.3 * (mass.to_f32() / UNIT).sqrt() }
+
+/// How far apart two pages of genes are in how they spend the budget, of 255.
+@inline
+pub fn apart(a: [u8; 48], p: u64, b: [u8; 48], q: u64) -> u32 {
+    let n = 0u32
+    for k in 0..PARTS { let (x, y) = (a[p * PAGE + k].to_i32(), b[q * PAGE + k].to_i32()); n += (x - y).abs().to_u32() }
+    n / 2
+}
 
 pub fn Sea.step(mut s: Sea) {
     let r = sanguine.random(s.seed, s.tick, 0)
+    s.roots()
     s.sort()
     s.eddies()
     s.shines()
-    s.bites(mut r)
+    s.touches(mut r)
+    s.bites()
+    s.shares()
+    s.parts()
     s.live(mut r)
     s.go(mut r)
     s.stir()
     s.tick += 1
 }
 
-/// Puts the cells in order of the boxes that they are in.
+/// Finds out which cells belong together.
+fn Sea.roots(mut s: Sea) {
+    s.root = [0u32 for _ in 0..s.cells.len()]
+    s.all = [Body {} for _ in 0..s.cells.len()]
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        let (m, a) = (c.mass.to_f32() / UNIT, if c.up == 0 { i.to_u32() } else { s.root[c.up.to_u64() - 1] })
+        s.root[i] = a
+        let b = s.all[a.to_u64()]
+        b.mass += m
+        b.cells += 1
+        b.thrust += m * c.on(SWIM, s.worth) * c.fit()
+        s.all[a.to_u64()] = b
+    }
+}
+
+/// Puts all in order of where they are.
 fn Sea.sort(mut s: Sea) {
-    let n = s.wide * s.deep
-    s.bins = [0u32 for _ in 0..n + 2]
-    s.crowd = [0.0f32 for _ in 0..n]
+    let bins = s.wide * s.deep
+    s.bins = [0u32 for _ in 0..bins + 2]
+    s.crowd = [0.0f32 for _ in 0..bins]
     s.order = [0u32 for _ in 0..s.cells.len()]
-    for c in s.cells { let g = s.box(c.x, c.y); s.bins[g + 2] += 1; s.crowd[g] += c.mass.to_f32() / UNIT }
-    for g in 2..n + 2 { s.bins[g] += s.bins[g - 1] }
+    for c in s.cells { s.bins[s.box(c.x, c.y) + 2] += 1; s.crowd[s.box(c.x, c.y)] += c.mass.to_f32() / UNIT }
+    for g in 2..bins + 2 { s.bins[g] += s.bins[g - 1] }
     for i in 0..s.cells.len() { let g = s.box(s.cells[i].x, s.cells[i].y) + 1; s.order[s.bins[g].to_u64()] = i.to_u32(); s.bins[g] += 1 }
 }
 
@@ -153,33 +223,74 @@ fn Sea.sort(mut s: Sea) {
 fn Sea.shines(mut s: Sea) {
     let l = s.law
     let nets = [0.0f32 for _ in 0..s.wide * s.deep]
-    for c in s.cells { nets[s.box(c.x, c.y)] += c.on(LIGHT) * c.mass.to_f32() / UNIT }
+    for c in s.cells { nets[s.box(c.x, c.y)] += c.on(LIGHT, s.worth) * c.mass.to_f32() / UNIT }
     let sky = [l.sun for _ in 0..s.wide]
     s.shine = [0.0f32 for _ in 0..s.wide * s.deep]
-    for g in 0..s.wide * s.deep {
-        let light = sky[g % s.wide]
-        if l.sun <= 0.0 { continue }
+    if l.sun <= 0.0 { return }
+    for y in 0..s.deep { for x in 0..s.wide {
+        let (g, light) = (y * s.wide + x, sky[x])
         // What each unit catches in bright light, as a share of all that falls on a box, says how fast it gets dark.
         let caught = if nets[g] > 0.0 { light * (1.0 - (0.0 - nets[g] * l.leaf / l.sun).exp()) } else { 0.0 }
         s.shine[g] = if nets[g] > 0.001 { caught / nets[g] } else { l.leaf * light / l.sun }
-        sky[g % s.wide] = (light - caught) * 0.94
+        sky[x] = (light - caught) * 0.94
+    } }
+}
+
+/// The way from one place to another across, the short way round.
+@inline
+fn Sea.across(s: Sea, from: f32, to: f32) -> f32 {
+    let (d, w) = (to - from, s.wide.to_f32())
+    if d > 0.5 * w { d - w } else if d < -0.5 * w { d + w } else { d }
+}
+
+/// Who overlaps pushes each other away. Whoever can digest picks one stranger that it touches.
+fn Sea.touches(mut s: Sea, mut r: std.rand.Rng) {
+    let (n, w, large) = (s.cells.len(), s.wide, 0.0f32)
+    for c in s.cells { large = large.max(radius(c.mass)) }
+    s.push = [(0.0f32, 0.0f32) for _ in 0..n]
+    s.prey = [0u32 for _ in 0..n]
+    // Where each is and how large, side by side with its neighbours.
+    let spots = [{ let c = s.cells[o.to_u64()]; (c.x, c.y, radius(c.mass)) } for o in s.order]
+    for i in 0..n {
+        let c = s.cells[i]
+        let (rc, met, eats) = (radius(c.mass), 0u64, c.genes[c.page.to_u64() * PAGE + DIGEST] > 0)
+        // Nobody further away than this can touch it. The sea is wider than that.
+        let far = 1.15 * (rc + large)
+        let (left, top) = (c.x + w.to_f32() - far, (c.y - far).max(0.0).to_u64())
+        for y in top..std.num.min((c.y + far).to_u64() + 1, s.deep) { for k in left.to_u64()..std.num.min((left + 2.0 * far).to_u64() + 1, left.to_u64() + w) {
+            let at = y * w + k % w
+            for o in s.bins[at].to_u64()..s.bins[at + 1].to_u64() {
+                let (px, py, pr) = spots[o]
+                let (dx, dy, far) = (s.across(px, c.x), c.y - py, rc + pr)
+                let d2 = dx * dx + dy * dy
+                if d2 > 1.3 * far * far { continue }
+                let j = s.order[o].to_u64()
+                if j == i { continue }
+                let p = s.cells[j]
+                if eats && s.root[i] != s.root[j] { met += 1; if r.below(met) == 0 { s.prey[i] = j.to_u32() + 1 } }
+                if d2 < far * far && c.up != j.to_u32() + 1 && p.up != i.to_u32() + 1 {
+                    // The lighter one gives way more. Two in the very same place go apart to the sides.
+                    let (d, part) = (d2.sqrt(), p.mass.to_f32() / (c.mass + p.mass).to_f32())
+                    let (ux, uy) = if d > 0.001 { (dx / d, dy / d) } else if i < j { (1.0f32, 0.0f32) } else { (-1.0f32, 0.0f32) }
+                    let (x, y) = s.push[i]
+                    s.push[i] = (x + 0.5 * part * (far - d) * ux, y + 0.5 * part * (far - d) * uy)
+                }
+            }
+        } }
     }
 }
 
-/// Everybody who can digest tries it on somebody in the same box.
-fn Sea.bites(mut s: Sea, mut r: std.rand.Rng) {
+/// Everybody who found somebody to digest does so.
+fn Sea.bites(mut s: Sea) {
     let l = s.law
     for i in 0..s.cells.len() {
-        let c = s.cells[i]
-        if c.genes[DIGEST] == 0 || c.mass == 0 { continue }
-        let g = s.box(c.x, c.y)
-        let (from, many) = (s.bins[g].to_u64(), (s.bins[g + 1] - s.bins[g]).to_u64())
-        if many < 2 { continue }
-        let j = s.order[from + r.below(many)].to_u64()
+        if s.prey[i] == 0 || s.cells[i].mass == 0 { continue }
+        let (c, j) = (s.cells[i], s.prey[i].to_u64() - 1)
         let p = s.cells[j]
-        if j == i || p.mass == 0 { continue }
-        let (able, tough) = (c.on(DIGEST) * c.mass.to_f32(), (l.skin + p.on(GUARD)) * p.mass.to_f32())
-        let n = std.num.min((l.bite * able * c.fit() * able / (able + tough)).to_u32(), p.mass)
+        if p.mass == 0 { continue }
+        let strange = (apart(c.genes, 0, p.genes, 0).to_f32() / APART.to_f32()).min(1.0)
+        let (able, tough) = (c.on(DIGEST, s.worth) * c.mass.to_f32(), (l.skin + p.on(GUARD, s.worth)) * s.all[s.root[j].to_u64()].mass * UNIT)
+        let n = std.num.min((l.bite * strange * able * c.fit() * able / (able + tough)).to_u32(), p.mass)
         if n == 0 { continue }
         // It gets the energy that this much of the other had stored, too.
         let fuel = (p.fuel.to_u64() * n.to_u64() / p.mass.to_u64()).to_u32()
@@ -188,50 +299,76 @@ fn Sea.bites(mut s: Sea, mut r: std.rand.Rng) {
         p.fuel -= fuel
         s.cells[j] = p
         s.tally.bitten += n.to_u64()
-        if p.mass == 0 { s.tally.eaten += 1 }
-        c.fuel += fuel
-        c.fed[ALIVE] += fuel.to_f32()
-        s.cells[i] = c
-        s.eats(i, n, ALIVE)
+        s.cells[i].fuel += fuel
+        s.eats(i, n)
     }
 }
 
-/// How well a cell does what it does.
+/// Those who pushed each other go apart.
+fn Sea.parts(mut s: Sea) {
+    let w = s.wide.to_f32()
+    for i in 0..s.cells.len() {
+        let ((dx, dy), c) = (s.push[i], s.cells[i])
+        let x = c.x + dx.clamp(-0.5, 0.5)
+        c.x = if x < 0.0 { x + w } else if x >= w { x - w } else { x }
+        c.y = (c.y + dy.clamp(-0.5, 0.5)).clamp(0.0, s.deep.to_f32() - 0.01)
+        s.cells[i] = c
+    }
+}
+
+/// What is joined evens out how full of energy and of material it is.
+fn Sea.shares(mut s: Sea) {
+    let l = s.law
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.up == 0 { continue }
+        let j = c.up.to_u64() - 1
+        let p = s.cells[j]
+        if c.mass == 0 || p.mass == 0 { continue }
+        let (cm, pm, cs, ps) = (c.mass.to_f32(), p.mass.to_f32(), c.size(s.worth) * UNIT, p.size(s.worth) * UNIT)
+        // How much goes from mother to daughter, less than 0 if it goes the other way.
+        let fuel = (l.share * (p.fuel.to_f32() * cm - c.fuel.to_f32() * pm) / (cm + pm)).to_i32()
+        let mass = (0.25 * l.share * (pm / ps - cm / cs) * cs * ps / (cs + ps)).to_i32()
+        c.fuel = (c.fuel.to_i32() + fuel).to_u32()
+        p.fuel = (p.fuel.to_i32() - fuel).to_u32()
+        c.mass = (c.mass.to_i32() + mass).to_u32()
+        p.mass = (p.mass.to_i32() - mass).to_u32()
+        c.worn = std.num.min(c.worn, c.mass)
+        p.worn = std.num.min(p.worn, p.mass)
+        s.cells[i] = c
+        s.cells[j] = p
+    }
+}
+
+/// How well a cell feeds and swims.
 @inline
 fn Cell.fit(c: Cell) -> f32 { 1.0 - c.worn.to_f32() / c.mass.to_f32() }
 
 /// So much flesh is digested. That sets its energy free, and what the cell does not build into itself goes into the water.
-fn Sea.eats(mut s: Sea, i: u64, n: u32, from: u64) {
-    let gain = s.flesh(n)
-    s.cells[i].fuel += gain
-    s.cells[i].fed[from] += gain.to_f32()
-    let used = s.grows(i, n, from)
+fn Sea.eats(mut s: Sea, i: u64, n: u32) {
+    s.cells[i].fuel += (n.to_f32() * s.law.flesh).to_u32()
+    let used = s.grows(i, n)
     let g = s.box(s.cells[i].x, s.cells[i].y)
     s.water[g] += (n - used).to_i32()
 }
 
-/// The energy in so much flesh.
-@inline
-fn Sea.flesh(s: Sea, n: u32) -> u32 { (n.to_f32() * s.law.flesh).to_u32() }
-
 /// A cell builds as much of that into itself as it has room and energy for. It says how much.
-fn Sea.grows(mut s: Sea, i: u64, n: u32, from: u64) -> u32 {
+fn Sea.grows(mut s: Sea, i: u64, n: u32) -> u32 {
     let (l, c) = (s.law, s.cells[i])
-    let room = (c.size() * UNIT - c.mass.to_f32()).max(0.0)
+    let room = (c.size(s.worth) * UNIT - c.mass.to_f32()).max(0.0)
     // It keeps a fifth of what it can store.
-    let spare = (c.fuel.to_f32() - 0.2 * c.full(l)).max(0.0) / l.build
+    let spare = (c.fuel.to_f32() - 0.2 * c.full(l, s.worth)).max(0.0) / l.build
     let used = std.num.min(n, room.min(spare).to_u32())
     let cost = std.num.min((used.to_f32() * l.build).to_u32(), c.fuel)
     c.mass += used
     c.fuel -= cost
-    c.got[from] += used.to_f32()
     s.cells[i] = c
     used
 }
 
 /// How much energy a cell can store.
 @inline
-fn Cell.full(c: Cell, l: Law) -> f32 { c.mass.to_f32() * (l.hold + l.store * c.on(STORE)) }
+fn Cell.full(c: Cell, l: Law, t: Worth) -> f32 { c.mass.to_f32() * (l.hold + l.store * c.on(STORE, t)) }
 
 /// A tick in the life of everybody: they feed, wear out, repair, divide and die.
 fn Sea.live(mut s: Sea, mut r: std.rand.Rng) {
@@ -242,39 +379,35 @@ fn Sea.live(mut s: Sea, mut r: std.rand.Rng) {
         let (g, m) = (s.box(c.x, c.y), c.mass.to_f32())
         let able = m * c.fit()
         let near = s.smoke[g].to_f32()
-        let smoke = std.num.min((l.vent * c.on(VENT) * able * near / (near + 0.5 * UNIT)).to_u32(), s.smoke[g].to_u32())
+        let smoke = std.num.min((l.vent * c.on(VENT, s.worth) * able * near / (near + 0.5 * UNIT)).to_u32(), s.smoke[g].to_u32())
         s.smoke[g] -= smoke.to_i32()
-        let light = (s.shine[g] * c.on(LIGHT) * able).to_u32()
+        let light = (s.shine[g] * c.on(LIGHT, s.worth) * able).to_u32()
         c.fuel += smoke + light
-        c.fed[VENT] += smoke.to_f32()
-        c.fed[LIGHT] += light.to_f32()
         s.tally.taken += (smoke + light).to_u64()
         s.cells[i] = c
         let lies = s.dead[g].to_f32()
-        let rot = std.num.min((l.rot * c.on(DIGEST) * able * lies / (lies + 0.5 * UNIT)).to_u32(), s.dead[g].to_u32())
-        if rot > 0 { s.dead[g] -= rot.to_i32(); s.tally.rotted += rot.to_u64(); s.eats(i, rot, DEAD) }
+        let rot = std.num.min((l.rot * c.on(DIGEST, s.worth) * able * lies / (lies + 0.5 * UNIT)).to_u32(), s.dead[g].to_u32())
+        if rot > 0 { s.dead[g] -= rot.to_i32(); s.tally.rotted += rot.to_u64(); s.eats(i, rot) }
         let there = s.water[g].to_f32()
         let sip = std.num.min((l.soak * UNIT * (m / UNIT).cbrt() * (m / UNIT).cbrt() * c.fit() * there / (there + 0.5 * UNIT)).to_u32(), s.water[g].to_u32())
-        let used = s.grows(i, sip, 0)
+        let used = s.grows(i, sip)
         s.water[g] -= used.to_i32()
         c = s.cells[i]
         c.worn += (l.wear * (c.mass - c.worn).to_f32()).to_u32()
-        let mend = std.num.min(std.num.min((l.mend * c.on(REPAIR) * m).to_u32(), c.worn), if l.toil > 0.0 { (c.fuel.to_f32() / l.toil).to_u32() } else { c.worn })
+        let mend = std.num.min(std.num.min((l.mend * c.on(REPAIR, s.worth) * m).to_u32(), c.worn), if l.toil > 0.0 { (c.fuel.to_f32() / l.toil).to_u32() } else { c.worn })
         c.worn -= mend
         let cost = std.num.min((l.leak * m + l.each * UNIT + l.toil * mend.to_f32()).to_u32(), c.fuel)
         // What it cannot store is lost.
-        c.fuel = std.num.min(c.fuel - cost, c.full(l).to_u32())
+        c.fuel = std.num.min(c.fuel - cost, c.full(l, s.worth).to_u32())
         s.cells[i] = c
         if c.fuel == 0 || c.mass < 500 {
-            s.tally.starved += 1
+            if c.fuel == 0 { s.tally.starved += 1 } else { s.tally.eaten += 1 }
             s.falls(c)
             s.cells[i].mass = 0
             s.cells[i].fuel = 0
-        } else if c.mass.to_f32() >= 0.98 * c.size() * UNIT && c.fuel.to_f32() > 1.5 * l.split * c.mass.to_f32() { s.divides(i, mut r) }
+        } else if c.mass.to_f32() >= 0.98 * c.size(s.worth) * UNIT && c.fuel.to_f32() > 1.5 * l.split * c.mass.to_f32() { s.divides(i, mut r) }
     }
-    let kept: Vec<Cell> = []
-    for c in s.cells { if c.mass > 0 { kept.push(c) } }
-    s.cells = kept
+    s.closes()
     // Heat is what came in and is not there any more.
     s.tally.heat = s.tally.taken - std.num.min(s.tally.taken, s.energy())
 }
@@ -292,49 +425,102 @@ fn Sea.falls(mut s: Sea, c: Cell) {
     s.tally.fell += c.mass.to_u64()
 }
 
-/// A cell becomes two.
-fn Sea.divides(mut s: Sea, i: u64, mut r: std.rand.Rng) {
-    let (l, c) = (s.law, s.cells[i])
-    c.fuel -= (l.split * c.mass.to_f32()).to_u32()
-    for k in 0u64..4 { c.fed[k] *= 0.5; c.got[k] *= 0.5 }
-    let new = c
-    new.mass = c.mass / 2
-    new.worn = c.worn / 2
-    new.fuel = c.fuel / 2
-    c.mass -= new.mass
-    c.worn -= new.worn
-    c.fuel -= new.fuel
-    if r.unit_f32() < l.err {
-        new.genes = mistake(new.genes, l.harm, mut r)
-        while r.below(3) == 0 { new.genes = mistake(new.genes, l.harm, mut r) }
+/// Closes the gaps that the dead left. Their daughters are on their own, and their mothers can have others.
+fn Sea.closes(mut s: Sea) {
+    let (kept, to): (Vec<Cell>, Vec<u32>) = ([], [])
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.mass == 0 { to.push(0); if c.up > 0 && to[c.up.to_u64() - 1] > 0 { kept[to[c.up.to_u64() - 1].to_u64() - 1].buds &= 0xffffffff ^ (1u32 << c.slot) }; continue }
+        if c.up > 0 { c.up = to[c.up.to_u64() - 1] }
+        kept.push(c)
+        to.push(kept.len().to_u32())
     }
-    s.cells[i] = c
-    s.cells.push(new)
-    s.tally.born += 1
+    s.cells = kept
 }
 
-/// Genes with a mistake in them. Some of the budget goes from one part to another, or a wish or the size changes a little.
-pub fn mistake(genes: [u8; 13], harm: f32, mut r: std.rand.Rng) -> [u8; 13] {
-    let g = genes
-    let much = 1 + r.below(32).to_u32()
-    if r.below(3) == 0 {
-        let k = SIZE + r.below(GENES - SIZE)
+/// A cell becomes two. The new one stays joined if a place for such a daughter is free, and else begins a life of its own.
+fn Sea.divides(mut s: Sea, i: u64, mut r: std.rand.Rng) {
+    let (l, c) = (s.law, s.cells[i])
+    let (row, slot) = (c.page.to_u64() * PAGE, 99u32)
+    if l.join > 0.0 && c.page + 1 < PAGES.to_u32() { for k in 0..c.genes[row + MANY].to_u32() { if slot == 99 && c.buds >> k & 1 == 0 { slot = k } } }
+    let a = if i < s.root.len() { s.root[i].to_u64() } else { i }
+    if slot < 99 && a < s.all.len() { if s.all[a].cells >= CROWD { return }; s.all[a].cells += 1 }
+    c.fuel -= (l.split * c.mass.to_f32()).to_u32()
+    let new = c
+    new.buds = 0
+    let angle = if slot < 99 { c.angle(slot) } else { r.unit_f32() * 6.2831855 }
+    let (sin, cos) = angle.sin_cos()
+    new.hx = c.hx * cos - c.hy * sin
+    new.hy = c.hx * sin + c.hy * cos
+    new.mass = c.mass / 2
+    if slot < 99 {
+        new.page = c.page + 1
+        new.up = i.to_u32() + 1
+        new.slot = slot
+        c.buds |= 1u32 << slot
+        new.mass = std.num.min(new.mass, (new.size(s.worth) * UNIT).to_u32())
+    } else {
+        new.page = 0
+        new.up = 0
+        s.tally.born += 1
+        if r.unit_f32() < l.err {
+            new.genes = mistake(new.genes, l.harm, mut r)
+            while r.below(3) == 0 { new.genes = mistake(new.genes, l.harm, mut r) }
+        }
+    }
+    let part = new.mass.to_f32() / c.mass.to_f32()
+    new.worn = std.num.min((c.worn.to_f32() * part).to_u32(), new.mass)
+    new.fuel = (c.fuel.to_f32() * part).to_u32()
+    c.mass -= new.mass
+    c.worn = std.num.min(c.worn - new.worn, c.mass)
+    c.fuel -= new.fuel
+    let far = radius(c.mass) + radius(new.mass)
+    let (x, w) = (c.x + far * new.hx, s.wide.to_f32())
+    new.x = if x < 0.0 { x + w } else if x >= w { x - w } else { x }
+    new.y = (c.y + far * new.hy).clamp(0.0, s.deep.to_f32() - 0.01)
+    s.cells[i] = c
+    s.cells.push(new)
+}
+
+/// Where a daughter is, seen from where her mother faces: one to a side, two like left and right, and a third straight on.
+@inline
+fn Cell.angle(c: Cell, slot: u32) -> f32 {
+    let place = c.genes[c.page.to_u64() * PAGE + PLACE].to_f32() / 255.0 * 3.1415927
+    if slot == 0 { place } else if slot == 1 { 0.0 - place } else { 0.0 }
+}
+
+/// Genes with a mistake in them. On a page that is in use, some of the budget goes from one part to another, or the size, the number of
+/// daughters or their place changes. Or a wish changes a little.
+pub fn mistake(genes: [u8; 48], harm: f32, mut r: std.rand.Rng) -> [u8; 48] {
+    let (g, much, used) = (genes, 1 + r.below(48).to_u32(), 1u64)
+    while used < PAGES && g[(used - 1) * PAGE + MANY] > 0 { used += 1 }
+    let (row, what) = (r.below(used) * PAGE, r.below(12))
+    if what < 4 {
+        let k = if what == 0 { row + SIZE } else if what == 1 { row + PLACE } else { RISE + r.below(GENES - RISE) }
         g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()
         return g
     }
+    if what == 4 {
+        if r.below(2) == 0 { if g[row + MANY] > 0 { g[row + MANY] -= 1 }; return g }
+        if g[row + MANY] == 3 || row + PAGE == PAGES * PAGE { return g }
+        // The first daughter to stay begins with a page like that of her mother.
+        if g[row + MANY] == 0 { for k in 0..PAGE { g[row + PAGE + k] = g[row + k] } }
+        g[row + MANY] += 1
+        return g
+    }
     // The more is spent on a part, the more often it is hit.
-    let (at, from) = (r.below(255).to_u32(), 0u64)
+    let (at, from) = (r.below(255).to_u32(), row)
     while at >= g[from].to_u32() { at -= g[from].to_u32(); from += 1 }
-    let to = if r.unit_f32() < harm { BROKEN } else { r.below(PARTS - 1) }
+    let to = row + if r.unit_f32() < harm { BROKEN } else { r.below(PARTS - 1) }
     let n = std.num.min(much, g[from].to_u32()).to_u8()
     g[from] -= n
     g[to] += n
     g
 }
 
-/// How a cell with those genes wants to move: across and down, together at most 1. It is told where more others are.
+/// How a body that begins with that cell wants to move: across and down, together at most 1. It is told where more others are.
 fn Sea.wish(s: Sea, c: Cell) -> (f32, f32) {
-    let k = if c.fuel.to_f32() < 0.5 * c.full(s.law) { 0u64 } else { 2 }
+    let k = if c.fuel.to_f32() < 0.5 * c.full(s.law, s.worth) { 0u64 } else { 2 }
     let (rise, seek) = ((c.genes[RISE + k].to_f32() - 128.0) / 127.0, (c.genes[SEEK + k].to_f32() - 128.0) / 127.0)
     let g = s.box(c.x, c.y)
     let (x, y) = (g % s.wide, g / s.wide)
@@ -346,41 +532,66 @@ fn Sea.wish(s: Sea, c: Cell) -> (f32, f32) {
     (dx / far, dy / far)
 }
 
-/// Whether a cell can swim and does.
-pub fn Cell.swims(c: Cell) -> bool {
-    let far = 0u32
-    for k in RISE..GENES { far = std.num.max(far, std.num.max(c.genes[k].to_u32(), 128) - std.num.min(c.genes[k].to_u32(), 128)) }
-    c.genes[SWIM] >= 13 && far >= 25
-}
-
 /// The currents: two pairs of large eddies that wander along the sea. What crosses the side of a box is the difference between its
 /// two corners, so as much water comes into every box as goes out.
 fn Sea.eddies(mut s: Sea) {
     let along = [{ let at = 2.0 * x.to_f32() / s.wide.to_f32() + (s.tick % 20000).to_f32() * 0.00005; (6.2831855 * at).sin() } for x in 0..s.wide]
     let down = [(3.1415927 * y.to_f32() / s.deep.to_f32()).sin() for y in 0..s.deep + 1]
-    s.turns = [s.law.flow * along[n % s.wide] * down[n / s.wide] for n in 0..s.wide * (s.deep + 1)]
+    s.turns = Vec.with_capacity(s.wide * (s.deep + 1))
+    for y in 0..s.deep + 1 { for x in 0..s.wide { s.turns.push(s.law.flow * along[x] * down[y]) } }
 }
 
-/// Everybody drifts and swims.
+/// Everybody drifts and swims, and joints pull what is joined into its place.
 fn Sea.go(mut s: Sea, mut r: std.rand.Rng) {
     let (l, w, h) = (s.law, s.wide.to_f32(), s.deep.to_f32())
+    // Some died in this tick, and some were born.
+    s.roots()
     for i in 0..s.cells.len() {
         let c = s.cells[i]
+        let a = s.root[i].to_u64()
+        if a == i && s.all[a].thrust > 0.0 {
+            let (wx, wy) = s.wish(c)
+            s.all[a].dx = wx
+            s.all[a].dy = wy
+            // It turns to where it goes.
+            let (hx, hy) = (c.hx + 0.1 * wx, c.hy + 0.1 * wy)
+            let long = (hx * hx + hy * hy).sqrt().max(0.001)
+            c.hx = hx / long
+            c.hy = hy / long
+        }
+        let b = s.all[a]
+        let fast = l.pace * b.thrust / b.mass
+        let cost = l.effort * c.on(SWIM, s.worth) * c.mass.to_f32() * (b.dx * b.dx + b.dy * b.dy)
+        c.fuel -= std.num.min(cost.to_u32(), std.num.max(c.fuel, 1) - 1)
         let g = s.box(c.x, c.y)
         let (u, v) = (s.turns[g + s.wide] - s.turns[g], s.turns[g] - s.turns[g / s.wide * s.wide + (g + 1) % s.wide])
-        let (dx, dy) = (0.0f32, 0.0f32)
-        if c.genes[SWIM] > 0 {
-            let (wx, wy) = s.wish(c)
-            let cost = l.effort * c.on(SWIM) * c.mass.to_f32() * (wx * wx + wy * wy)
-            c.fuel -= std.num.min(cost.to_u32(), std.num.max(c.fuel, 1) - 1)
-            let fast = l.pace * c.on(SWIM) * c.fit()
-            dx = wx * fast
-            dy = wy * fast
+        c.x += u + b.dx * fast + 0.04 * (r.unit_f32() - 0.5)
+        c.y += v + b.dy * fast + 0.04 * (r.unit_f32() - 0.5)
+        s.cells[i] = c
+    }
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.up > 0 {
+            let j = c.up.to_u64() - 1
+            let p = s.cells[j]
+            let (sin, cos) = p.angle(c.slot).sin_cos()
+            c.hx = p.hx * cos - p.hy * sin
+            c.hy = p.hx * sin + p.hy * cos
+            let far = radius(c.mass) + radius(p.mass)
+            let (dx, dy, part) = (s.across(c.x, p.x + far * c.hx), p.y + far * c.hy - c.y, c.mass.to_f32() / (c.mass + p.mass).to_f32())
+            c.x += 0.6 * (1.0 - part) * dx
+            c.y += 0.6 * (1.0 - part) * dy
+            p.x -= 0.6 * part * dx
+            p.y -= 0.6 * part * dy
+            s.cells[j] = p
         }
-        c.x += u + dx + 0.2 * (r.unit_f32() - 0.5)
-        if c.x < 0.0 { c.x += w }
-        if c.x >= w { c.x -= w }
-        c.y = (c.y + v + dy + 0.2 * (r.unit_f32() - 0.5)).clamp(0.0, h - 0.01)
+        s.cells[i] = c
+    }
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        let x = c.x % w
+        c.x = if x < 0.0 { (x + w).min(w - 0.001) } else { x }
+        c.y = c.y.clamp(0.0, h - 0.01)
         s.cells[i] = c
     }
 }
@@ -389,8 +600,13 @@ fn Sea.go(mut s: Sea, mut r: std.rand.Rng) {
 fn Sea.stir(mut s: Sea) {
     let (l, w, h) = (s.law, s.wide, s.deep)
     // How much of what is in a box goes to the right and down in a tick, less than 0 if it comes from there.
-    let right = [{ let e = n / w * w + (n + 1) % w; s.turns[e + w] - s.turns[e] } for n in 0..w * h]
-    let down = [{ let e = n / w * w + (n + 1) % w; s.turns[n + w] - s.turns[e + w] } for n in 0..w * h]
+    let (right, down): (Vec<f32>, Vec<f32>) = (Vec.with_capacity(w * h), Vec.with_capacity(w * h))
+    for y in 0..h { for x in 0..w {
+        let (n, e) = (y * w + x, if x + 1 == w { y * w } else { y * w + x + 1 })
+        let low = s.turns[e + w]
+        right.push(low - s.turns[e])
+        down.push(s.turns[n + w] - low)
+    } }
     s.water = carried(s.water, right, down, w, l.spread, 0.0)
     s.smoke = carried(s.smoke, right, down, w, l.spread, 0.0)
     s.dead = carried(s.dead, right, down, w, 0.0, l.sink)
@@ -407,8 +623,8 @@ fn Sea.stir(mut s: Sea) {
 @inline(never)
 fn carried(old: [i32], right: [f32], down: [f32], w: u64, spread: f32, sink: f32) -> Vec<i32> requires right.len == old.len && down.len == old.len {
     let new = old.to_vec()
-    for g in 0..old.len {
-        let e = g / w * w + (g + 1) % w
+    for y in 0..old.len / w { for x in 0..w {
+        let (g, e) = (y * w + x, if x + 1 == w { y * w } else { y * w + x + 1 })
         let (here, there) = (old[g].to_f32(), old[e].to_f32())
         let n = (spread * (here - there) + if right[g] > 0.0 { here * right[g] } else { there * right[g] }).to_i32()
         new[g] -= n
@@ -419,6 +635,6 @@ fn carried(old: [i32], right: [f32], down: [f32], w: u64, spread: f32, sink: f32
             new[g] -= n
             new[g + w] += n
         }
-    }
+    } }
     new
 }

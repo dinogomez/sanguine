@@ -1,6 +1,6 @@
 /// origin SEED TICKS [NAME=NUMBER..] [FILE.csv] [FILE.ppm]: runs a sea from one cell. NAME is one of `Law`. The table has a line for
-/// each hundredth of the run, and the picture shows the end: a dot for each cell, red as far as it lives on the vents, green on light,
-/// yellow on the dead and violet on the living.
+/// each hundredth of the run, and the picture shows the end: bodies in the colours of what their cells
+/// can do.
 ///
 ///     origin 1 100000 story.csv end.ppm
 ///     origin 1 100000 flow=0 still.csv
@@ -16,7 +16,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         std.sys.Stdio.eprintln("use: origin SEED TICKS [NAME=NUMBER..] [FILE.csv] [FILE.ppm], with at least 100 ticks")
         return 2
     }
-    let (s, ticks, table) = (sea(args[0].parse_u64() ?? 0, 96, 48, law), args[1].parse_u64() ?? 0, head())
+    let (s, ticks, table) = (sea(args[0].parse_u64() ?? 0, 128, 64, law), args[1].parse_u64() ?? 0, head())
     for _ in 0..ticks {
         s.step()
         if s.tick % (ticks / 100) == 0 { table.push(s.line()) }
