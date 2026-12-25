@@ -35,7 +35,7 @@ test "material is never made or lost, energy never comes from nothing, and budge
         for n in 0u64..60 {
             let c = cell([(n % 7, 100), ((n + 1) % 7, 100), (SIZE, 120)], (n % 24).to_f32() + 0.5, (n / 3).to_f32() + 0.5, 1.0)
             all += c.mass.to_u64()
-            s.tally.taken += c.fuel.to_u64() + (c.mass.to_f32() * 0.6).to_u64() + 1
+            s.tally.taken += c.fuel.to_u64() + (c.mass.to_f32() * s.law.flesh).to_u64() + 1
             s.cells.push(c)
         }
         for _ in 0..1500 {

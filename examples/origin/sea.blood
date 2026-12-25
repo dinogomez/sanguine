@@ -38,31 +38,31 @@ pub const DEAD: u64 = 2
 pub const ALIVE: u64 = 3
 
 /// The numbers of this world, in material, energy, boxes and ticks. Each is set from outside by its name, to search for good ones and
-/// to take a rule away.
+/// to take a rule away. These came out best of some 150 that were tried on seas of seeds from 101 up.
 @derive(Copy)
 pub struct Law {
     /// How much material there is in a box, how much chemicals come out of a vent in a tick, and how much light falls on a box.
-    pub rich: f32 = 2.0, pub smoke: f32 = 3.0, pub sun: f32 = 0.6,
+    pub rich: f32 = 5.7, pub smoke: f32 = 10.7, pub sun: f32 = 0.68,
     /// What a cell of mass 1 takes in a tick if it spends everything on that: chemicals, light, the dead, and the living.
-    pub vent: f32 = 0.03, pub leaf: f32 = 0.03, pub rot: f32 = 0.03, pub bite: f32 = 0.1,
+    pub vent: f32 = 0.058, pub leaf: f32 = 0.044, pub rot: f32 = 0.24, pub bite: f32 = 0.019,
     /// How much material a cell of mass 1 soaks up in a tick, where the water is rich.
-    pub soak: f32 = 0.015,
+    pub soak: f32 = 0.0098,
     /// What it costs to be alive, for each unit of mass and for each cell.
-    pub leak: f32 = 0.002, pub each: f32 = 0.0003,
+    pub leak: f32 = 0.0012, pub each: f32 = 0.0003,
     /// What it costs to turn material into flesh, how much of that the flesh holds, and what it costs to divide.
-    pub build: f32 = 1.0, pub flesh: f32 = 0.6, pub split: f32 = 0.3,
+    pub build: f32 = 2.0, pub flesh: f32 = 1.7, pub split: f32 = 0.31,
     /// How much energy each unit of mass can hold with nothing spent on storing, and how much more with everything.
-    pub hold: f32 = 0.8, pub store: f32 = 4.0,
+    pub hold: f32 = 0.8, pub store: f32 = 6.9,
     /// How much of a cell wears out in a tick, how much it can repair if it spends everything on that, and what that costs.
-    pub wear: f32 = 0.002, pub mend: f32 = 0.02, pub toil: f32 = 0.5,
+    pub wear: f32 = 0.0031, pub mend: f32 = 0.023, pub toil: f32 = 0.5,
     /// How hard a cell that spends nothing on it is to digest, beside one that spends everything.
     pub skin: f32 = 0.1,
     /// How fast it swims if it spends everything on that, and what that costs.
-    pub pace: f32 = 0.3, pub effort: f32 = 0.01,
+    pub pace: f32 = 0.5, pub effort: f32 = 0.013,
     /// How often a copy goes wrong, and how often that breaks something.
     pub err: f32 = 0.1, pub harm: f32 = 0.5,
     /// How fast the dead sink and dissolve, how strong the currents are, and how fast what is in the water spreads.
-    pub sink: f32 = 0.05, pub melt: f32 = 0.0005, pub flow: f32 = 0.5, pub spread: f32 = 0.02,
+    pub sink: f32 = 0.062, pub melt: f32 = 0.00046, pub flow: f32 = 0.33, pub spread: f32 = 0.033,
 }
 
 @derive(Copy)
