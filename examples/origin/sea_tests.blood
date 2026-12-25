@@ -335,3 +335,21 @@ test "one kind of body stays one kind while it grows and when it is torn, and wh
     s.cells = [a, b]
     assert kinds(s.bodies()).len() == 1 && kinds(s.bodies())[0].food() == BROKEN
 }
+
+test "a store is not lost to a daughter that cannot hold it" {
+    let l = dark()
+    l.soak = 0.0
+    let left: Vec<u32> = []
+    for joined in [false, true] {
+        let s = still(l)
+        for (k, x) in [(STORE, 6.5f32), (GUARD, 7.1)] {
+            let c = cell([(k, 200)], x, 6.5, 1.0)
+            c.fuel = c.full(l, s.worth).to_u32()
+            s.cells.push(c)
+        }
+        if joined { s.cells[0].buds = 1; s.cells[1].up = 1; s.cells[1].page = 1 }
+        for _ in 0..50 { s.step() }
+        left.push(s.cells[0].fuel + s.cells[1].fuel)
+    }
+    assert left[0] > 50000 && 100 * left[1] > 97 * left[0]
+}

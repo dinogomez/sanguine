@@ -66,4 +66,5 @@ The last point makes sign 5 weak, and mistakes alone could make bodies that are 
 
 6. **Bodies pay.** Where daughters can stay joined but gain nothing by it, with nothing shared and each cell as easy to swallow as if it
    were alone, less of what lives is in bodies of three cells or more, in nine seas of twelve. Sharing and being hard to swallow are
-   also taken away one at a time, and so is biting, to see which of them it was. Those three are reported, whatever they show.
+   also taken away one at a time, and so is biting, to see which of them it was. Those three are reported, whatever they show. In
+   seas where daughters cannot stay, it is also reported how many would have genes for bodies by chance alone.

@@ -490,7 +490,7 @@ fn Cell.angle(c: Cell, slot: u32) -> f32 {
 /// daughters or their place changes. Or a wish changes a little.
 pub fn mistake(genes: [u8; 48], harm: f32, mut r: std.rand.Rng) -> [u8; 48] {
     let (g, much, page, what) = (genes, 1 + r.below(48).to_u32(), r.below(PAGES), r.below(12))
-    for k in 0..page { if g[k * PAGE + MANY] == 0 { return g } }
+    if what != 2 && what != 3 { for k in 0..page { if g[k * PAGE + MANY] == 0 { return g } } }
     let row = page * PAGE
     if what < 4 {
         let k = if what == 0 { row + SIZE } else if what == 1 { row + PLACE } else { RISE + r.below(GENES - RISE) }
