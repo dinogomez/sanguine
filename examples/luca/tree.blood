@@ -61,7 +61,7 @@ fn Sea.census(mut s: Sea) {
     if s.tick % EVERY == 0 { let m = s.moment(); s.story.push(m) }
 }
 
-/// How many bodies of that branch have a cell with that job, which is not leaf. It is a bit in how they live.
+/// How many bodies of that branch have a cell with that job, which is not leaf, or, for JOBS, can sleep. It is a bit in how they live.
 @inline
 fn Branch.has(b: Branch, job: u32) -> u32 { if b.way >> (job + 1) & 1 > 0 { b.now } else { 0 } }
 

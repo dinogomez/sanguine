@@ -9,7 +9,7 @@ const VERSION: u64 = 2
 priv const LARGEST: u32 = 4096
 priv const RICHEST: u64 = 100000
 priv const HEAVIEST: u32 = 400000
-priv const PILE: u32 = 100
+priv const PILE: u32 = 400
 priv const LIMBS: u32 = 1000
 priv const HIGH: u64 = 1u64 << 62
 

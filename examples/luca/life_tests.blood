@@ -857,7 +857,7 @@ test "the dead sink and clump, and a mouth eats them only while they are fresh, 
     }
 }
 
-test "a sucker holds on to a stranger however large, drinks, and lets go when one of them dies or sleeps" {
+test "a sucker holds on to a stranger however large, drinks, and lets go when one of them dies or it sleeps" {
     for n in 0u64..6 {
         let s = empty(0.0)
         let host = barren(like([(SIZE, 255), (SCENT, if n == 5 { 0 } else { 99 })]))

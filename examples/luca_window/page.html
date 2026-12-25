@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Luca first cell</title>
-<meta name="claude:search" content="A flat sea that begins with one living cell, simulated in the page. It divides, copies go wrong, and over time hunters, eaters of the dead, suckers that hold on to others, sleepers that wait for the day, life at vents and defended plants come of it. A table sets each need beside the abilities that answer it, and needs can be switched off to see who can do without.">
+<meta name="claude:search" content="A flat sea that begins with one living cell, simulated in the page. It divides, copies go wrong, and over time hunters, eaters of the dead, suckers that hold on to others, sleepers that wait for the day, life at vents and defended plants come of it. A table lists each need with the abilities that answer it, and needs can be switched off to see who can do without.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: dark; --ink: #eceae4; --soft: #a3a5ad; --line: #ffffff24 }
@@ -80,11 +80,11 @@ form button { border-radius: 8px 0 0 8px }
 <header><h1>Luca</h1><p id="age">Opening the sea</p><p class="small" id="none" role="status"></p>
   <section id="one" hidden><h2 id="name"></h2><div class="icons" id="parts"></div><p class="small gap" id="life"></p><p class="small gap" id="mind"></p></section></header>
 <aside id="panel" aria-label="About this sea">
-  <canvas class="chart" id="map" role="img" aria-label="The whole sea, with a frame around what is in view. Click to go there."></canvas>
+  <canvas class="chart" id="map" role="img" aria-label="The whole sea, with a frame around what is in view. The arrow keys move it while the sea has the focus."></canvas>
   <section><h2>Needs, and what answers them</h2><div id="needs"></div>
-    <p class="small gap">How many bodies have each answer, how that went over time, and since which tick (in thousands) at least one body in a hundred has it: <i>new</i> if only just, <i>lost</i> if no longer. Of sleepers it counts who is asleep right now. Click one to see who they are. Switch a need off at the beginning of a sea, and its answer hardly comes about. In an old sea it stays in the genes for long.</p><p class="small gap" id="deaths"></p></section>
+    <p class="small gap">How many bodies have the genes for each answer, grown yet or not, how that went over time, and since which tick (in thousands) that is at least one body in a hundred: <i>new</i> if only just, <i>lost</i> if no longer. Of sleepers it counts who is asleep right now. Click one to see who they are. Switch a need off at the beginning of a sea, and its answer stays rare. In an old sea it stays in the genes for long.</p><p class="small gap" id="deaths"></p></section>
   <section><h2>Who comes from whom</h2><div id="rows"><canvas class="chart" id="tree" role="img"></canvas></div>
-    <p class="small gap">Each line is a branch: all bodies built alike that come from one mistake in a copy. It is thicker the more there were, and ends where the last one died. Click one that lives to visit it.</p></section>
+    <p class="small gap">Each line is a branch: all bodies with the same abilities that come from one copy that went wrong. Where it has the name of the one it comes from, only one of them can sleep, or has several leaves. It is thicker the more there were, and ends where the last one died. Click one that lives to visit it.</p></section>
   <section><h2>The rules</h2>
     <ul class="small gap">
       <li>The sea begins with one leaf cell. Nothing is ever put in or taken out: all that lives is made of what was in the water.</li>
@@ -95,11 +95,11 @@ form button { border-radius: 8px 0 0 8px }
       <li>The dead sink and clump, and dissolve only slowly unless somebody eats them. Mouths take them only while they are fresh. What has turned brown is food for moulds alone.</li>
       <li>A sucker holds on to a stranger of any size and drinks from it.</li>
       <li>Spikes wound strange mouths and suckers that come close. Shell makes a body hard to bite. Tails push. Eyes see far, where it is light.</li>
-      <li>It is dark down there, but plumes live on the smoke of three vents.</li>
-      <li>Who starves can fall asleep, if its genes say so. That costs a fifth of its matter, and then nothing until there is food again. Mouths never sleep.</li>
+      <li>The deeper, the darker. At the bottom plumes live on the smoke of three vents.</li>
+      <li>Who starves can fall asleep, if its genes say so. It lets go of whatever is joined to it and pays a fifth of its matter, and then nothing until there is food again. Mouths never sleep.</li>
       <li>One cell in 4,000 dies each tick just so. The water turns in slow eddies, and carries everybody along.</li>
     </ul>
-    <p class="small gap">What a cell can be, and these rules, are given. Who has what, who eats whom, which bodies there are and what they go for is not: mistakes make it, and what is of use stays.</p></section>
+    <p class="small gap">What a cell can be, and these rules, are given, and so is that who gets a mouth, a mould or a sucker first of all wants food. Who has what, who eats whom, which bodies there are and what they come to want is not: mistakes make it, and what is of use stays.</p></section>
 </aside>
 <div id="keys">
   <div class="group" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="normal">Normal</button><button id="fast">Fast</button><button id="full">Fastest</button></div>
@@ -107,7 +107,7 @@ form button { border-radius: 8px 0 0 8px }
   <select id="old" aria-label="Go to another age or another sea"><option value="" disabled selected>Go to an age</option></select>
   <form id="again"><button disabled>New sea</button><input id="seed" inputmode="numeric" maxlength="9" placeholder="seed" aria-label="Seed of the new sea"></form>
 </div>
-<div id="sorry" hidden></div>
+<div id="sorry" role="alert" hidden></div>
 <script id="wasm" type="text/plain">
 @WASM@
 </script>
@@ -117,7 +117,7 @@ const HEAD = 13, CELL = 8, BRANCH = 8, MOMENT = 14, ONE = 19, REGION = 4
 // What else the fourth number of a cell says. MINE is the page's own.
 const GONE = 16, MINE = 32, ASLEEP = 64
 // The seed of the sea that the page begins with, and the width of the panel.
-const SEED = 58, PANEL = 350
+const SEED = 5, PANEL = 350
 
 // The sea runs in here, away from the page, so that neither has to wait for the other.
 function work(ONE) {
@@ -227,7 +227,7 @@ Cell cell(int i) {
   o.at = near(p); o.job = int(a.w & 15u); o.dead = (a.w & 16u) > 0u; o.mine = (a.w & 32u) > 0u; o.asleep = (a.w & 64u) > 0u; o.holds = (a.w & 128u) > 0u;
   o.fed = float(a.w >> 8 & 255u) / 255.; o.hurt = float(a.w >> 16 & 255u) / 255.; o.push = float(a.w >> 24) / 255.;
   o.age = float(b.x & 65535u); o.up = int(b.y); o.by = int(b.z); int branch = int(b.x >> 16);
-  // From near a cell has the colour of what it does, and from afar that of what its whole body lives on.
+  // From near a cell has the colour of what it does, and from afar that of what its branch lives on.
   o.colour = mix(colours[o.job], texelFetch(families, ivec2(branch & 1023, branch >> 10), 0).rgb, o.dead ? 0. : afar) * (.8 + .28 * texture(wet, p / size).g);
   if (o.dead) o.colour = mix(mix(o.colour, colours[9], .5), colours[9], min(1., o.age / 200.));
   else o.colour = mix(o.colour, vec3(1., .96, .9), min(.75, o.hurt * 5.));
@@ -519,6 +519,8 @@ function follow(cell, like) {
   one = { cell, id: now.cells[cell * CELL + 7], like }; aim.auto = false
   hold(); table(tables[0], now.cells)
   aim.zoom = Math.max(near, Math.min(34, Math.min(...free()) / (one.far * 2 + 26)))
+  // It may have died by the time the sea is asked, and then nobody else says what it was.
+  $('name').textContent = called(wayOf(cell), now.on[branchOf(cell)]); $('parts').replaceChildren()
   tell({ follow: [cell, one.id] })
 }
 function leave() { if (one && now) { for (let i = 0; i < now.n; i++) now.cells[i * CELL + 3] &= ~MINE; one = null; $('one').hidden = true; tell({ follow: null }) } }
@@ -559,6 +561,8 @@ function offer() {
   $('old').append(el('option', { value: 'first', textContent: 'The first cell' }))
   ;[...arks].forEach(({ title }, k) => $('old').append(el('option', { value: k, textContent: title.replace(/-/g, ' ').replace(/\d{4,}/g, number).replace(/^./, c => c.toUpperCase()) })))
 }
+// In a closed list an arrow key chooses at once, and would end the sea. Here it opens the list.
+$('old').onkeydown = e => { if (/^(Arrow|Page|Home|End)/.test(e.key) && !e.altKey && e.target.showPicker) { e.preventDefault(); e.target.showPicker() } }
 $('old').onchange = async ({ target }) => {
   // It goes back to saying what it is for, so that one can go to the same age twice.
   const n = ++picks, to = target.value; target.value = ''
@@ -598,12 +602,13 @@ const eater = w => has(w, MOUTH) || has(w, MOULD) || has(w, SUCKER)
 const asleep = (_, i) => now.cells[i * CELL + 3] & ASLEEP
 const NEEDS = [
   ['The water runs empty', 0, '', [['Mouths', MOUTH, 4, w => has(w, MOUTH)], ['Hunters', TAIL, 5, w => has(w, MOUTH) && has(w, TAIL)]]],
-  ['Mouths bite', 0, '', [['Leaf chains', LEAF, 2, w => !eater(w) && (w & 3) > 1], ['Spikes', SPIKE, 9, w => has(w, SPIKE)], ['Shells', SHELL, 10, w => has(w, SHELL)]]],
+  ['Mouths bite', 0, '', [['Spikes', SPIKE, 9, w => has(w, SPIKE)], ['Shells', SHELL, 10, w => has(w, SHELL)]]],
   ['Many are too large to bite', 0, '', [['Suckers', SUCKER, 7, w => has(w, SUCKER)]]],
   ['The dead dissolve slowly', 1, 'remains', [['Moulds', MOULD, 6, w => has(w, MOULD)]]],
-  ['Night comes', 2, 'the night', [['Sleepers', SLEEP, 13, asleep], ['Swimmers', TAIL, 3, w => !eater(w) && has(w, TAIL)]]],
+  ['Night comes', 2, 'the night', [['Sleepers', SLEEP, 13, asleep]]],
   ['Vents smoke in the dark', 4, 'the smoke', [['Plumes', PLUME, 8, w => has(w, PLUME)]]],
   ['Food is out of sight', 0, '', [['Eyes', EYE, 11, w => has(w, EYE)]]],
+  ['No need that is known', 0, '', [['Leaf chains', LEAF, 2, w => !eater(w) && (w & 3) > 1], ['Swimmers', TAIL, 3, w => !eater(w) && has(w, TAIL)]]],
 ].map(([need, lack, gone, answers]) => {
   const head = el('div', { className: 'need' }, need); $('needs').append(head)
   if (lack) { const b = el('button', { className: 'lack', type: 'button' }); b.setAttribute('role', 'switch'); b.ariaLabel = need; b.onclick = () => { if (now) { lacks ^= lack; b.ariaChecked = !(lacks & lack); tell({ lacks }); said(lacks & lack ? `Gone from now on: ${gone}.` : `Back again: ${gone}.`); drawn = -1e9 } }; head.append(b); head.lack = [b, lack] }
@@ -702,7 +707,7 @@ function wishes(want) {
 function about(told) {
   if (!one || told?.[0] != one.cell || told[1] != one.id) return
   $('one').hidden = false
-  if (told.length == 2) { const v = now.cells[one.cell * CELL + 3], known = now.cells[one.cell * CELL + 7] == one.id; one.cell = -1; one.at = one.like = null; drawn = -1e9; $('life').textContent = known && v >> 16 & 255 ? 'It was eaten.' : 'It has died.'; $('mind').textContent = ''; return }
+  if (told.length == 2) { const v = now.cells[one.cell * CELL + 3], known = now.cells[one.cell * CELL + 7] == one.id; one.cell = -1; one.at = one.like = null; drawn = -1e9; $('life').textContent = known && v >> 16 & 255 ? 'It was eaten, stung to death or drunk empty.' : 'It has died.'; $('mind').textContent = ''; return }
   const [, , , age, cells, mass, kids, ate, at, ...want] = told, b = bodies().get(one.cell), way = now.tree[at * BRANCH + 2]
   const lacks = b ? JOBS.map(([name], k) => k && has(way, k) && !b.jobs[k] ? (k == EYE ? 'an ' : 'a ') + name.toLowerCase() : '').filter(Boolean) : []
   $('name').textContent = called(way, now.on[at])

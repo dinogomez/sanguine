@@ -11,11 +11,12 @@
 ///  5. A mouth eats what is in front of it: strangers, the better the smaller their whole body is beside the mouth, and who died
 ///     not long ago. Of two mouths that could bite each other only the larger does.
 ///  6. A mould eats the dead and nobody else, and what has lain there for a while is food for moulds alone.
-///  7. A sucker holds on to a stranger that it touches, however large, and drinks from it for as long as both live.
-///  8. A spike wounds every strange mouth and sucker that comes near, and whoever is hurt cannot bite. The more of a body is shell,
-///     the harder it is to bite, to wound and to drink from.
+///  7. A sucker holds on to a stranger that it touches, however large, and drinks from it for as long as both live
+///     and the sucker is awake.
+///  8. A spike wounds every strange mouth and sucker that comes near, and a mouth that is hurt cannot bite. The more of a body is
+///     shell, the harder it is to bite, to wound and to drink from.
 ///  9. The water turns in slow eddies, and carries everybody along. A mouth, a mould or a sucker that begins a body creeps, and
-///     tails push hard. A body turns to where the genes say: to or away from matter, food, kin, whoever could eat it, and the
+///     tails push hard. Such a body turns to where the genes say: to or away from matter, food, kin, whoever could eat it, and the
 ///     brightness that it likes. They say it twice, for when it starves and for when it is full. Eyes see far where there is light.
 ///     Who keeps still is noticed only from half as far.
 /// 10. The first cell of a body falls asleep when it has lost half of its matter, if it is one that feeds and the genes let it.
@@ -40,8 +41,8 @@ priv const HALF: f32 = 0.1
 /// needs for its job, in the order of the jobs: a tail when it pushes as hard as it can, and a mould half as much.
 priv const UPKEEP: f32 = 0.002
 priv const COST: [f32; 9] = [0.0, 0.3, 0.1, 0.0, 0.0, 0.3, -0.5, 0.3, 0.0]
-/// How much a mouth or a mould of mass 1 takes in a tick, how much of the living is of use to a mouth, and how heavy a body it eats
-/// half as well as a small one, in times its own weight.
+/// How much a mouth or a mould of mass 1 takes in a tick, how much of that is of use to a mouth, and how heavy a body it eats half
+/// as well as a small one, in times its own weight.
 priv const BITE: f32 = 0.04
 priv const USE: f32 = 0.9
 priv const GAPE: f32 = 6.0
@@ -170,7 +171,7 @@ pub struct Spot {
 @derive(Copy, sanguine.Component)
 pub struct Push { pub x: f32 = 0.0, pub y: f32 = 0.0 }
 
-/// Two that are close, the first of which can bite or sting.
+/// Two that are close, the first of which can bite, sting or hold on to the second, or take it in, if both are dead.
 @derive(Copy, sanguine.Component)
 pub struct Pair { pub a: u32 = 0, pub b: u32 = 0 }
 
@@ -516,7 +517,8 @@ fn crowd(near: [Spot], bins: [u32], genes: [u8], mut pushes: [Push], mut pairs: 
     }
 }
 
-/// The first bites or stings the second if it can. That is so far off, in that direction.
+/// The first bites, stings or holds on to the second if it can, and of two dead the larger takes in the smaller. The second is so
+/// far off, in that direction.
 @inline(never)
 fn Sea.eats(mut s: Sea, p: Spot, q: Spot, dx: f32, dy: f32, d: f32) {
     let (i, j) = (p.i.to_u64(), q.i.to_u64())
@@ -575,6 +577,7 @@ fn Sea.feel(mut s: Sea, sun: [f32]) {
         let job = s.job(c)
         if c.up > 0 && job != TAIL && job != EYE { continue }
         let body = s.all[s.root[i].to_u64()]
+        // Who can no longer move goes on facing where it last wanted to go.
         if !body.swims && !c.asleep { continue }
         // Eyes need light. Whoever sleeps and lives on what is in the water waits for that alone.
         let bright = s.light(c.y) * sun[s.region(c.x, 0.0)]
@@ -797,12 +800,13 @@ fn Sea.buds(mut s: Sea, i: u64, mut r: std.rand.Rng) {
     let at = s.cells.len()
     if s.free.len() > 0 { at = (s.free.pop() ?? 0).to_u64(); s.cells[at] = new } else { s.cells.push(new); s.root.push(0); s.all.push(All {}) }
     s.root[at] = if joined { s.root[i] } else { at.to_u32() }
-    // It may bud and swim in this very tick, so it has to be known what its body weighs.
+    // It may bud in this very tick, and then `go` divides by what its body weighs.
     if !joined { s.all[at] = All { mass: n.to_f32() / UNIT, cells: 1 } }
 }
 
-/// The water turns in two rows of slow eddies that wander along the sea, some one way and some the other. This is what one side has
-/// to say about them, region by region: sine and cosine of both rows, which have so many waves in all and begin there.
+/// The water turns in slow eddies that wander along the sea: four large ones, from the surface to the bottom, go one way, and two
+/// rows of six smaller ones go the other way through them. This is what one side has to say about them, region by region: sine and
+/// cosine of both patterns, which have so many waves in all and begin there.
 fn waves(regions: u32, first: f32, second: f32, start: f32) -> Vec<[f32; 4]> {
     [{ let at = (n.to_f32() + 0.5) / regions.to_f32(); let ((a, b), (c, d)) = ((6.2831855 * (first * at + start)).sin_cos(), (6.2831855 * (second * at - start)).sin_cos()); [a, b, c, d] } for n in 0..regions]
 }
