@@ -9,7 +9,11 @@ pub const TAIL: u32 = 2
 pub const SPIKE: u32 = 3
 pub const SHELL: u32 = 4
 pub const EYE: u32 = 5
-pub const JOBS: u64 = 6
+/// Eats the dead, holds on to strangers and drinks from them, lives on smoke as a leaf does on light.
+pub const MOULD: u32 = 6
+pub const SUCKER: u32 = 7
+pub const PLUME: u32 = 8
+pub const JOBS: u64 = 9
 
 /// How many kinds of cell a genome has room for. The first is the one that every life starts as.
 pub const KINDS: u64 = 8
@@ -30,19 +34,23 @@ pub const SETS: u64 = 2
 pub const CHAIN: u64 = 11
 pub const ROW: u64 = 12
 
-/// What it goes for (above 128) or shuns (below), and how much: water with much in it, light, what it can eat, who can eat
-/// it, and its own kin.
+/// What it goes for (above 128) or shuns (below), and how much: water with much in it, what it can eat, who can eat it, and its
+/// own kin. Then how bright it likes to have it, and how hard it swims when there is nothing it wants. All of this twice:
+/// for when it is starving and for when it is full, and in between it is in between.
 pub const WANT: u64 = 96
 pub const RICH: u64 = 0
-pub const BRIGHT: u64 = 1
-pub const FOOD: u64 = 2
-pub const THREAT: u64 = 3
-pub const KIN: u64 = 4
-pub const WANTS: u64 = 5
+pub const FOOD: u64 = 1
+pub const THREAT: u64 = 2
+pub const KIN: u64 = 3
+pub const LIGHT: u64 = 4
+pub const ROAM: u64 = 5
+pub const WANTS: u64 = 6
 /// Its scent, which goes round in a circle, and how different somebody has to smell to be food.
-pub const SCENT: u64 = 101
-pub const TASTE: u64 = 102
-pub const GENES: u64 = 103
+pub const SCENT: u64 = 108
+pub const TASTE: u64 = 109
+/// Whether it falls asleep when it starves (128 and more).
+pub const SLEEP: u64 = 110
+pub const GENES: u64 = 111
 
 /// Buds that stay joined: how many, of which kind, and at what angle from ahead.
 @derive(Copy, sanguine.Component)
@@ -90,9 +98,9 @@ pub fn which(v: u8) -> u64 { v.to_u64() * KINDS / 256 }
 @inline
 pub fn many(v: u8) -> u32 { v.to_u32() * 6 / 256 }
 
-/// The one that all others come from: a green cell that parts in two halves, and wants nothing.
-pub fn first() -> [u8; 103] {
-    let g = [0u8; 103]
+/// The one that all others come from: a green cell that parts in two halves, and wants nothing but to have it fairly bright.
+pub fn first() -> [u8; 111] {
+    let g = [0u8; 111]
     for k in 0..KINDS {
         let row = k * ROW
         g[row + SIZE] = 60
@@ -100,20 +108,20 @@ pub fn first() -> [u8; 103] {
         g[row + REACH] = 128
         g[row + FERTILE] = 255
     }
-    for k in 0..WANTS { g[WANT + k] = 128 }
+    for k in 0..2 * WANTS { g[WANT + k] = if k % WANTS == ROAM { 0 } else { 128 } }
     g
 }
 
 /// How many cells of each job a body with these genes has when it is grown up, 200 at most of each.
-pub fn plan(g: [u8]) -> [u32; 6] requires g.len == GENES {
+pub fn plan(g: [u8]) -> [u32; 9] requires g.len == GENES {
     // What grows out of a cell of each kind, from the last to the first: kinds bud only themselves and later ones.
-    let grown = [[0u32; 6]; 8]
+    let grown = [[0u32; 9]; 8]
     for back in 0..KINDS {
         let k = KINDS - 1 - back
         let row = Kind.of(g[k * ROW..(k + 1) * ROW], 1.0)
-        let end = [0u32; 6]
+        let end = [0u32; 9]
         for run in 0..row.chain + 1 {
-            let all = [0u32; 6]
+            let all = [0u32; 9]
             all[row.job.to_u64()] = 1
             for s in 0..SETS {
                 let set = if s == 0 { row.one } else { row.two }
@@ -128,9 +136,11 @@ pub fn plan(g: [u8]) -> [u32; 6] requires g.len == GENES {
     grown[0]
 }
 
-/// How somebody with such a body lives: no leaf, one or several (0 to 2), and a bit for each other thing that it has.
-pub fn way(plan: [u32; 6]) -> u32 {
-    let w = std.num.min(plan[LEAF.to_u64()], 2)
+/// How somebody with these genes lives: no leaf, one or several (0 to 2), a bit for each other thing that it has, and one if it
+/// can sleep.
+pub fn way(g: [u8]) -> u32 requires g.len == GENES {
+    let plan = plan(g)
+    let w = std.num.min(plan[LEAF.to_u64()], 2) | (g[SLEEP].to_u32() >> 7) << 10
     for j in 1..JOBS { if plan[j] > 0 { w |= 2u32 << j.to_u32() } }
     w
 }
@@ -158,6 +168,12 @@ fn byte(mut r: std.rand.Rng) -> u8 { (r.next() >> 56).to_u8() }
 fn nudge(v: u8, mut r: std.rand.Rng) -> u8 {
     if r.below(12) == 0 { return byte(mut r) }
     (v.to_f32() + r.normal_f32() * 24.0 + 0.5).clamp(0.0, 255.0).to_u8()
+}
+
+/// Sets a want: for who is starving (when = 1), for who is full (2), or for both.
+fn want(mut g: [u8], n: u64, v: u8, when: u64) requires g.len == GENES {
+    if when != 2 { g[WANT + n] = v }
+    if when != 1 { g[WANT + WANTS + n] = v }
 }
 
 /// One mistake in genes that were just copied.
@@ -194,9 +210,9 @@ pub fn mistake(mut g: [u8], mut r: std.rand.Rng) requires g.len == GENES {
         new = k
     } else if what < 11 {
         // It goes for something, or shuns it, as never before.
-        g[WANT + r.below(WANTS)] = byte(mut r)
+        want(mut g, r.below(WANTS), byte(mut r), r.below(4))
     } else if what == 11 {
-        g[TASTE] = nudge(g[TASTE], mut r)
+        if r.below(2) == 0 { g[TASTE] = nudge(g[TASTE], mut r) } else { g[SLEEP] = byte(mut r) }
     } else if what == 12 {
         // All of it gets larger or smaller.
         g[SIZE] = (g[SIZE].to_f32() + r.normal_f32() * 60.0 + 0.5).clamp(0.0, 255.0).to_u8()
@@ -208,7 +224,8 @@ pub fn mistake(mut g: [u8], mut r: std.rand.Rng) requires g.len == GENES {
     }
     // Who can do something new gets some want to use it on, or it would never find out what it is for.
     if new < KINDS {
-        if g[new * ROW + JOB] == being(MOUTH) { g[WANT + FOOD] = 128 + byte(mut r) / 2 } else { g[WANT + r.below(WANTS)] = byte(mut r) }
+        let j = job(g[new * ROW + JOB])
+        if j == MOUTH || j == MOULD || j == SUCKER { want(mut g, FOOD, 128 + byte(mut r) / 2, 0); want(mut g, ROAM, byte(mut r), 0) } else { want(mut g, r.below(WANTS), byte(mut r), 0) }
     }
     // Whoever differs smells a little different: the longer ago two had the same parent, the stranger they are.
     g[SCENT] = g[SCENT].wrapping_add((1 + r.below(3)).to_u8()).wrapping_sub(if r.below(2) == 0 { 4 } else { 0 })

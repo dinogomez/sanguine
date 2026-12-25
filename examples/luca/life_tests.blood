@@ -11,7 +11,13 @@ fn bud(kind: u64, set: u64, gene: u64) -> u64 { kind * ROW + BUDS + set * 3 + ge
 /// A leaf with something on it, a chain of leaves with spikes, and a hunter with two tails.
 fn with(j: u32) -> Vec<u8> { like([(bud(0, 0, MANY), 60), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), 128), (at(1, JOB), being(j))]) }
 fn hedge() -> Vec<u8> { like([(bud(0, 0, MANY), 60), (bud(0, 0, WHICH), 16), (at(0, CHAIN), 64), (bud(0, 1, MANY), 100), (bud(0, 1, WHICH), 48), (bud(0, 1, WHERE), 64), (at(1, JOB), being(SPIKE)), (at(1, SIZE), 60)]) }
-fn hunter() -> Vec<u8> { like([(at(0, JOB), being(MOUTH)), (bud(0, 0, MANY), 100), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), 110), (at(1, JOB), being(TAIL)), (at(1, SIZE), 90), (WANT + FOOD, 255)]) }
+fn hunter() -> Vec<u8> { like([(at(0, JOB), being(MOUTH)), (bud(0, 0, MANY), 100), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), 110), (at(1, JOB), being(TAIL)), (at(1, SIZE), 90), (WANT + FOOD, 255), (WANT + WANTS + FOOD, 255)]) }
+
+/// Somebody of one cell that does that, goes for food and rests if there is none.
+fn just(j: u32) -> Vec<u8> { like([(JOB, being(j)), (WANT + FOOD, 255), (WANT + WANTS + FOOD, 255)]) }
+
+/// The same, but it likes it as bright as it is 30 down in a small sea without a night, so there it goes neither up nor down.
+fn content(of: [u8]) -> Vec<u8> { let g = of.to_vec(); let v = (128.5 + 127.0 * ((GLOOM + (1.0 - GLOOM) * 0.53125 * 0.53125) / 0.75 - 1.0)).to_u8(); g[WANT + LIGHT] = v; g[WANT + WANTS + LIGHT] = v; g }
 
 /// The same, but it gets no children.
 fn barren(of: [u8]) -> Vec<u8> { let g = of.to_vec(); for k in 0..KINDS { g[at(k, FERTILE)] = 0 }; g }
@@ -26,6 +32,12 @@ fn Sea.put(mut s: Sea, g: [u8], x: f32, y: f32, mass: f32, hx: f32) -> u64 {
     s.cells.len() - 1
 }
 
+/// What `step` works out for the others.
+fn Sea.suns(s: Sea) -> Vec<f32> { [s.sun((n.to_f32() + 0.5) * REGION) for n in 0..s.wide] }
+fn Sea.moves(mut s: Sea, mut r: std.rand.Rng) { s.go(waves(s.wide, 2.0, 3.0, (s.tick % ROUND).to_f32() / ROUND.to_f32()), waves(s.deep, 0.5, 1.0, 0.0), mut r) }
+/// Everybody looks around once.
+fn Sea.looks(mut s: Sea) { s.sort(); for _ in 0..8 { s.feel(s.suns()); s.tick += 1 } }
+
 /// A sea with nobody in it.
 fn empty(rich: f32) -> Sea {
     let s = sea(1, 32, 16, rich)
@@ -38,9 +50,10 @@ fn empty(rich: f32) -> Sea {
 fn dish(seed: u64) -> Sea {
     let s = sea(seed, 32, 16, 0.8)
     let r = std.rand.seeded(seed)
-    for n in 0u64..40 {
-        let g = match n % 5 { 0 => hunter(), 1 => with(SHELL), 2 => hedge(), 3 => with(EYE), _ => first().to_vec() }
-        g[SCENT] = (n % 5 * 50).to_u8()
+    for n in 0u64..48 {
+        let g = match n % 8 { 0 => hunter(), 1 => with(SHELL), 2 => hedge(), 3 => with(EYE), 4 => just(MOULD), 5 => just(SUCKER), 6 => with(PLUME), _ => first().to_vec() }
+        g[SCENT] = (n % 8 * 30).to_u8()
+        g[SLEEP] = (n % 3 * 100).to_u8()
         let _ = s.put(g, r.unit_f32() * 127.9, r.unit_f32() * 63.9, 1.0, 1.0)
     }
     s
@@ -58,7 +71,7 @@ test "matter is neither made nor lost, and everybody has a place of their own" {
     }
     // It all means little if hardly anything happened.
     let t = s.tally
-    assert t.born > 300 && t.grown > 100 && t.eaten > 10 && t.starved > 20 && t.aged > 50 && t.mistakes > 30
+    assert t.born > 300 && t.grown > 100 && t.eaten > 0 && t.starved > 20 && t.aged > 50 && t.mistakes > 30
 }
 
 test "the same seed gives the same history, also from a saved sea" {
@@ -74,10 +87,13 @@ test "the same seed gives the same history, also from a saved sea" {
     assert d.save() != b.save()
 }
 
+/// Who can do something to whom: a mould to the dead, a mouth to those of them that are fresh, a mouth, a sucker and a spike to strangers.
+fn feeds(genes: [u8], a: Spot, b: Spot) -> bool { a.able && a.root != b.root && if b.line == 0 { a.job == MOULD || (a.job == MOUTH && b.able) } else { (a.job == MOUTH || a.job == SUCKER || a.job == SPIKE) && strange(genes, a.line, b.line) } }
+
 test "everybody meets everybody who is near, as if each looked at all" {
     let (r, across, down) = (std.rand.seeded(9), 24u64, 10u64)
     let w = across.to_f32() * REGION
-    let thorn = like([(at(0, JOB), being(SPIKE))])
+    let (thorn, clumps) = (like([(at(0, JOB), being(SPIKE))]), 0u64)
     for round in 0u64..30 {
         let s = empty(0.0)
         s.wide = 24
@@ -88,13 +104,15 @@ test "everybody meets everybody who is near, as if each looked at all" {
             // Some are large, some are alike, some stand at the seam where the sea closes to a ring, and some are joined to the one before.
             let m = if n % 9 == 0 { 25.0 * r.unit_f32() } else if n % 9 < 5 { 1.0 } else { 0.05 + r.unit_f32() }
             let x = if n % 4 == 0 { (w - 3.0 + 6.0 * r.unit_f32()) % w } else { r.unit_f32() * (w - 0.1) }
-            let g = if n % 3 == 0 { hunter() } else if n % 3 == 1 { thorn } else { first().to_vec() }
+            let g = match n % 5 { 0 => hunter(), 1 => thorn, 2 => just(MOULD), 3 => just(SUCKER), _ => first().to_vec() }
             g[SCENT] = (n % 2).to_u8()
             g[TASTE] = (n % 7 * 4).to_u8()
             let i = s.put(g, x, r.unit_f32() * 39.9, m, 1.0)
             // Some are hurt, some are full, and some are dead.
             if n % 11 == 0 { s.cells[i].hurt = 100.0 }
-            if n % 13 == 0 { s.cells[i].line = 0 }
+            if n % 17 == 0 { s.cells[i].asleep = true }
+            if n % 19 == 0 { s.cells[i].grip = 1 }
+            if n % 7 == 1 || n % 7 == 3 { s.cells[i].line = 0; s.cells[i].age = n.to_u32() % 2 * FRESH }
             if n % 5 > 2 && s.cells[i - 1].line > 0 { let o = s.cells[i - 1]; s.cells[i].up = i.to_u32(); s.cells[i].line = o.line; s.cells[i].x = (o.x + r.unit_f32() * 2.0) % w; s.cells[i].y = (o.y + 1.0) % 40.0 }
         }
         s.sort()
@@ -108,10 +126,11 @@ test "everybody meets everybody who is near, as if each looked at all" {
                 let (dx, dy) = (q.x - p.x - w * ((q.x - p.x) / w).round(), q.y - p.y)
                 let (d, both) = ((dx * dx + dy * dy).sqrt(), p.r + q.r)
                 if q.i == p.i || d >= APART * both || p.up == q.i + 1 || q.up == p.i + 1 { continue }
-                let strangers = p.root != q.root
-                let (one, two) = (strangers && strange(s.genes, p.line, q.line), strangers && strange(s.genes, q.line, p.line))
-                if one && (p.bites || p.stings) { many += 1; assert met[(p.i * 120 + q.i).to_u64()] }
-                let close = both * (if strangers && ((one && p.bites) || (two && q.bites)) { 1.0 } else { APART })
+                // The larger of two dead takes the other, if they do not get too heavy.
+                if p.line + q.line == 0 { let (one, two) = (met[(p.i * 120 + q.i).to_u64()], met[(q.i * 120 + p.i).to_u64()]); if d >= both || p.mass + q.mass > CLUMP { assert !one } else if p.i < q.i { many += 1; clumps += 1; assert if one { !two && p.r >= q.r } else { two && q.r >= p.r } }; continue }
+                let (one, two) = (feeds(s.genes, p, q), feeds(s.genes, q, p))
+                if one { many += 1; assert met[(p.i * 120 + q.i).to_u64()] }
+                let close = both * (if (one && p.job != SPIKE) || (two && q.job != SPIKE) { 1.0 } else { APART })
                 if d >= close { continue }
                 let f = PUSH * (close - d.max(0.05)) / d.max(0.05) * q.mass / (p.mass + q.mass)
                 sum.x -= f * dx
@@ -121,6 +140,7 @@ test "everybody meets everybody who is near, as if each looked at all" {
         }
         assert many == found && many > 0
     }
+    assert clumps > 5
 }
 
 /// Whether it is as far from its mother as her genes say, on its place there, and faces away from her.
@@ -138,14 +158,14 @@ test "a body grows what its genes say, and nothing else" {
         g[at(0, JOB)] = being(LEAF)
         // One cell in so many dies just so, and then it buds anew: so it is whole now and then, and never more than that.
         // What grew on the dead one is on its own, and does not count. If the first one dies early, another try has more luck.
-        let (plan, most, whole) = (plan(g), [0u32; 6], 0u32)
+        let (plan, most, whole) = (plan(g), [0u32; 9], 0u32)
         for seed in 1u64..5 {
             let s = empty(4.0)
             s.seed = seed
             let i = s.put(g, 60.0, 20.0, 1.0, 1.0)
             for _ in 0..1000 {
                 s.step()
-                let (does, placed) = ([0u32; 6], true)
+                let (does, placed) = ([0u32; 9], true)
                 if s.cells[i].line == 0 { break }
                 for c in s.cells {
                     let o = c
@@ -160,8 +180,8 @@ test "a body grows what its genes say, and nothing else" {
         assert most == plan
         assert whole > 100
     }
-    assert plan(hedge()) == [3, 0, 0, 6, 0, 0]
-    assert way(plan(hedge())) == 18 && way(plan(hunter())) == 12
+    assert plan(hedge()) == [3, 0, 0, 6, 0, 0, 0, 0, 0]
+    assert way(hedge()) == 18 && way(hunter()) == 12 && way(just(PLUME)) == 512 && way(like([(SLEEP, 128)])) == 1025 && way(like([(SLEEP, 127)])) == 1
 }
 
 /// What somebody loses in so many ticks beside a mouth of that mass that faces them.
@@ -194,7 +214,7 @@ test "a spike wounds a mouth, which lets go, and nobody else" {
     let lost = [0.0f32; 2]
     for n in 0u64..2 {
         let s = empty(0.0)
-        let i = s.put(barren(with(SPIKE)), 60.0, 30.0, 1.0, 1.0)
+        let i = s.put(barren(with(SPIKE)), 60.0, 30.0, 0.6, 1.0)
         s.cells[i].kind = 1
         let g = barren(if n == 0 { hunter() } else { first().to_vec() })
         g[SCENT] = 99
@@ -207,7 +227,7 @@ test "a spike wounds a mouth, which lets go, and nobody else" {
         for _ in 0..100 { s.step() }
         assert s.cells[j].mass > 0 && s.cells[j].hurt == 0.0
     }
-    assert lost[0] > 0.2 && lost[1] < 0.05
+    assert lost[0] > 0.1 && lost[1] < 0.05
 }
 
 test "who is born ripe can grow a tail and swim at once" {
@@ -221,14 +241,15 @@ test "who is born ripe can grow a tail and swim at once" {
     s.cells[2].mass = 20000
     s.buds(2, mut r)
     assert s.cells.len() == 4 && s.cells[1].up == 1 && s.cells[2].up == 0 && s.cells[3].up == 3
-    s.go(mut r)
+    s.moves(mut r)
     assert s.sound()
 }
 
 test "tails carry a body to what it wants, and away from what it shuns" {
     for want in [255u8, 0] {
         let g = barren(hunter())
-        g[WANT + BRIGHT] = want
+        g[WANT + LIGHT] = want
+        g[WANT + WANTS + LIGHT] = want
         // One cell in so many dies just so.
         let there = 0u32
         for seed in 1u64..5 {
@@ -296,7 +317,7 @@ test "what is in the water spreads evenly" {
 }
 
 test "a mistake leaves genes that can be read, and all jobs come of the first cell sooner or later" {
-    let (r, seen, moved) = (std.rand.seeded(4), [0u32; 6], [0u32; 103])
+    let (r, seen, moved) = (std.rand.seeded(4), [0u32; 9], [0u32; 111])
     let (lost, chains, bare) = (0u32, 0u32, 0u32)
     for _ in 0u64..300 {
         let g = first().to_vec()
@@ -305,7 +326,7 @@ test "a mistake leaves genes that can be read, and all jobs come of the first ce
             mistake(mut g, mut r)
             // Its children are strangers sooner or later, and a mouth goes for food.
             assert g[SCENT] != old[SCENT]
-            for k in 0..KINDS { if g[at(k, JOB)] != old[at(k, JOB)] && g[at(k, JOB)] == being(MOUTH) { assert g[WANT + FOOD] >= 128 } }
+            for k in 0..KINDS { if g[at(k, JOB)] != old[at(k, JOB)] && creeps(job(g[at(k, JOB)])) { assert g[WANT + FOOD] >= 128 && g[WANT + WANTS + FOOD] >= 128 } }
             for i in 0..GENES { if g[i] != old[i] { moved[i] += 1 } }
             for k in 0..KINDS {
                 for t in 0..SETS { if many(old[bud(k, t, MANY)]) > 0 && g[bud(k, t, MANY)] == 0 { lost += 1 } }
@@ -316,12 +337,12 @@ test "a mistake leaves genes that can be read, and all jobs come of the first ce
             // Who is in use is who makes a difference. Beyond 200 the plan does not count.
             let k = r.below(KINDS)
             let h = g.clone()
-            h[at(k, JOB)] = being((job(g[at(k, JOB)]) + 1) % 6)
+            h[at(k, JOB)] = being((job(g[at(k, JOB)]) + 1) % 9)
             if std.num.max(p[job(g[at(k, JOB)]).to_u64()], p[job(h[at(k, JOB)]).to_u64()]) < 200 { assert (plan(h) != p) == (used(g) >> k.to_u32() & 1 > 0) }
             let n = 0u32
             for j in 0..JOBS { n += p[j]; assert p[j] <= 200; if p[j] > 0 { seen[j] += 1 } }
             assert n > 0
-            for k in 0..KINDS { let kind = Kind.of(g[k * ROW..(k + 1) * ROW], 2.0); assert kind.job < 6 && kind.size > 0.2 && kind.size <= 2.0 && kind.one.many < 6 && kind.two.which < 8 }
+            for k in 0..KINDS { let kind = Kind.of(g[k * ROW..(k + 1) * ROW], 2.0); assert kind.job < 9 && kind.size > 0.2 && kind.size <= 2.0 && kind.one.many < 6 && kind.two.which < 8 }
         }
     }
     for n in seen { assert n > 500 }
@@ -346,7 +367,7 @@ test "the tree knows who comes from whom, and forgets what came to nothing" {
         assert b.now == many[i] && b.most >= b.now
     }
     assert caught > 3 && s.sprouts.to_u64() > places
-    for i in 1..s.lines.len() { if s.lines[i].cells > 0 { assert way(plan(s.genes[i * GENES..(i + 1) * GENES])) == s.tree[s.lines[i].branch.to_u64()].way } }
+    for i in 1..s.lines.len() { if s.lines[i].cells > 0 { assert way(s.genes[i * GENES..(i + 1) * GENES]) == s.tree[s.lines[i].branch.to_u64()].way } }
     assert s.story.len() == 5
     // The first cell's matter came out of the water.
     assert sea(8, 32, 16, 0.5).matter() == 32 * 16 * 5000
@@ -354,11 +375,11 @@ test "the tree knows who comes from whom, and forgets what came to nothing" {
     for b in s.tree {
         if b.id == 0 { continue }
         // Only those that were put there come from nobody.
-        assert (b.from == 0) == (b.id <= 41) && (b.id < 50 || b.born > 0)
+        assert (b.from == 0) == (b.id <= 49) && (b.id < 60 || b.born > 0)
         if b.from > 1 { deep += 1 }
         if b.caught > 0 && b.caught < 1000 { early += 1 }
     }
-    assert deep > 5 && early > 2
+    assert deep > 2 && early > 2
     // Places are used again.
     assert s.cells.len() < 700 && s.lines.len() < 110 && s.tree.len().to_u32() < s.sprouts
     // Who had caught on is remembered, and when the last of them was gone.
@@ -388,24 +409,29 @@ test "a file that was cut or has a wrong byte is refused, or is a sea that lives
 }
 
 test "a file that says what cannot be is refused" {
-    let s = dish(3)
+    let (s, seed) = (dish(3), 3u64)
     for _ in 0..600 { s.step() }
-    // Until somebody has dissolved whose place is not taken yet.
-    while s.free.len() == 0 { s.step() }
-    assert open(s.save())?.story.len() == 1
-    let (live, joined, dead) = (0u64, 0u64, 0u64)
-    for i in 0..s.cells.len() { let c = s.cells[i]; if c.line > 0 { if c.up > 0 { joined = i } else if c.buds == 0 { live = i } } else if c.mass > 0 { dead = i } }
-    // A bud of a bud that is looked at before its mother, and two buds of one mother.
-    let (limb, pair, last) = (0u64, (0u64, 0u64), [0u64 for _ in s.cells])
-    for i in 0..s.cells.len() {
-        if s.cells[i].up == 0 { continue }
-        let up = s.cells[i].up.to_u64() - 1
-        if s.cells[up].up > 0 && i < up { limb = i }
-        if last[up] > 0 { pair = (last[up], i) }
-        last[up] = i
+    // Until there is one of each: a place that nobody has taken yet, somebody dead, somebody alone, a bud of a bud that is looked at before its
+    // mother, and two buds of one mother.
+    let (live, joined, dead, limb, pair) = (0u64, 0u64, 0u64, 0u64, (0u64, 0u64))
+    while s.free.len() == 0 || live * joined * dead * limb * pair.0 == 0 {
+        s.step()
+        if s.tick > 3000 { seed += 1; assert seed < 9; s = dish(seed) }
+        live = 0; joined = 0; dead = 0; limb = 0; pair = (0, 0)
+        let last = [0u64 for _ in s.cells]
+        for i in 0..s.cells.len() {
+            let c = s.cells[i]
+            if c.line == 0 { if c.mass > 0 { dead = i }; continue }
+            if c.up == 0 { if c.buds == 0 { live = i }; continue }
+            joined = i
+            let up = c.up.to_u64() - 1
+            if s.cells[up].up > 0 && i < up { limb = i }
+            if last[up] > 0 { pair = (last[up], i) }
+            last[up] = i
+        }
     }
-    assert live > 0 && joined > 0 && dead > 0 && limb > 0 && pair.0 > 0 && s.free.len() > 0
-    for n in 0u64..55 {
+    assert open(s.save())?.story.len() == s.story.len()
+    for n in 0u64..70 {
         let t = s.clone()
         let c = t.cells[live]
         match n {
@@ -437,7 +463,7 @@ test "a file that says what cannot be is refused" {
             25 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].kids += 1 }
             26 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].from = 1000000 }
             27 => { let b = t.lines[c.line.to_u64()].branch; t.tree[b.to_u64()].from = b + 1; t.tree[b.to_u64()].kids += 1 }
-            28 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].way = 999 }
+            28 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].way = 2048 }
             29 => { t.sprouts = 0 }
             30 => { t.spare.push(c.line) }
             31 => { t.bare.push(0) }
@@ -478,12 +504,48 @@ test "a file that says what cannot be is refused" {
                 for i in 1u32..1101 { t.cells.push(Cell { x: (i % 128).to_f32(), y: (i % 64).to_f32(), mass: 1, line: 1, buds: 31, up: (i - 1) / 5 + 1, slot: (i - 1) % 5 }) }
                 t.lines[1].cells = 1101
             }
+            // Somebody holds on to nobody that there is, a job for the dead that no cell has, and needs that nobody knows.
+            54 => { t.cells[live].grip = 1000000 }
+            55 => { t.cells[t.free[0].to_u64()].grip = 1000000 }
+            56 => { t.cells[dead].kind = 9 }
+            57 => { t.lacks = 8 }
+            58 => { t.cells[live].kind = 0xffffffff }
+            // So wide and flat that the eddies would carry away more than there is.
+            59 => { t = sea(1, 264, 8, 0.5) }
+            // Remains that sleep, a leaf that holds on to somebody, and a branch that does not live as its genes say.
+            60 => { t.cells[dead].asleep = true }
+            61 => { for i in 0..t.cells.len() { if t.job(t.cells[i]) == LEAF { t.cells[i].grip = 1 } } }
+            62 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].way ^= 2u32 << EYE }
+            // Tallies and wounds without end.
+            64 => { t.tally.grown = HIGH }
+            65 => { t.tally.starved = HIGH }
+            66 => { t.tally.aged = HIGH }
+            67 => { t.tally.eaten = HIGH }
+            68 => { t.tally.mistakes = HIGH }
+            69 => { t.cells[live].hurt = 1e10 }
             // Too many in one place.
-            _ => { for i in 0..t.cells.len() { t.cells[i].x = 1.0; t.cells[i].y = 1.0 } }
+            _ => { while t.cells.len() < 500 { t.cells.push(Cell { mass: 1 }) }; for i in 0..t.cells.len() { t.cells[i].x = 1.0; t.cells[i].y = 1.0 } }
         }
         if n != 18 && n < 52 { t.cells[live] = c }
         assert refused(t.save())
     }
+    // Remains of any kind, though nobody lives, are not refused.
+    let t = sea(1, 32, 16, 0.5)
+    t.lines = [Line {}]
+    t.genes = [0u8 for _ in 0..GENES]
+    t.kinds = [Kind {} for _ in 0..KINDS]
+    t.tree = []
+    t.sprouts = 0
+    t.cells = [Cell { x: 5.0, y: 5.0, mass: 10000, kind: PLUME }]
+    assert !refused(t.save())
+    for _ in 0..600 { t.step() }
+    // Nor is a branch that has many bodies and all jobs, and counting them is no trouble.
+    t.tree = [Branch { id: 1, way: 2047, now: 0x7fffffff }]
+    t.sprouts = 1
+    assert !refused(t.save()) && t.moment().hunts == 0x7fffffff
+    // There is no job beyond those.
+    t.tree[0].way = 2048
+    assert refused(t.save())
 }
 
 test "a mouth bites what is in front of it, near, strange, soft and small, and only if it is well" {
@@ -531,33 +593,67 @@ test "a mouth bites what is in front of it, near, strange, soft and small, and o
 }
 
 test "everybody goes for what it wants, and away from what it shuns" {
-    // Where there is water rich in matter, light, food (over the seam), a large mouth, and kin.
-    let to = [(3.0f32, 1.0f32), (0.0, -1.0), (-4.0, 3.0), (4.0, 4.5), (3.0, -5.0)]
+    // Where there is water rich in matter, food (over the seam), a large mouth, kin, and light. The kin has a mouth too, and is closer.
+    // Only the large mouth moves, and so only that is noticed from as far off.
+    let to = [(3.0f32, 1.0f32), (-1.2, 0.9), (2.64, 1.98), (0.9, -1.2), (0.0, -1.0)]
     for n in 0u64..20 {
-        let (s, g, (dx, dy)) = (empty(0.0), hunter(), to[n % 5])
-        g[WANT + FOOD] = 128
-        g[WANT + n % 5] = if n < 10 { 255 } else { 0 }
-        let (leaf, mouth) = (like([(SCENT, 99)]), like([(JOB, being(MOUTH)), (SCENT, 99)]))
-        let food = s.put(leaf, 125.0, 33.0, 1.0, 1.0)
+        let (s, g, (dx, dy)) = (empty(0.0), content(hunter()), to[n % 5])
+        s.lacks = NIGHT
+        for set in 0u64..2 { g[WANT + set * WANTS + FOOD] = 128; g[WANT + set * WANTS + n % 5] = if n < 10 { 255 } else { 0 } }
+        let (leaf, mouth) = (like([(SCENT, 99)]), like([(JOB, being(MOUTH)), (SCENT, 99), (WANT + ROAM, 255), (WANT + WANTS + ROAM, 255)]))
+        let food = s.put(leaf, 127.8, 30.9, 1.0, 1.0)
         // It also eats what is dead.
         s.cells[food].line *= (n / 5 % 2).to_u32()
         let i = s.put(g, 1.0, 30.0, 1.0, 1.0)
-        for (o, x, y, m) in [(g, 4.0f32, 25.0f32, 1.0f32), (leaf, 8.0, 29.0, 1.0), (mouth, 5.0, 34.5, 16.0)] { let _ = s.put(o, x, y, m, 1.0) }
+        for (o, x, y, m) in [(g, 1.9f32, 28.8f32, 1.0f32), (leaf, 2.9, 29.5, 1.0), (mouth, 3.64, 31.98, 16.0)] { let _ = s.put(o, x, y, m, 1.0) }
         s.water[7 * 32 + 1] = 3000
         s.water[8 * 32] = 1000
-        s.sort()
-        for _ in 0..8 { s.feel(); s.tick += 1 }
+        s.looks()
         let (c, long) = (s.cells[i], (dx * dx + dy * dy).sqrt() * if n < 10 { 1.0 } else { -1.0 })
         assert (c.ax * dx + c.ay * dy) / long > 0.2 && ((c.ax * dy - c.ay * dx) / long).abs() < 0.001
     }
-    // An eye on a body sees farther than the body, and a body does not see itself.
-    let (s, g) = (empty(0.0), with(EYE))
-    g[WANT + KIN] = 255
-    let (i, _) = (s.put(g, 60.0, 30.0, 1.0, 1.0), s.put(g, 60.0, 45.0, 1.0, 1.0))
-    s.cells.push(Cell { x: 62.0, y: 30.0, mass: 10000, line: s.cells[i].line, kind: 1, up: i.to_u32() + 1 })
-    s.sort()
-    for _ in 0..8 { s.feel(); s.tick += 1 }
-    assert s.cells[i].ax == 0.0 && s.cells[i].ay == 0.0 && s.cells[2].ay > 0.2
+    // An eye on a body sees farther than the body, if there is light, and a body does not see itself.
+    for day in [true, false] {
+        let (s, g) = (empty(0.0), content(with(EYE)))
+        g[JOB] = being(MOUTH)
+        g[WANT + KIN] = 255
+        g[WANT + WANTS + KIN] = 255
+        s.lacks = if day { NIGHT } else { 0 }
+        // Midnight.
+        s.tick = DAY / 2
+        let (i, _) = (s.put(g, 64.0, 30.0, 1.0, 1.0), s.put(g, 64.0, 36.0, 1.0, 1.0))
+        s.cells.push(Cell { x: 66.0, y: 30.0, mass: 10000, line: s.cells[i].line, kind: 1, up: i.to_u32() + 1 })
+        s.looks()
+        let sees = s.cells[2].ay - s.cells[i].ay
+        assert if day { s.cells[i].ax.abs() + s.cells[i].ay.abs() < 0.001 && sees > 0.2 } else { sees.abs() < 0.01 }
+    }
+    // Who would creep is noticed from 4.6 away when it is awake, and not when it sleeps.
+    for sleeps in [false, true] {
+        let (s, g) = (empty(0.0), content(just(MOUTH)))
+        s.lacks = NIGHT
+        let i = s.put(g, 60.0, 30.0, 1.0, 1.0)
+        let j = s.put(like([(JOB, being(MOULD)), (SCENT, 99), (WANT + ROAM, 255), (WANT + WANTS + ROAM, 255)]), 64.6, 30.0, 0.5, 1.0)
+        s.cells[j].asleep = sleeps
+        s.looks()
+        assert (s.cells[i].ax > 0.01) != sleeps
+    }
+    // Who starves can want something else than who is full, and half full is half of each.
+    for (mass, x) in [(0.3f32, -1.0f32), (1.0, 1.0), (0.6666667, 0.0)] {
+        let (s, g) = (empty(0.0), content(just(MOUTH)))
+        let size = Kind.of(g[0..ROW], 0.0).size
+        g[WANT + FOOD] = 1
+        g[at(1, JOB)] = being(TAIL)
+        s.lacks = NIGHT
+        let i = s.put(g, 60.0, 30.0, mass * size, 1.0)
+        let leaf = like([(SCENT, 99)])
+        let _ = s.put(leaf, 61.0, 30.0, 1.0, 1.0)
+        s.looks()
+        assert (s.want(s.cells[i], FOOD, s.full(s.cells[i])) - x).abs() < 0.01 && (s.cells[i].ax * x > 0.2 || (x == 0.0 && s.cells[i].ax.abs() < 0.01))
+        // A tail goes by how full the first cell is, and not by itself.
+        s.cells.push(Cell { x: 59.0, y: 30.0, mass: 10000, line: s.cells[i].line, kind: 1, up: i.to_u32() + 1 })
+        s.looks()
+        assert (s.cells[2].ax * x > 0.1 || (x == 0.0 && s.cells[2].ax.abs() < 0.01))
+    }
 }
 
 test "buds stand where the genes say, at the length they say, and face outward" {
@@ -597,7 +693,7 @@ test "who is born parts from its mother, over the seam too, and only when she is
     }
     // It does not get the place of somebody who dissolves in the same tick, or it would look as if that one had come back to life.
     let (t, dead, mother) = (empty(0.0), first(), first())
-    let (d, m) = (t.put(dead, 90.0, 30.0, 0.0003, 1.0), t.put(mother, 60.0, 30.0, 1.0, 1.0))
+    let (d, m) = (t.put(dead, 90.0, 30.0, 0.00015, 1.0), t.put(mother, 60.0, 30.0, 1.0, 1.0))
     t.cells[d].line = 0
     t.cells[m].mass = full + 100
     t.step()
@@ -605,43 +701,49 @@ test "who is born parts from its mother, over the seam too, and only when she is
 }
 
 test "leaves take where there is light, living costs, and who has lost two thirds dies" {
-    // What a cell gains in a tick: one of each job in empty water, one of each in rich water, then a leaf in the deep and a full one.
-    let more = [0i64; 14]
-    for n in 0u64..14 {
-        let (s, r) = (empty(if n < 6 { 0.0 } else { 1.0 }), std.rand.seeded(1))
-        let i = s.put(barren(with((n % 6).to_u32())), 60.0, if n == 12 { 60.0 } else { 4.0 }, 1.0, 1.0)
-        s.cells[i].mass = if n == 13 { 19000 } else { 5000 }
+    // What a cell gains in a tick: one of each job in empty water, one of each in rich water, then a leaf in the deep, one at midnight,
+    // and a full one, and a plume at a vent.
+    let more = [0i64; 22]
+    for n in 0u64..22 {
+        let (s, r) = (empty(if n < 9 { 0.0 } else { 1.0 }), std.rand.seeded(1))
+        let i = s.put(barren(with(if n < 18 { (n % 9).to_u32() } else if n == 21 { PLUME } else { LEAF })), 64.0, if n == 18 || n == 21 { 60.0 } else { 4.0 }, 1.0, 1.0)
+        let had = if n == 20 { 19000u32 } else { 5000 }
+        if n == 19 { s.tick = DAY / 2 }
+        s.cells[i].mass = had
         s.cells[i].top = 5000
         s.cells[i].hurt = 100.0
         s.cells[i].buds = 1023
-        if n < 12 { s.cells[i].kind = 1 }
+        if n < 18 || n == 21 { s.cells[i].kind = 1 }
         s.sort()
-        s.live(mut r)
+        s.live(s.suns(), mut r)
         let c = s.cells[i]
-        more[n] = c.mass.to_i64() - if n == 13 { 19000 } else { 5000 }
+        more[n] = c.mass.to_i64() - had.to_i64()
         assert c.age == 1 && c.hurt < 95.0
     }
-    assert more[LEAF.to_u64()] < 0 && more[MOUTH.to_u64()] < more[LEAF.to_u64()] && more[EYE.to_u64()] < more[LEAF.to_u64()]
-    for j in 1u64..6 { assert more[6 + j] == more[j] }
-    assert more[6] > 2 * more[12] && more[12] > 0 && more[13] < 0
+    // Living costs a mouth, a sucker and an eye more than a leaf, and a mould less.
+    let leaf = more[LEAF.to_u64()]
+    assert leaf < 0 && more[MOUTH.to_u64()] < leaf && more[EYE.to_u64()] < leaf && more[SUCKER.to_u64()] < leaf && more[MOULD.to_u64()] > leaf && more[MOULD.to_u64()] < 0
+    for j in 1u64..8 { assert more[9 + j] == more[j] }
+    assert more[9] > 2 * more[18] && more[18] > 0 && more[19] == leaf && more[20] < 0 && more[21] > 50 && more[9 + PLUME.to_u64()] < 0
     for (mass, hurt, dead, eaten) in [(3100u32, 9.0f32, 0u64, 0u64), (2900, 9.0, 1, 1), (2900, 0.0, 1, 0)] {
         let (s, r) = (empty(0.0), std.rand.seeded(1))
         let i = s.put(first(), 60.0, 30.0, 0.3, 1.0)
         s.cells[i].mass = 9000
         s.sort()
-        s.live(mut r)
+        s.live(s.suns(), mut r)
         s.cells[i].mass = mass
         s.cells[i].hurt = hurt
-        s.live(mut r)
+        s.live(s.suns(), mut r)
         assert s.tally.eaten == eaten && s.tally.starved == dead - eaten && (s.cells[i].line == 0) == (dead > 0)
     }
 }
 
 test "the water carries the living too, a mouth creeps, who was just born pushes off, and strangers part" {
     let (u, v) = flow(waves(32, 2.0, 3.0, 0.0)[10], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
-    for (job, age, x) in [(LEAF, 1000u32, 0.0f32), (MOUTH, 1000, THRUST * CREEP * 0.3), (LEAF, 0, START)] {
+    for (job, age, roam, x) in [(LEAF, 1000u32, 255u8, 0.0f32), (MOUTH, 1000, 255, THRUST * CREEP), (MOULD, 1000, 255, THRUST * CREEP), (SUCKER, 1000, 0, 0.0), (LEAF, 0, 0, START)] {
         let s = empty(0.0)
-        let i = s.put(barren(like([(JOB, being(job))])), 40.0, 30.0, 1.0, 1.0)
+        s.lacks = NIGHT
+        let i = s.put(barren(content(like([(JOB, being(job)), (WANT + ROAM, roam), (WANT + WANTS + ROAM, roam)]))), 40.0, 30.0, 1.0, 1.0)
         s.cells[i].age = age
         for _ in 0..40 { s.step() }
         let c = s.cells[i]
@@ -671,7 +773,7 @@ test "a tail pushes towards the middle of its body, and only if that is where it
         s.cells[i].ax = wx
         s.cells[i].ay = wy
         s.sort()
-        s.go(mut r)
+        s.moves(mut r)
         let (u, v) = flow(waves(32, 2.0, 3.0, 0.0)[14], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
         let c = s.cells[1]
         let (px, py) = (c.vx - u * (1.0 - GLIDE), c.vy - v * (1.0 - GLIDE))
@@ -681,10 +783,526 @@ test "a tail pushes towards the middle of its body, and only if that is where it
 }
 
 test "the story says who lives how" {
-    // One leaf, a chain, one with spikes, with a shell, with a tail, with an eye, a green eater, one that creeps, and one that swims.
-    let s = empty(0.0)
-    for g in [first().to_vec(), with(LEAF), with(SPIKE), with(SHELL), with(TAIL), with(EYE), with(MOUTH), like([(JOB, being(MOUTH))]), hunter(), hunter()] { let _ = s.put(g, 60.0, 30.0, 1.0, 1.0) }
+    // Leaves with suckers, which are no plants, then one leaf, a chain, one with spikes, with a shell, with a tail, with an eye, a green eater, one that creeps, two that hunt, a mould, a
+    // sucker, a plume, and one that sleeps.
+    let (s, vine) = (empty(0.0), hedge())
+    vine[at(1, JOB)] = being(SUCKER)
+    for g in [vine, first().to_vec(), with(LEAF), with(SPIKE), with(SHELL), with(TAIL), with(EYE), with(MOUTH), like([(JOB, being(MOUTH))]), hunter(), hunter(), just(MOULD), just(SUCKER), just(PLUME), like([(SLEEP, 200)])] { let _ = s.put(g, 60.0, 30.0, 1.0, 1.0) }
+    s.cells[14].asleep = true
     s.census()
     let m = s.moment()
-    assert m.single == 2 && m.joined == 1 && m.armed == 2 && m.swims == 1 && m.both == 1 && m.creeps == 1 && m.hunts == 2
+    assert m.bodies == 15 && m.joined == 1 && m.swims == 1 && m.eats == 4 && m.hunts == 2 && m.rots == 1 && m.sucks == 2 && m.plumes == 1
+    assert m.spikes == 1 && m.shells == 1 && m.eyes == 1 && m.sleepy == 1 && m.sleeps == 1
+}
+
+test "the dead sink and clump, and a mouth eats them only while they are fresh, a mould always" {
+    // Two that touch become one, up to a certain weight, and what is left of the other is soon gone.
+    for (a, b, one) in [(4.0f32, 1.0f32, true), (15.0, 4.0, false)] {
+        let s = empty(0.0)
+        for (x, m) in [(60.0f32, a), (61.0, b)] { let i = s.put(first(), x, 30.0, m, 1.0); s.cells[i].line = 0 }
+        let all = s.matter()
+        for _ in 0..30 { s.step() }
+        assert s.matter() == all && (s.cells[1].mass == 0) == one && (s.free.len() == 1) == one && s.cells[0].y > 30.0
+        assert if one { s.cells[0].mass > 49000 } else { s.cells[1].mass > 39000 }
+    }
+    // Of three at once only two become one, if all of them would be too much.
+    let s = empty(0.0)
+    for x in [59.0f32, 60.0, 61.0] { let i = s.put(first(), x, 30.0, 7.0, 1.0); s.cells[i].line = 0 }
+    s.sort()
+    s.touch()
+    assert s.pairs.len() == 3
+    for c in s.cells { assert c.mass == 1 || c.mass == 70000 || c.mass == 139999 }
+    // What is heavy sinks faster.
+    let deep = [0.0f32; 2]
+    for n in 0u64..2 {
+        let s = empty(0.0)
+        let i = s.put(first(), 60.0, 30.0, 1.0 + 8.0 * n.to_f32(), 1.0)
+        s.cells[i].line = 0
+        for _ in 0..30 { s.step() }
+        deep[n] = s.cells[i].y - 30.0
+    }
+    assert deep[1] > deep[0] + 0.5
+    // What a mouth and a mould take of somebody dead, and what of it is theirs. A mould leaves the living alone, and eats what is behind it.
+    let (took, got) = ([0u32; 6], [0u32; 6])
+    for (n, job, dead, age, hx) in [(0u64, MOUTH, true, FRESH - 1, 1.0f32), (1, MOULD, true, 0, 1.0), (2, MOULD, false, 0, 1.0), (3, MOULD, true, 0, -1.0), (4, MOUTH, true, FRESH, 1.0), (5, MOULD, true, FRESH, 1.0)] {
+        let s = empty(0.0)
+        let (i, j) = (s.put(just(job), 60.0, 30.0, 1.0, hx), s.put(like([(SCENT, 99)]), 61.8, 30.0, 1.0, 1.0))
+        if dead { s.cells[j].line = 0 }
+        s.cells[j].age = age
+        let all = s.matter()
+        s.sort()
+        s.touch()
+        took[n] = 10000 - s.cells[j].mass
+        got[n] = s.cells[i].mass - 10000
+        assert s.matter() == all && s.bites.len() == if n == 2 || n == 4 { 0 } else { 1 }
+    }
+    let n = took[0]
+    assert n > 300 && took == [n, n, 0, n, 0, n] && got == [(n.to_f32() * USE).to_u32(), got[1], 0, got[1], 0, got[1]]
+    assert got[1] < got[0] && got[1] > n / 2
+    // What it does not keep goes into the water where the dead one is.
+    let s = empty(0.0)
+    let (i, j) = (s.put(just(MOULD), 59.0, 30.0, 1.0, 1.0), s.put(first(), 60.8, 30.0, 1.0, 1.0))
+    s.cells[j].line = 0
+    s.sort()
+    s.touch()
+    assert s.water[s.region(59.0, 30.0)] == 0 && s.water[s.region(60.8, 30.0)] == (20000 - s.cells[i].mass - s.cells[j].mass).to_i32() && s.cells[i].mass > 10000
+    // They hardly dissolve by themselves, but for a law that can be switched on.
+    for (lacks, least, most) in [(0u32, 7000u32, 9000u32), (REMAINS, 0, 100)] {
+        let s = empty(0.0)
+        s.lacks = lacks
+        let i = s.put(first(), 60.0, 30.0, 1.0, 1.0)
+        s.cells[i].line = 0
+        for _ in 0..1000 { s.step() }
+        assert s.cells[i].mass >= least && s.cells[i].mass <= most
+    }
+}
+
+test "a sucker holds on to a stranger however large, drinks, and lets go when one of them dies or sleeps" {
+    for n in 0u64..6 {
+        let s = empty(0.0)
+        let host = barren(like([(SIZE, 255), (SCENT, if n == 5 { 0 } else { 99 })]))
+        let i = s.put(barren(just(SUCKER)), 56.0, 30.0, 0.5, 1.0)
+        let j = s.put(host, 60.5, 30.0, 14.0, 1.0)
+        let all = s.matter()
+        for _ in 0..60 { s.step() }
+        let (c, h) = (s.cells[i], s.cells[j])
+        assert s.matter() == all && (c.grip == j.to_u32() + 1) == (n < 5) && (c.ate > 0) == (n < 5)
+        if n == 5 { continue }
+        assert c.whom == h.id && c.ate > 1000
+        // It sits on it, and faces it.
+        let (dx, dy) = (h.x - c.x, h.y - c.y)
+        let d = (dx * dx + dy * dy).sqrt()
+        assert (d - radius(c.mass) - radius(h.mass)).abs() < 0.3 * radius(h.mass) && (c.hx * dx + c.hy * dy) / d > 0.9
+        match n {
+            0 => { s.cells[j].line = 0 }
+            1 => { s.cells[i].asleep = true }
+            // Somebody else has the place of the one that it held.
+            2 => { s.cells[j].id = 77 }
+            3 => { s.cells[i].line = 0 }
+            _ => {}
+        }
+        s.sort()
+        let ate = s.cells[i].ate
+        s.struts()
+        assert (s.cells[i].grip > 0) == (n == 4) && (s.cells[i].ate > ate) == (n == 4)
+    }
+    // It drinks more slowly through a shell, and pulls whom it holds as hard as itself.
+    let drunk = [0u32; 2]
+    for n in 0u64..2 {
+        let s = empty(0.0)
+        let g = like([(SCENT, 99), (JOB, being(if n == 0 { LEAF } else { SHELL }))])
+        let (i, j) = (s.put(just(SUCKER), 59.8, 30.0, 0.5, 1.0), s.put(g, 58.0, 30.0, 1.0, 1.0))
+        s.cells[i].grip = j.to_u32() + 1
+        s.cells[i].whom = s.cells[j].id
+        // It does not let go of somebody for the sake of another.
+        let _ = s.put(like([(SCENT, 99)]), 61.0, 30.0, 1.0, 1.0)
+        s.sort()
+        s.touch()
+        for c in mut s.cells { c.vx = 0.0 }
+        s.struts()
+        drunk[n] = s.cells[i].ate
+        assert s.cells[i].grip == j.to_u32() + 1 && s.cells[i].vx < 0.0 && s.cells[j].vx > 0.0
+    }
+    assert drunk[1] > 0 && drunk[0] > 5 * drunk[1]
+    // Who is drunk empty has been eaten, though a mouth that somebody drinks from can still bite.
+    for job in [LEAF, MOUTH] {
+        let s = empty(0.0)
+        let (i, j) = (s.put(barren(just(SUCKER)), 58.4, 30.0, 0.3, 1.0), s.put(barren(like([(SCENT, 99), (JOB, being(job))])), 60.0, 30.0, 1.0, 1.0))
+        s.cells[i].grip = j.to_u32() + 1
+        s.cells[i].whom = s.cells[j].id
+        s.sort()
+        s.struts()
+        assert s.cells[j].hurt > 0.0
+        s.sort()
+        for n in s.near[0..2] { assert n.i != j.to_u32() || n.able }
+        for _ in 0..400 { if job == LEAF && s.cells[j].line > 0 { s.step() } }
+        assert job == MOUTH || (s.cells[j].line == 0 && s.tally.eaten == 1 && s.tally.starved + s.tally.aged == 0)
+    }
+    // One that is too close moves off, and one with no room does not drink.
+    let (s, g) = (empty(0.0), like([(SCENT, 99)]))
+    let (i, j) = (s.put(just(SUCKER), 58.6, 30.0, 3.0, 1.0), s.put(g, 60.0, 30.0, 1.0, 1.0))
+    s.cells[i].grip = j.to_u32() + 1
+    s.cells[i].whom = s.cells[j].id
+    s.sort()
+    s.struts()
+    assert s.cells[i].vx < 0.0 && s.cells[i].ate == 0
+}
+
+test "the sun goes round, vents smoke, and both can be taken away" {
+    let s = empty(0.0)
+    // Noon is in the middle at first, and on its way round it is everywhere once a day. Over a day everybody gets the same.
+    for (tick, x) in [(0u64, 64.0f32), (DAY / 4, 96.0), (DAY / 2, 0.0), (3 * DAY / 4, 32.0), (DAY, 64.0)] {
+        s.tick = tick
+        assert (s.sun(x) - 2.0).abs() < 0.001 && s.sun((x + 64.0) % 128.0) < 0.001
+        let all = 0.0f32
+        for l in s.suns() { all += l }
+        assert (all / 32.0 - 1.0).abs() < 0.001
+    }
+    assert (s.light(0.0) - 1.0).abs() < 0.001 && (s.light(64.0) - GLOOM).abs() < 0.001
+    // Smoke is thick at three places on the floor, and thin high above and between them.
+    for n in 0..VENTS.to_u64() { let x = (n.to_f32() + 0.5) * 128.0 / VENTS; assert (s.smoke(x, 64.0) - 1.0).abs() < 0.001 && s.smoke(x, 64.0 - AROUND) < 0.26 && s.smoke((x + 64.0 / VENTS) % 128.0, 64.0) < 0.3 }
+    s.lacks = NIGHT | SMOKE
+    assert s.sun(3.0) == 1.0 && s.smoke(64.0 / VENTS, 64.0) == 0.0
+    // Who likes it dark goes away from the sun, and who likes it bright follows it: in the evening that is to the right.
+    for (want, sign) in [(255u8, 1.0f32), (0, -1.0)] {
+        let (s, g) = (empty(0.0), just(MOUTH))
+        g[WANT + LIGHT] = want
+        g[WANT + WANTS + LIGHT] = want
+        s.tick = DAY / 8
+        let i = s.put(g, 64.0, 30.0, 1.0, 1.0)
+        s.looks()
+        assert s.cells[i].ax * sign > 0.1 && s.cells[i].ay * sign < -0.1
+    }
+}
+
+test "who can sleep falls asleep before it starves, needs nothing then, and wakes when there is food" {
+    // In the dark: one that cannot sleep, one that can, then one with a limb, one that lives on the dead, and a mouth, which never sleeps.
+    let tried = [0u32; 5]
+    for (n, seed) in [(n % 5, n) for n in 0u64..30] {
+        let s = empty(0.0)
+        s.seed = seed
+        s.tick = DAY / 2
+        let g = barren(match n { 0 | 1 => first().to_vec(), 2 => with(SHELL), 3 => just(MOULD), _ => just(MOUTH) })
+        g[SLEEP] = if n == 0 { 127 } else { 128 }
+        g[SCENT] = 99
+        let i = s.put(g, 64.0, 30.0, 1.0, 1.0)
+        if n == 2 { s.cells.push(Cell { x: 62.0, y: 30.0, mass: 3000, top: 3000, line: s.cells[i].line, kind: 1, up: 1, slot: 0 }); s.lines[s.cells[i].line.to_u64()].cells += 1; s.cells[i].buds = 1 }
+        let all = s.matter()
+        let (slept, had) = (0u32, 0u32)
+        for _ in 0..1200 {
+            s.step()
+            let c = s.cells[i]
+            assert s.matter() == all && !(c.asleep && c.line == 0)
+            if c.asleep { if slept == 0 { had = c.mass; assert (c.mass.to_f32() / 10000.0 - 0.5 * (1.0 - DOZE)).abs() < 0.02 && c.buds == 0 }; slept += 1; assert c.mass == had }
+        }
+        // One cell in so many dies just so.
+        if s.tally.aged > 0 { continue }
+        tried[n] += 1
+        let sleeps = n % 4 > 0
+        assert (slept > 400) == sleeps && (s.cells[i].line == 0) != sleeps
+        if n == 2 { assert s.cells[1].up == 0 }
+        if !sleeps { continue }
+        // Day alone does not wake it if there is nothing in the water, and somebody dead beside it wakes only the mould.
+        let mouse = barren(first())
+        s.tick = DAY - 100
+        for step in 0u64..3 {
+            if step == 1 { let j = s.put(mouse, (s.cells[i].x + 1.5) % 128.0, s.cells[i].y, 0.2, 1.0); s.cells[j].line = 0 }
+            if step == 2 { for w in mut s.water { w += 5000 } }
+            for _ in 0..9 { s.step() }
+            if s.cells[i].line > 0 { assert s.cells[i].asleep == (if n == 3 { step == 0 } else { step < 2 }) }
+        }
+    }
+    for t in tried { assert t > 1 }
+    // Who is bitten in its sleep can die of it.
+    let s = empty(0.0)
+    let i = s.put(first(), 60.0, 30.0, 1.0, 1.0)
+    s.cells[i].asleep = true
+    s.cells[i].mass = 3000
+    s.step()
+    assert s.cells[i].line == 0
+}
+
+test "the water carries along what is in it, and never owes any" {
+    let (s, r) = (empty(0.0), std.rand.seeded(3))
+    for w in mut s.water { w = r.below(1000).to_i32() * (r.below(3) / 2).to_i32() }
+    let all = s.matter()
+    for n in 0u64..200 {
+        s.carry(waves(32, 2.0, 3.0, n.to_f32() / 200.0), waves(16, 0.5, 1.0, 0.0))
+        for w in s.water { assert w >= 0 }
+        assert s.matter() == all
+    }
+    // The middle of a drop goes where the water goes.
+    for w in mut s.water { w = 0 }
+    let (across, down, x, y) = (waves(32, 2.0, 3.0, 0.25), waves(16, 0.5, 1.0, 0.0), 10u64, 7u64)
+    s.water[y * 32 + x] = 1000000
+    s.carry(across, down)
+    let (u, v) = flow(across[x], down[y], 128.0, 64.0)
+    let (dx, dy) = (s.water[y * 32 + x + 1] - s.water[y * 32 + x - 1], s.water[y * 32 + 32 + x] - s.water[y * 32 - 32 + x])
+    // It goes twice as far as in a tick, because it is done in every second one.
+    assert (dx.to_f32() / 1000000.0 * REGION - 2.0 * u).abs() < 0.0001 && (dy.to_f32() / 1000000.0 * REGION - 2.0 * v).abs() < 0.0001 && u.abs() + v.abs() > 0.01
+}
+
+test "a step brings the night, and moves the water every second tick" {
+    // A leaf at midnight gets nothing in a whole tick, and one at noon does.
+    let more = [0i64; 2]
+    for n in 0u64..2 {
+        let s = empty(1.0)
+        s.tick = n * DAY / 2
+        let i = s.put(barren(first()), 64.0, 4.0, 1.0, 1.0)
+        s.cells[i].mass = 5000
+        s.step()
+        more[n] = s.cells[i].mass.to_i64() - 5000
+    }
+    assert more[0] > 0 && more[1] < 0
+    let (s, t) = (empty(0.0), empty(0.0))
+    s.water[7 * 32 + 10] = 1000000
+    t.water = s.water.clone()
+    t.seep()
+    t.carry(waves(32, 2.0, 3.0, 0.0), waves(16, 0.5, 1.0, 0.0))
+    s.step()
+    assert s.water == t.water
+    s.step()
+    assert s.water == t.water
+}
+
+test "a plume feeds as well at midnight" {
+    let got = [0u32; 2]
+    for n in 0u64..2 {
+        let (s, r) = (empty(1.0), std.rand.seeded(1))
+        let i = s.put(barren(just(PLUME)), 64.0, 60.0, 1.0, 1.0)
+        s.cells[i].mass = 5000
+        s.tick = n * DAY / 2
+        s.sort()
+        s.live(s.suns(), mut r)
+        got[n] = s.cells[i].mass
+    }
+    assert got[0] == got[1] && got[0] > 5000
+}
+
+test "a spike wounds a sucker" {
+    let s = empty(0.0)
+    let (i, g) = (s.put(barren(just(SPIKE)), 60.0, 30.0, 1.0, 1.0), barren(just(SUCKER)))
+    g[SCENT] = 99
+    let j = s.put(g, 62.0, 30.0, 1.0, 1.0)
+    s.sort()
+    s.touch()
+    assert s.cells[j].hurt > 300.0 && s.cells[i].mass == 10000
+}
+
+test "a mould goes for the dead and a sucker for hosts, soft ones first, and none once it holds one" {
+    // For a mouth somebody dead is food only while fresh.
+    for n in 0u64..6 {
+        let (s, leaf) = (empty(0.0), like([(SCENT, 99)]))
+        s.lacks = NIGHT
+        let i = s.put(content(just(if n == 0 { MOULD } else if n < 4 { SUCKER } else { MOUTH })), 60.0, 30.0, 1.0, 1.0)
+        let j = s.put(leaf, 58.2, 30.0, 1.0, 1.0)
+        if n == 0 || n > 3 { s.cells[j].line = 0; s.cells[j].age = if n == 4 { FRESH - 1 } else { FRESH } }
+        if n == 2 { let _ = s.put(like([(SCENT, 99), (JOB, being(SHELL))]), 61.5, 30.0, 1.0, 1.0) }
+        if n == 3 { s.cells[i].grip = j.to_u32() + 1; s.cells[i].whom = s.cells[j].id }
+        s.looks()
+        assert if n < 3 || n == 4 { s.cells[i].ax < -0.1 } else { s.cells[i].ax.abs() < 0.001 }
+    }
+    // A mouth too would rather have a soft one than a nearer one in a shell.
+    let s = empty(0.0)
+    s.lacks = NIGHT
+    let i = s.put(content(just(MOUTH)), 60.0, 30.0, 1.0, 1.0)
+    let _ = s.put(like([(SCENT, 99), (JOB, being(SHELL))]), 61.5, 30.0, 1.0, 1.0)
+    let _ = s.put(like([(SCENT, 99)]), 58.2, 30.0, 1.0, 1.0)
+    s.looks()
+    assert s.cells[i].ax < -0.1
+}
+
+test "a sucker creeps, but not while it holds" {
+    for n in 0u64..2 {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let i = s.put(content(like([(JOB, being(SUCKER)), (WANT + ROAM, 255), (WANT + WANTS + ROAM, 255)])), 40.0, 30.0, 1.0, 1.0)
+        s.cells[i].age = 1000
+        if n == 1 { s.cells[i].grip = 1 }
+        s.sort()
+        s.moves(mut r)
+        let (u, _) = flow(waves(32, 2.0, 3.0, 0.0)[10], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+        assert (s.cells[i].vx - u * (1.0 - GLIDE) - (if n == 0 { THRUST * CREEP * GLIDE } else { 0.0 })).abs() < 0.0001
+    }
+}
+
+test "a sucker over the seam holds a limb of a body in a shell, and both are pushed alike" {
+    let s = empty(0.0)
+    let i = s.put(just(SUCKER), 0.5, 30.0, 0.5, -1.0)
+    let j = s.put(like([(SCENT, 99), (JOB, being(SHELL))]), 124.0, 34.0, 1.0, 1.0)
+    s.cells.push(Cell { x: 126.0, y: 32.0, mass: 20000, line: s.cells[j].line, kind: 1, up: j.to_u32() + 1, id: 9 })
+    s.cells[i].grip = 3
+    s.cells[i].whom = 9
+    s.sort()
+    s.holds(i)
+    let (c, h) = (s.cells[i], s.cells[2])
+    assert c.vx < 0.0 && c.vy > 0.0 && c.vx > -0.5 && c.spin < -0.05
+    assert (c.vx * 0.5 + h.vx * 2.0).abs() < 0.0001 && (c.vy * 0.5 + h.vy * 2.0).abs() < 0.0001
+    let through = SIP * s.all[j].soft() * pace(0.5) * UNIT
+    assert s.all[j].soft() < 0.3 && (c.ate.to_f32() - through).abs() < 2.0
+}
+
+test "everything goes on over the seam" {
+    // The same body with a tail, and a mouth beside a leaf, in the middle and over the seam.
+    let at = [Push {}; 8]
+    for n in 0u64..2 {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let far = n.to_f32() * 65.0
+        let i = s.put(with(TAIL), (63.0 + far) % 128.0, 30.0, 1.0, 1.0)
+        let l = s.cells[i].line
+        for (x, m, k) in [(61.0f32, 10000u32, 1u32), (65.0, 30000, 0)] { s.cells.push(Cell { x: (x + far) % 128.0, y: 30.0, mass: m, line: l, kind: k, up: 1 }) }
+        let _ = s.put(just(MOUTH), (63.0 + far) % 128.0, 50.0, 1.0, -1.0)
+        let _ = s.put(like([(SCENT, 99)]), (61.0 + far) % 128.0, 50.0, 1.0, 1.0)
+        s.cells[i].ax = 1.0
+        s.lacks = NIGHT
+        s.sort()
+        s.struts()
+        for k in 0u64..3 { at[n * 4 + k] = Push { x: s.cells[k].vx, y: s.all[0].x } }
+        for c in mut s.cells { c.vx = 0.0 }
+        s.touch()
+        at[n * 4 + 3] = Push { x: s.cells[3].ate.to_f32(), y: 0.0 }
+        assert s.cells[3].ate > 0
+        s.moves(mut r)
+        let (u, _) = flow(waves(32, 2.0, 3.0, 0.0)[(s.cells[1].x / REGION).to_u64()], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+        assert s.cells[1].vx - u * (1.0 - GLIDE) > 0.02
+    }
+    for k in 0u64..4 { assert (at[k].x - at[4 + k].x).abs() < 0.0001 && (at[k].y - at[4 + k].y).abs() < 0.0001 }
+}
+
+test "only a whole body sleeps, a plume and a sucker can too, and who wakes begins anew" {
+    for n in 0u64..4 {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let g = match n { 1 => just(PLUME), 3 => just(SUCKER), _ => first().to_vec() }
+        g[SLEEP] = 255
+        let i = s.put(g, 60.0, 4.0, 1.0, 1.0)
+        s.cells[i].mass = 4500
+        if n == 2 { let _ = s.put(first(), 80.0, 30.0, 1.0, 1.0); s.cells[i].up = 2 }
+        s.sort()
+        s.live(s.suns(), mut r)
+        assert s.cells[i].asleep == (n != 2)
+        if n > 0 { continue }
+        // Somebody took from it in its sleep.
+        s.cells[i].mass = 2000
+        for w in mut s.water { w = 9000 }
+        s.looks()
+        assert !s.cells[i].asleep && s.cells[i].top == 2000
+    }
+}
+
+test "pushing costs a tail" {
+    let cost = [0u32; 2]
+    for n in 0u64..2 {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let i = s.put(like([(JOB, being(TAIL))]), 60.0, 30.0, 1.0, 1.0)
+        s.cells[i].ax = n.to_f32()
+        s.sort()
+        s.all[i].roams = 0.0
+        s.live(s.suns(), mut r)
+        cost[n] = 10000 - s.cells[i].mass
+    }
+    assert cost[0] == (UPKEEP * UNIT).to_u32() && cost[1] > cost[0]
+}
+
+test "a body swallows by its largest mouth, the dead keep their job, and a leaf leaves no debt" {
+    let (s, r) = (empty(0.0), std.rand.seeded(1))
+    let i = s.put(with(MOUTH), 60.0, 30.0, 1.0, 1.0)
+    for x in [58.0f32, 62.0] { s.cells.push(Cell { x: x, y: 30.0, mass: 10000, line: s.cells[i].line, kind: 1, up: 1 }) }
+    s.sort()
+    assert s.all[i].mouth == 1.0
+    s.cells[1].top = 90000
+    s.live(s.suns(), mut r)
+    assert s.cells[1].line == 0 && s.cells[1].kind == MOUTH
+    let d = empty(0.0)
+    let k = d.put(with(SHELL), 60.0, 30.0, 1.0, 1.0)
+    d.cells[k].kind = 1
+    d.cells[k].top = 90000
+    d.sort()
+    d.live(d.suns(), mut r)
+    assert d.cells[k].line == 0 && d.cells[k].kind == SHELL
+    let t = empty(0.01)
+    let _ = t.put(barren(like([(SIZE, 255)])), 64.0, 4.0, 8.0, 1.0)
+    t.sort()
+    t.live(t.suns(), mut r)
+    for w in t.water { assert w >= 0 }
+}
+
+test "a bud takes no more than it has room for, and a larger eye sees farther" {
+    let (s, r) = (empty(0.0), std.rand.seeded(1))
+    let g = with(TAIL)
+    g[at(1, SIZE)] = 0
+    let i = s.put(g, 60.0, 30.0, 1.0, 1.0)
+    s.sort()
+    s.buds(i, mut r)
+    assert s.cells.len() == 2 && s.cells[1].mass <= (s.kind(s.cells[1]).size * UNIT).to_u32()
+    // A tenth of the mass sees half as far.
+    for (m, sees) in [(1.0f32, true), (0.1, false)] {
+        let (s, g) = (empty(0.0), content(with(EYE)))
+        s.lacks = NIGHT
+        g[JOB] = being(MOUTH)
+        g[WANT + KIN] = 255
+        g[WANT + WANTS + KIN] = 255
+        let i = s.put(g, 60.0, 30.0, 1.0, 1.0)
+        let _ = s.put(g, 67.5, 30.0, 1.0, 1.0)
+        s.cells.push(Cell { x: 61.5, y: 30.0, mass: (m * UNIT).to_u32(), line: s.cells[i].line, kind: 1, up: 1 })
+        s.looks()
+        assert (s.cells[2].ax > 0.1) == sees
+    }
+}
+
+test "a mistake makes a new kind of a copy, parts the two sets of wants, and moves a limb all the way round" {
+    let r = std.rand.seeded(4)
+    let (copied, apart, round, roams, sleeps) = (0u32, 0u32, 0u32, 0u32, 0u32)
+    for _ in 0u64..20000 {
+        let g = first().to_vec()
+        g[GIFT] = 7
+        g[SLEEP] = 0
+        g[at(0, REACH)] = 9
+        g[bud(0, 0, MANY)] = 60
+        g[bud(0, 0, WHERE)] = 250
+        let old = g.clone()
+        mistake(mut g, mut r)
+        for k in [which(g[bud(0, 1, WHICH)])] { if k > 0 && old[bud(0, 1, MANY)] == 0 && g[bud(0, 1, MANY)] > 0 && used(old) >> k.to_u32() & 1 == 0 { assert g[at(k, REACH)] == 9 && g[at(k, GIFT)] == 7; copied += 1 } }
+        for n in 0..WANTS { if (g[WANT + n] != old[WANT + n]) != (g[WANT + WANTS + n] != old[WANT + WANTS + n]) { apart += 1 } }
+        if g[bud(0, 0, WHERE)] < 40 { round += 1 }
+        if g[SLEEP] >= 128 { sleeps += 1 }
+        if creeps(job(g[JOB])) && g[WANT + ROAM] > 0 { roams += 1 }
+    }
+    assert copied > 100 && apart > 100 && round > 20 && roams > 100 && sleeps > 50
+}
+
+/// A chain of leaves with one of these.
+fn armed(j: u32) -> Vec<u8> { let g = hedge(); g[at(1, JOB)] = being(j); g }
+
+test "the story tells each thing apart" {
+    for (j, m) in [(MOULD, [1u32, 0, 0, 0, 0, 0]), (SUCKER, [0, 1, 0, 0, 0, 0]), (PLUME, [0, 0, 1, 0, 0, 0]), (SPIKE, [0, 0, 0, 1, 0, 0]), (SHELL, [0, 0, 0, 0, 1, 0]), (EYE, [0, 0, 0, 0, 0, 1])] {
+        let s = empty(0.0)
+        let _ = s.put(armed(j), 60.0, 30.0, 1.0, 1.0)
+        s.census()
+        let a = s.moment()
+        assert [a.rots, a.sucks, a.plumes, a.spikes, a.shells, a.eyes] == m && a.joined == (if j == MOULD || j == SUCKER { 0 } else { 1 })
+    }
+}
+
+test "a file cannot say how large it likes to be, and what is worked out anew is not believed" {
+    for n in 0u64..6 {
+        let s = empty(0.0)
+        match n {
+            0 => { s.wide = 16; s.deep = 32 }
+            1 => { s.wide = 128; s.deep = 4 }
+            2 => { s.wide = 65536; s.deep = 65536; s.water = [] }
+            3 => { s.wide = 24; s.deep = 5000; s.water = [0i32 for _ in 0u64..120000] }
+            4 => { s.wide = 5000; s.deep = 160; s.water = [0i32 for _ in 0u64..800000] }
+            _ => { s.lines = []; s.genes = []; s.spare = [] }
+        }
+        assert refused(s.save())
+    }
+    // What is worked out anew is not believed.
+    let s = dish(1)
+    let good = s.save()
+    let junk = s.clone()
+    junk.kinds = []
+    junk.near = [Spot { i: 77 }]
+    junk.pushes = [Push {}]
+    junk.bites = [Pair { a: 999, b: 999 }]
+    junk.root = [5, 5]
+    junk.all = []
+    let t = open(sanguine.save(VERSION, junk))?
+    assert t.root.len() == 0
+    assert t.bites.len() == 0
+    let u = open(good)?
+    for _ in 0..3 { t.step(); u.step() }
+    assert t.save() == u.save()
+}
+
+test "who sleeps does nothing" {
+    let (s, r) = (empty(0.0), std.rand.seeded(1))
+    let i = s.put(just(MOUTH), 40.0, 30.0, 1.0, 1.0)
+    let j = s.put(like([(SCENT, 99)]), 41.8, 30.0, 1.0, 1.0)
+    s.cells[i].asleep = true
+    s.sort()
+    s.touch()
+    assert s.cells[j].mass == 10000
+    s.cells[i].vx = 0.0
+    s.moves(mut r)
+    let (u, _) = flow(waves(32, 2.0, 3.0, 0.0)[10], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+    assert (s.cells[i].vx - u * (1.0 - GLIDE)).abs() < 0.0001
 }

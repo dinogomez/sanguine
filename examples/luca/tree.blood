@@ -19,11 +19,13 @@ pub struct Branch {
     pub now: u32 = 0, pub most: u32 = 0,
 }
 
-/// How many bodies lived in which way at some time: plants of one cell, plants of several, plants with spikes or a shell,
-/// plants that swim, those that eat and are green too, eaters that creep, and eaters that swim.
+/// How many bodies there were at some time, and how many of them lived in which way or had what: plants of several leaves and
+/// plants that swim, a mouth, a mouth and a tail, a mould, a sucker, a plume, spikes, a shell, an eye; how many could sleep,
+/// and how many did. One body counts for everything that it has.
 @derive(Copy, sanguine.Component)
 pub struct Moment {
-    pub tick: u32 = 0, pub single: u32 = 0, pub joined: u32 = 0, pub armed: u32 = 0, pub swims: u32 = 0, pub both: u32 = 0, pub creeps: u32 = 0, pub hunts: u32 = 0,
+    pub tick: u32 = 0, pub bodies: u32 = 0, pub joined: u32 = 0, pub swims: u32 = 0, pub eats: u32 = 0, pub hunts: u32 = 0, pub rots: u32 = 0, pub sucks: u32 = 0,
+    pub plumes: u32 = 0, pub spikes: u32 = 0, pub shells: u32 = 0, pub eyes: u32 = 0, pub sleepy: u32 = 0, pub sleeps: u32 = 0,
 }
 
 /// The branch for genes that make such a body, in a copy from a line of that branch (plus 1, or 0 for the very first).
@@ -59,15 +61,29 @@ fn Sea.census(mut s: Sea) {
     if s.tick % EVERY == 0 { let m = s.moment(); s.story.push(m) }
 }
 
+/// How many bodies of that branch have a cell with that job, which is not leaf. It is a bit in how they live.
+@inline
+fn Branch.has(b: Branch, job: u32) -> u32 { if b.way >> (job + 1) & 1 > 0 { b.now } else { 0 } }
+
 /// Who lives how, as counted last.
 pub fn Sea.moment(s: Sea) -> Moment {
     let m = Moment { tick: s.now() }
     for b in s.tree {
-        let (leaves, w) = (b.way & 3, b.way >> 2)
-        let (eats, swims, armed) = (w & 1 > 0, w & 2 > 0, w & 12 > 0)
-        if eats && leaves > 0 { m.both += b.now } else if eats && swims { m.hunts += b.now } else if eats { m.creeps += b.now } else if swims { m.swims += b.now }
-        else if armed { m.armed += b.now } else if leaves > 1 { m.joined += b.now } else { m.single += b.now }
+        let green = b.way & (2u32 << MOUTH | 2u32 << MOULD | 2u32 << SUCKER) == 0
+        m.bodies += b.now
+        if green && b.way & 3 > 1 { m.joined += b.now }
+        if green { m.swims += b.has(TAIL) }
+        if b.has(TAIL) > 0 { m.hunts += b.has(MOUTH) }
+        m.eats += b.has(MOUTH)
+        m.rots += b.has(MOULD)
+        m.sucks += b.has(SUCKER)
+        m.plumes += b.has(PLUME)
+        m.spikes += b.has(SPIKE)
+        m.shells += b.has(SHELL)
+        m.eyes += b.has(EYE)
+        m.sleepy += b.has(JOBS.to_u32())
     }
+    for c in s.cells { if c.asleep { m.sleeps += 1 } }
     m
 }
 

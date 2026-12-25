@@ -13,23 +13,30 @@ WebAssembly needs a clang as new as Blood's own; `BLOOD_CC` says where one is, i
 first cell of sea 58, and offers the later ages that `build.sh` was given, under the names of their files.
 
 One can move along, come closer, follow a body until it dies, and read what it is made of, how much it has eaten and what it
-wants. *Meal*, *Hunter* and *Giant* look for one worth following, and so does a click on one of "the first of each" or on a branch
-of the tree. The arrow keys, `+`, `-`, Escape and the space bar do what the mouse does.
+wants. *Meal* and *Giant* look for one worth following, and so does a click on a branch of the tree. The arrow keys, `+`, `-`,
+Escape and the space bar do what the mouse does.
+
+The table *Needs, and what answers them* shows each problem that the sea sets, and beside it who answers it: since when, how many
+bodies, and how that went over time. A click on an answer follows one such body and lights up all others. Three needs have a
+switch. It tells most at the very beginning of a sea, where the answer then hardly catches on. In an old sea what everybody has
+inherited stays for a long time after its use is gone.
 
 ## How it is drawn
 
 `window.blood` hands the page plain numbers: `look` for everything there is to see, `one` for a single body. The page runs the sea
 in a worker, so that it stays smooth however long a tick takes, and draws what lies between two ticks.
 
-- **Each job has a shape and a colour**: a leaf, a disc with a mouth in it, a waving tail, a spike, a shield and an eye. A shader
-  works out for each pixel how far it is from the edge, so shapes stay sharp however close one comes. All have about the area that
-  their matter gives them. The colours were chosen to stay apart for people who see fewer of them, and leaves of one family share
-  a shade of green.
+- **Each job has a shape and a colour**: a leaf, a disc with a mouth in it, a waving tail, a spike, a shield, an eye, a mould
+  with five lobes, a sucker with two horns, and a feathery plume. Who sleeps is only an outline. A shader works out for each
+  pixel how far it is from the edge, so shapes stay sharp however close one comes. All have about the area that their matter
+  gives them. The colours were chosen to stay apart for people who see fewer of them.
 - **Struts** join the cells of a body, dimmer than the cells. In the sea a cell divides in a single tick. The page lets the new
   one swell out of its mother and hang on her by a neck before it parts.
 - **Eating**: a mouth opens when it is after something, and chews while it eats. Crumbs in the colour of the prey fly into it, and
-  the prey turns pale and shrinks. The dead turn into brown scraps that sink and dissolve.
-- **Specks** show how much matter is in the water, and drift with it.
+  the prey turns pale and shrinks. The dead turn into brown scraps that sink and clump.
+- **Specks** show how much matter is in the water, and drift with it. The water is lighter where the sun is, and glows red at the
+  vents.
+- **From afar** a body is a dot in the colour of what most of its feeding cells do, so one can see from above who lives where.
 - **The camera** begins close to the first cell and goes outward as life spreads, until somebody touches it.
 
 A program that films the page sets `CLOCK` (milliseconds) and `MOMENT` (0 to 1 between two looks), and the page draws exactly

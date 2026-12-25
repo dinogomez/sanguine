@@ -15,6 +15,10 @@ pub fn open(bytes: [u8]) -> u64 {
 @export("luca_drop")
 pub fn drop(sea: u64) { std.hot.box_drop<luca.Sea>(sea) }
 
+/// Takes needs away, or gives them back: REMAINS, NIGHT and SMOKE in life.blood.
+@export("luca_lacks")
+pub fn lacks(sea: u64, needs: u32) { std.hot.with_box_mut<luca.Sea, ()>(sea) { mut s => s.lacks = needs & (luca.REMAINS | luca.NIGHT | luca.SMOKE) } }
+
 @export("luca_run")
 pub fn run(sea: u64, ticks: u32) { std.hot.with_box_mut<luca.Sea, ()>(sea) { mut s => for _ in 0..ticks { s.step() } } }
 
@@ -23,28 +27,31 @@ pub fn run(sea: u64, ticks: u32) { std.hot.with_box_mut<luca.Sea, ()>(sea) { mut
 pub fn print(sea: u64) -> u64 { std.hot.with_box<luca.Sea, u64>(sea) { s => std.hash.xxh64(s.save(), 0) } }
 
 /// Everything there is to see. The answer is how many numbers that takes; if there is no room nothing is written.
-/// 12 numbers first: the tick, how many places for cells there are, how many bites, branches of the tree and moments of
-/// the story, how many regions across and down, and how many were born, grew on somebody, starved, just died and were eaten so far. Then
+/// 13 numbers first: the tick, how many places for cells there are, how many bites, branches of the tree and moments of
+/// the story, how many regions across and down, how many were born, grew on somebody, starved, just died and were eaten so
+/// far, and which needs are taken away. Then
 ///  - for each cell, always in the same place, 8 numbers: x and y, as the bits of a float each; where it faces, a 65536th of
-///    a turn, and its radius in thousandths, 16 bits each; what it is (0 to 5, and 8 more if it is dead), how much it has just
-///    eaten, how much it has just lost to others, and how hard it swims, 8 bits each; its age and its branch, 16 bits each;
-///    which cell it is joined to, plus 1; which one it came from, plus 1; and its number. With a radius of 0 there is nobody.
+///    a turn, and its radius in thousandths, 16 bits each; what it is (0 to 8, and 16 more if it is dead, 64 if it sleeps, 128 if
+///    it holds on to somebody), how much it has just eaten, how much it has just lost to others, and how hard it swims, 8 bits
+///    each; its age and its branch, 16 bits each; which cell it is joined to, plus 1; which one it came from, plus 1; and its
+///    number. With a radius of 0 there is nobody.
 ///  - for each bite who eats and who is eaten;
 ///  - for each branch 8 numbers: as in `Branch`, without how many come from it. If the first is 0 there is none.
-///  - for each moment of the story 8, as in `Moment`; the last one is now;
-///  - for each region how much matter is in the water, 255 for all there was at first, 4 of them in a number.
+///  - for each moment of the story 14, as in `Moment`; the last one is now;
+///  - for each region how much matter is in the water, 255 for all there was at first, how bright it is, 255 for noon at the
+///    surface, and how much smoke there is, 8 bits each.
 @export("luca_look")
 pub fn look(sea: u64, mut out: [u32]) -> u32 {
     std.hot.with_box<luca.Sea, u32>(sea) { s =>
-        let (n, bites, tree, story, wet) = (s.cells.len(), s.bites.len(), s.tree.len(), s.story.len() + 1, (s.water.len() + 3) / 4)
-        let size = 12 + n * 8 + bites * 2 + tree * 8 + story * 8 + wet
+        let (n, bites, tree, story, wet) = (s.cells.len(), s.bites.len(), s.tree.len(), s.story.len() + 1, s.water.len())
+        let size = 13 + n * 8 + bites * 2 + tree * 8 + story * 14 + wet
         if size > out.len { return size.to_u32() }
         let (at, t) = (0u64, s.tally)
-        for v in [s.tick, n, bites, tree, story, s.wide.to_u64(), s.deep.to_u64(), t.born, t.grown, t.starved, t.aged, t.eaten] { out[at] = (v & 0xffffffff).to_u32(); at += 1 }
+        for v in [s.tick, n, bites, tree, story, s.wide.to_u64(), s.deep.to_u64(), t.born, t.grown, t.starved, t.aged, t.eaten, s.lacks.to_u64()] { out[at] = (v & 0xffffffff).to_u32(); at += 1 }
         for c in s.cells {
             let dead = c.line == 0
             let turn = c.hy.atan2(c.hx) / 6.2831855 + 1.0
-            let does = if dead { c.kind | 8 } else { s.job(c) }
+            let does = if dead { c.kind | 16 } else { s.job(c) | (if c.asleep { 64u32 } else { 0 }) | if c.grip > 0 { 128u32 } else { 0 } }
             let push = if dead { 0.0f32 } else { (c.ax * c.ax + c.ay * c.ay).sqrt() }
             let all = [
                 c.x.to_bits(), c.y.to_bits(), (turn * 65536.0).to_u32() & 65535 | bits(luca.radius(c.mass) * 1000.0, 65535) << 16,
@@ -58,10 +65,13 @@ pub fn look(sea: u64, mut out: [u32]) -> u32 {
         for b in s.tree { for v in [b.id, b.from, b.way, b.born, b.caught, b.gone, b.now, b.most] { out[at] = v; at += 1 } }
         for i in 0..story {
             let m = if i + 1 < story { s.story[i] } else { s.moment() }
-            for v in [m.tick, m.single, m.joined, m.armed, m.swims, m.both, m.creeps, m.hunts] { out[at] = v; at += 1 }
+            for v in [m.tick, m.bodies, m.joined, m.swims, m.eats, m.hunts, m.rots, m.sucks, m.plumes, m.spikes, m.shells, m.eyes, m.sleepy, m.sleeps] { out[at] = v; at += 1 }
         }
-        for i in 0..wet { out[at + i] = 0 }
-        for i in 0..s.water.len() { out[at + i / 4] |= bits(s.water[i].to_f32() * 255.0 / (luca.FULL * luca.UNIT), 255) << (i % 4 * 8).to_u32() }
+        let sun = [s.sun((n.to_f32() + 0.5) * luca.REGION) for n in 0..s.wide]
+        for i in 0..wet {
+            let (x, y) = (((i % s.wide.to_u64()).to_f32() + 0.5) * luca.REGION, ((i / s.wide.to_u64()).to_f32() + 0.5) * luca.REGION)
+            out[at + i] = bits(s.water[i].to_f32() * 255.0 / (luca.FULL * luca.UNIT), 255) | bits(s.light(y) * sun[i % s.wide.to_u64()] * 127.5, 255) << 8 | bits(s.smoke(x, y) * 255.0, 255) << 16
+        }
         size.to_u32()
     }
 }
@@ -72,8 +82,8 @@ fn bits(x: f32, most: u32) -> u32 { std.num.min(x.max(0.0).to_u32(), most) }
 
 /// What there is to know about the body that begins with that cell, if it is still the one with that number (0: whoever is
 /// there): its number, its age, how many cells it has, what it weighs, how many it has set free, what it has eaten, in what
-/// branch it is, and then the five things it goes for or shuns, from -1 to 1.
-pub const ONE: u64 = 12
+/// branch it is, and then the six things it goes for or shuns, from -1 to 1, when it is starving and when it is full.
+pub const ONE: u64 = 19
 
 @export("luca_one")
 pub fn one(sea: u64, cell: u32, id: u32, mut out: [f64]) -> bool requires out.len == ONE {
@@ -95,7 +105,7 @@ pub fn one(sea: u64, cell: u32, id: u32, mut out: [f64]) -> bool requires out.le
         let unit = luca.UNIT.to_f64()
         let all = [c.id.to_f64(), c.age.to_f64(), cells, mass / unit, kids, ate / unit, s.lines[c.line.to_u64()].branch.to_f64()]
         for n in 0u64..7 { out[n] = all[n] }
-        for w in 0..luca.WANTS { out[7 + w] = s.want(c, w).to_f64() }
+        for w in 0..luca.WANTS { out[7 + w] = s.want(c, w, 0.0).to_f64(); out[7 + luca.WANTS + w] = s.want(c, w, 1.0).to_f64() }
         true
     }
 }
