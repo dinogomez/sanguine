@@ -31,11 +31,16 @@ Three rules are new:
 - **A daughter that stays reads the next page of the genes.** At first all pages are the same. A body only comes to have different
   cells if mistakes in one page pay.
 
-Nobody digests what is built like themselves, going by the first page.
+At first, nobody digested what was built like themselves. That protected the commonest kind from itself and left everything new to
+be eaten, and bodies and different kinds hardly ever came together. So before the run on the twelve seeds it gave way to another rule:
+
+- **Everybody inherits a surface, and a taste for one.** The less they are alike, the less is swallowed.
+
+All numbers were then searched for again, on seeds from 101 up, and settled before the run on the twelve seeds.
 
 ### What counts as success
 
-Written down before the first run of the second round. Seas of twelve seeds that were not used to search for numbers, 100,000 ticks
+Written down before the first run of the second round. Seas of twelve seeds that were not used to search for numbers in this round (1 to 12), 100,000 ticks
 each. All is measured over the last tenth, by genes and bodies and not by what somebody has eaten. A sign counts as seen if nine
 seas of twelve show it.
 

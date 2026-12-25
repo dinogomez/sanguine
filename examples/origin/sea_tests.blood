@@ -23,7 +23,15 @@ fn still(law: Law) -> Sea {
     s.cells = []
     s
 }
-fn dark() -> Law { Law { smoke: 0.0, sun: 0.0 } }
+/// Numbers for the tests, so that they do not depend on how the world is tuned.
+fn plain() -> Law { Law {
+    rich: 5.7, smoke: 10.7, sun: 0.68, vent: 0.058, leaf: 0.044, rot: 0.24, bite: 0.019, soak: 0.0098, leak: 0.0012,
+    each: 0.0003, build: 2.0, flesh: 1.7, split: 0.31, hold: 0.8, store: 6.9, wear: 0.0031, mend: 0.023, toil: 0.5,
+    skin: 0.1, pace: 0.5, effort: 0.013, err: 0.1, harm: 0.5, sink: 0.062, melt: 0.00046, flow: 0.33, spread: 0.033,
+    bend: 1.6, share: 0.2, pick: 40.0,
+} }
+fn lit() -> Law { let l = plain(); l.smoke = 0.0; l }
+fn dark() -> Law { let l = lit(); l.sun = 0.0; l }
 
 /// All the material there is.
 fn Sea.matter(s: Sea) -> u64 {
@@ -36,7 +44,13 @@ fn Sea.matter(s: Sea) -> u64 {
 
 /// A small sea with some of everything in it, so that no test has to wait for that.
 fn dish(seed: u64) -> Sea {
-    let s = sea(seed, 24, 24, Law { smoke: 12.0, vent: 0.3, leaf: 0.3, rot: 0.6, bite: 0.3 })
+    let l = plain()
+    l.smoke = 12.0
+    l.vent = 0.3
+    l.leaf = 0.3
+    l.rot = 0.6
+    l.bite = 0.3
+    let s = sea(seed, 24, 24, l)
     for n in 0u64..60 {
         let c = cell([(n % 7, 100), ((n + 1) % 7, 100), (SIZE, 90), (MANY, (n % 4).to_u8())], (n % 24).to_f32() + 0.5, (n / 3).to_f32() + 0.5, 1.0)
         s.tally.taken += c.fuel.to_u64() + (c.mass.to_f32() * s.law.flesh).to_u64() + 1
@@ -102,7 +116,7 @@ test "who repairs itself wears out less, and who is worn feeds worse" {
     assert worn(0) > 0.3 && worn(200) < 0.6 * worn(0)
     let gains: Vec<u32> = []
     for half in [0u32, 5000] {
-        let s = still(Law { smoke: 0.0 })
+        let s = still(lit())
         s.cells.push(cell([(LIGHT, 200)], 6.5, 1.5, 1.0))
         s.cells[0].worn = half
         s.cells[0].fuel = 1000
@@ -116,7 +130,7 @@ test "who repairs itself wears out less, and who is worn feeds worse" {
 fn fed(part: u64, much: u8, y: f32, above: bool) -> u64 {
     let got: Vec<u64> = []
     for with in [false, true] {
-        let s = still(Law { smoke: 0.0 })
+        let s = still(lit())
         if above { for _ in 0..10 { s.cells.push(cell([(LIGHT, 200)], 6.5, 0.5, 4.0)) } }
         if with { s.cells.push(cell([(part, much)], 6.5, y, 1.0)) }
         s.step()
