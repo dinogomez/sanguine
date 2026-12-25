@@ -1,0 +1,97 @@
+/// What lives in the sea, in numbers and as a picture.
+namespace origin
+
+/// Ways of living: 4 sources of energy, by 3 of material, by whether it swims, by 3 sizes.
+pub const WAYS: u64 = 72
+
+/// Which of four is the largest.
+fn most(of: [f32; 4]) -> u64 { let k = 0u64; for i in 1u64..4 { if of[i] > of[k] { k = i } }; k }
+
+/// What a cell lives on, as a number below WAYS.
+pub fn Cell.way(c: Cell) -> u64 {
+    let (stuff, size) = (most(c.got), c.size())
+    most(c.fed) * 18 + (if stuff < DEAD { 0 } else { stuff - 1 }) * 6 + (if c.swims() { 3 } else { 0 }) + if size < 1.0 { 0 } else if size < 4.0 { 1 } else { 2 }
+}
+
+/// Whether light gives it most of its energy, and others at least a quarter of its material.
+pub fn Cell.flytrap(c: Cell) -> bool { most(c.fed) == LIGHT && 3.0 * (c.got[DEAD] + c.got[ALIVE]) >= c.got[0] && c.got[ALIVE] > c.got[DEAD] }
+
+pub fn head() -> str {
+    let out = "tick,cells,living,dead,water,born,starved,eaten,fell,rotted,bitten,vent,light,digest,store,repair,guard,swim,broken,size,depth,flytrap,depth0,depth1,depth2,depth3"
+    for k in 0..WAYS { out.push(",w${k}") }
+    out.push("\n")
+    out
+}
+
+/// A line of the table. Genes and ways are shares of all that lives, by mass. Depths are means of all, and of those that live on the
+/// vents, on light, on the dead and on the living.
+pub fn Sea.line(s: Sea) -> str {
+    let (all, parts, size, depth, trap, deep, ways) = (0.0f64, [0.0f64; 8], 0.0f64, 0.0f64, 0.0f64, [(0.0f64, 0.0f64); 4], [0.0f64 for _ in 0..WAYS])
+    for c in s.cells {
+        let m = c.mass.to_f64() / UNIT.to_f64()
+        all += m
+        for k in 0..PARTS { parts[k] += m * c.on(k).to_f64() }
+        size += m * c.size().to_f64()
+        depth += m * c.y.to_f64()
+        if c.flytrap() { trap += m }
+        ways[c.way()] += m
+        let (n, d) = deep[most(c.fed)]
+        deep[most(c.fed)] = (n + m, d + m * c.y.to_f64())
+    }
+    let (dead, water, t, per) = (0u64, 0u64, s.tally, all.max(0.000001))
+    for d in s.dead { dead += d.to_u64() }
+    for w in s.water { water += w.to_u64() }
+    let out = "${s.tick},${s.cells.len()},${all},${dead.to_f64() / 10000.0},${water.to_f64() / 10000.0},${t.born},${t.starved},${t.eaten},${t.fell / 10000},${t.rotted / 10000},${t.bitten / 10000}"
+    for p in parts { out.push(",${p / per}") }
+    out.push(",${size / per},${depth / per},${trap / per}")
+    for (n, d) in deep { out.push(",${d / n.max(0.000001)}") }
+    for w in ways { out.push(",${w / per}") }
+    out.push("\n")
+    out
+}
+
+/// A picture as a PPM file: dots on black, as large as the cells are, so many pixels to a box. What lies dead is brown, and the smoke of the vents dark red.
+pub fn Sea.picture(s: Sea, scale: u32) -> Vec<u8> {
+    let (w, h) = (s.wide.to_u32() * scale, s.deep.to_u32() * scale)
+    let header = "P6 ${w} ${h} 255\n"
+    let f = std.bytes.of_str(header)
+    let start = f.len()
+    for y in 0..h { for x in 0..w {
+        let g = s.box(x.to_f32() / scale.to_f32(), y.to_f32() / scale.to_f32())
+        let (d, v) = ((s.dead[g].to_f32() / UNIT * 6.0).min(70.0), (s.smoke[g].to_f32() / UNIT * 12.0).min(80.0))
+        f.push((d + v).to_u8()); f.push((0.7 * d).to_u8()); f.push((0.4 * d).to_u8())
+    } }
+    let hues: [[f32; 3]; 4] = [[255.0, 80.0, 50.0], [60.0, 220.0, 90.0], [255.0, 215.0, 60.0], [215.0, 90.0, 255.0]]
+    for c in s.cells {
+        let (all, rgb) = ((c.fed[0] + c.fed[1] + c.fed[2] + c.fed[3]).max(0.001), [0.0f32; 3])
+        for k in 0u64..4 { for j in 0u64..3 { rgb[j] += hues[k][j] * c.fed[k] / all } }
+        let (r, cx, cy) = (0.35 * scale.to_f32() * (c.mass.to_f32() / UNIT).sqrt().max(0.4), c.x * scale.to_f32(), c.y * scale.to_f32())
+        for y in (cy - r).max(0.0).to_u32()..std.num.min((cy + r).to_u32() + 1, h) { for x in (cx - r).max(0.0).to_u32()..std.num.min((cx + r).to_u32() + 1, w) {
+            let (dx, dy) = (x.to_f32() + 0.5 - cx, y.to_f32() + 0.5 - cy)
+            if dx * dx + dy * dy <= r * r { for k in 0u64..3 { f[start + (y * w + x).to_u64() * 3 + k] = rgb[k].to_u8() } }
+        } }
+    }
+    f
+}
+
+/// Sets a number of the world from `name=number`. No if there is none of that name, or if the sea could not hold it: no more
+/// may leave a box in a tick than there is in it.
+pub fn Law.set(mut l: Law, word: str) -> bool {
+    let at = word.find("=") ?? 0
+    let v = std.num.parse_f32(word[std.num.min(at + 1, word.len())..]) ?? -1.0
+    let name = word[0..at]
+    let most = if name == "rich" { 40.0f32 } else if name == "flow" { 2.0 } else if name == "spread" { 0.1 } else if name == "sink" { 0.2 } else if name == "melt" || name == "wear" { 1.0 } else { 100.0 }
+    if !(v >= 0.0 && v <= most) { return false }
+    match name {
+        "rich" => { l.rich = v }, "smoke" => { l.smoke = v }, "sun" => { l.sun = v },
+        "vent" => { l.vent = v }, "leaf" => { l.leaf = v }, "rot" => { l.rot = v }, "bite" => { l.bite = v },
+        "soak" => { l.soak = v }, "leak" => { l.leak = v }, "each" => { l.each = v },
+        "build" => { l.build = v }, "flesh" => { l.flesh = v }, "split" => { l.split = v },
+        "hold" => { l.hold = v }, "store" => { l.store = v },
+        "wear" => { l.wear = v }, "mend" => { l.mend = v }, "toil" => { l.toil = v }, "skin" => { l.skin = v },
+        "pace" => { l.pace = v }, "effort" => { l.effort = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
+        "sink" => { l.sink = v }, "melt" => { l.melt = v }, "flow" => { l.flow = v }, "spread" => { l.spread = v },
+        _ => { return false }
+    }
+    true
+}

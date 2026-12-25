@@ -1,0 +1,424 @@
+/// A flat sea, light above and vents below. Life begins as one cell at a vent, and these are all the rules:
+///
+///  1. A cell needs two things. Energy keeps it alive, and material lets it grow. Material is never made or lost.
+///  2. Energy comes in as light, and as chemicals from the vents, and leaves as heat. Flesh holds some, alive or dead.
+///  3. A cell takes up material from the water through its surface, so a small one is quicker at it for its size.
+///  4. It wears out all the time, and does everything worse the more it is worn. Repair costs energy.
+///  5. Without energy it dies. What is left sinks, and dissolves very slowly.
+///  6. A cell that is large enough divides in two. That costs a lot of energy.
+///  7. Its genes say how it shares out a fixed budget: on using chemicals, catching light, digesting, storing, repairing, protecting
+///     itself and swimming. What digests works on the dead and on whoever is near. The larger the prey, the harder that is.
+///  8. When a cell divides, a copy of the genes goes wrong now and then. Half of all mistakes break something: that part of the budget
+///     does nothing.
+///  9. Currents turn the water over, and with it the material.
+namespace origin
+
+/// So many units are 1 of material, and as many are 1 of energy.
+pub const UNIT: f32 = 10000.0
+
+/// What a budget can be spent on. BROKEN is good for nothing.
+pub const VENT: u64 = 0
+pub const LIGHT: u64 = 1
+pub const DIGEST: u64 = 2
+pub const STORE: u64 = 3
+pub const REPAIR: u64 = 4
+pub const GUARD: u64 = 5
+pub const SWIM: u64 = 6
+pub const BROKEN: u64 = 7
+pub const PARTS: u64 = 8
+/// How heavy a cell gets before it divides, from a quarter to 16.
+pub const SIZE: u64 = 8
+/// Where it goes when it is short of energy, and then when it is not: up or down, and to or away from others. 128 is neither.
+pub const RISE: u64 = 9
+pub const SEEK: u64 = 10
+pub const GENES: u64 = 13
+
+/// Where energy and material come from.
+pub const DEAD: u64 = 2
+pub const ALIVE: u64 = 3
+
+/// The numbers of this world, in material, energy, boxes and ticks. Each is set from outside by its name, to search for good ones and
+/// to take a rule away.
+@derive(Copy)
+pub struct Law {
+    /// How much material there is in a box, how much chemicals come out of a vent in a tick, and how much light falls on a box.
+    pub rich: f32 = 2.0, pub smoke: f32 = 3.0, pub sun: f32 = 0.6,
+    /// What a cell of mass 1 takes in a tick if it spends everything on that: chemicals, light, the dead, and the living.
+    pub vent: f32 = 0.03, pub leaf: f32 = 0.03, pub rot: f32 = 0.03, pub bite: f32 = 0.1,
+    /// How much material a cell of mass 1 soaks up in a tick, where the water is rich.
+    pub soak: f32 = 0.015,
+    /// What it costs to be alive, for each unit of mass and for each cell.
+    pub leak: f32 = 0.002, pub each: f32 = 0.0003,
+    /// What it costs to turn material into flesh, how much of that the flesh holds, and what it costs to divide.
+    pub build: f32 = 1.0, pub flesh: f32 = 0.6, pub split: f32 = 0.3,
+    /// How much energy each unit of mass can hold with nothing spent on storing, and how much more with everything.
+    pub hold: f32 = 0.8, pub store: f32 = 4.0,
+    /// How much of a cell wears out in a tick, how much it can repair if it spends everything on that, and what that costs.
+    pub wear: f32 = 0.002, pub mend: f32 = 0.02, pub toil: f32 = 0.5,
+    /// How hard a cell that spends nothing on it is to digest, beside one that spends everything.
+    pub skin: f32 = 0.1,
+    /// How fast it swims if it spends everything on that, and what that costs.
+    pub pace: f32 = 0.3, pub effort: f32 = 0.01,
+    /// How often a copy goes wrong, and how often that breaks something.
+    pub err: f32 = 0.1, pub harm: f32 = 0.5,
+    /// How fast the dead sink and dissolve, how strong the currents are, and how fast what is in the water spreads.
+    pub sink: f32 = 0.05, pub melt: f32 = 0.0005, pub flow: f32 = 0.5, pub spread: f32 = 0.02,
+}
+
+@derive(Copy)
+pub struct Cell {
+    pub x: f32 = 0.0, pub y: f32 = 0.0,
+    /// Its material, how much of that is worn out, and its energy.
+    pub mass: u32 = 0, pub worn: u32 = 0, pub fuel: u32 = 0,
+    pub genes: [u8; 13] = [0u8; 13],
+    /// Where its energy and its material came from. Both halves of a cell that divides remember half of it.
+    pub fed: [f32; 4] = [0.0f32; 4], pub got: [f32; 4] = [0.0f32; 4],
+}
+
+@derive(Copy)
+pub struct Tally {
+    pub born: u64 = 0, pub starved: u64 = 0, pub eaten: u64 = 0,
+    /// Energy that cells took from the vents and from light, and that became heat.
+    pub taken: u64 = 0, pub heat: u64 = 0,
+    /// Material that fell dead, and how much of the dead was digested, and of the living.
+    pub fell: u64 = 0, pub rotted: u64 = 0, pub bitten: u64 = 0,
+}
+
+pub struct Sea {
+    pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {},
+    pub wide: u64 = 0, pub deep: u64 = 0,
+    /// What is in each box: material in the water, chemicals, and the dead.
+    pub water: Vec<i32> = [], pub smoke: Vec<i32> = [], pub dead: Vec<i32> = [],
+    pub cells: Vec<Cell> = [], pub tally: Tally = Tally {},
+    /// Worked out anew in every tick: where the cells of each box begin when they are in order of boxes, who they are, how much
+    /// lives in it, and how much light its cells catch for each unit that they spend on it.
+    priv bins: Vec<u32> = [], priv order: Vec<u32> = [], priv crowd: Vec<f32> = [], priv shine: Vec<f32> = [],
+    /// How strongly the water turns at the upper left corner of each box, and of the boxes that would be below the last row.
+    priv turns: Vec<f32> = [],
+}
+
+/// Those that first lived could use chemicals, repair themselves and store a little. A quarter of what they had did nothing.
+pub fn first() -> [u8; 13] { [120, 0, 0, 30, 40, 0, 0, 65, 85, 128, 128, 128, 128] }
+
+/// A sea with one cell, at the middle one of three vents.
+pub fn sea(seed: u64, wide: u64, deep: u64, law: Law) -> Sea {
+    let n = wide * deep
+    let s = Sea { seed: seed, law: law, wide: wide, deep: deep, smoke: [0i32 for _ in 0..n], dead: [0i32 for _ in 0..n] }
+    s.water = [(law.rich * UNIT).to_i32() for _ in 0..n]
+    let c = Cell { x: wide.to_f32() / 2.0 + 0.5, y: deep.to_f32() - 0.5, mass: (0.5 * UNIT).to_u32(), fuel: (0.5 * UNIT).to_u32(), genes: first() }
+    // Its material comes from the water, and its energy with it.
+    let g = s.box(c.x, c.y)
+    c.mass = std.num.min(c.mass, s.water[g].to_u32())
+    s.water[g] -= c.mass.to_i32()
+    s.tally.taken = c.fuel.to_u64() + (c.mass.to_f32() * law.flesh).to_u64()
+    s.cells.push(c)
+    s
+}
+
+@inline
+pub fn Sea.box(s: Sea, x: f32, y: f32) -> u64 { std.num.min(y.to_u64(), s.deep - 1) * s.wide + std.num.min(x.to_u64(), s.wide - 1) }
+
+/// The share of its budget that a cell spends on that.
+@inline
+pub fn Cell.on(c: Cell, part: u64) -> f32 { c.genes[part].to_f32() / 255.0 }
+
+/// How heavy it gets before it divides.
+@inline
+pub fn Cell.size(c: Cell) -> f32 { 0.25 * (c.genes[SIZE].to_f32() / 255.0 * 6.0).exp2() }
+
+pub fn Sea.step(mut s: Sea) {
+    let r = sanguine.random(s.seed, s.tick, 0)
+    s.sort()
+    s.eddies()
+    s.shines()
+    s.bites(mut r)
+    s.live(mut r)
+    s.go(mut r)
+    s.stir()
+    s.tick += 1
+}
+
+/// Puts the cells in order of the boxes that they are in.
+fn Sea.sort(mut s: Sea) {
+    let n = s.wide * s.deep
+    s.bins = [0u32 for _ in 0..n + 2]
+    s.crowd = [0.0f32 for _ in 0..n]
+    s.order = [0u32 for _ in 0..s.cells.len()]
+    for c in s.cells { let g = s.box(c.x, c.y); s.bins[g + 2] += 1; s.crowd[g] += c.mass.to_f32() / UNIT }
+    for g in 2..n + 2 { s.bins[g] += s.bins[g - 1] }
+    for i in 0..s.cells.len() { let g = s.box(s.cells[i].x, s.cells[i].y) + 1; s.order[s.bins[g].to_u64()] = i.to_u32(); s.bins[g] += 1 }
+}
+
+/// Light falls from box to box, and water and those who catch it leave less for whoever is below.
+fn Sea.shines(mut s: Sea) {
+    let l = s.law
+    let nets = [0.0f32 for _ in 0..s.wide * s.deep]
+    for c in s.cells { nets[s.box(c.x, c.y)] += c.on(LIGHT) * c.mass.to_f32() / UNIT }
+    let sky = [l.sun for _ in 0..s.wide]
+    s.shine = [0.0f32 for _ in 0..s.wide * s.deep]
+    for g in 0..s.wide * s.deep {
+        let light = sky[g % s.wide]
+        if l.sun <= 0.0 { continue }
+        // What each unit catches in bright light, as a share of all that falls on a box, says how fast it gets dark.
+        let caught = if nets[g] > 0.0 { light * (1.0 - (0.0 - nets[g] * l.leaf / l.sun).exp()) } else { 0.0 }
+        s.shine[g] = if nets[g] > 0.001 { caught / nets[g] } else { l.leaf * light / l.sun }
+        sky[g % s.wide] = (light - caught) * 0.94
+    }
+}
+
+/// Everybody who can digest tries it on somebody in the same box.
+fn Sea.bites(mut s: Sea, mut r: std.rand.Rng) {
+    let l = s.law
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.genes[DIGEST] == 0 || c.mass == 0 { continue }
+        let g = s.box(c.x, c.y)
+        let (from, many) = (s.bins[g].to_u64(), (s.bins[g + 1] - s.bins[g]).to_u64())
+        if many < 2 { continue }
+        let j = s.order[from + r.below(many)].to_u64()
+        let p = s.cells[j]
+        if j == i || p.mass == 0 { continue }
+        let (able, tough) = (c.on(DIGEST) * c.mass.to_f32(), (l.skin + p.on(GUARD)) * p.mass.to_f32())
+        let n = std.num.min((l.bite * able * c.fit() * able / (able + tough)).to_u32(), p.mass)
+        if n == 0 { continue }
+        // It gets the energy that this much of the other had stored, too.
+        let fuel = (p.fuel.to_u64() * n.to_u64() / p.mass.to_u64()).to_u32()
+        p.worn -= (p.worn.to_u64() * n.to_u64() / p.mass.to_u64()).to_u32()
+        p.mass -= n
+        p.fuel -= fuel
+        s.cells[j] = p
+        s.tally.bitten += n.to_u64()
+        if p.mass == 0 { s.tally.eaten += 1 }
+        c.fuel += fuel
+        c.fed[ALIVE] += fuel.to_f32()
+        s.cells[i] = c
+        s.eats(i, n, ALIVE)
+    }
+}
+
+/// How well a cell does what it does.
+@inline
+fn Cell.fit(c: Cell) -> f32 { 1.0 - c.worn.to_f32() / c.mass.to_f32() }
+
+/// So much flesh is digested. That sets its energy free, and what the cell does not build into itself goes into the water.
+fn Sea.eats(mut s: Sea, i: u64, n: u32, from: u64) {
+    let gain = s.flesh(n)
+    s.cells[i].fuel += gain
+    s.cells[i].fed[from] += gain.to_f32()
+    let used = s.grows(i, n, from)
+    let g = s.box(s.cells[i].x, s.cells[i].y)
+    s.water[g] += (n - used).to_i32()
+}
+
+/// The energy in so much flesh.
+@inline
+fn Sea.flesh(s: Sea, n: u32) -> u32 { (n.to_f32() * s.law.flesh).to_u32() }
+
+/// A cell builds as much of that into itself as it has room and energy for. It says how much.
+fn Sea.grows(mut s: Sea, i: u64, n: u32, from: u64) -> u32 {
+    let (l, c) = (s.law, s.cells[i])
+    let room = (c.size() * UNIT - c.mass.to_f32()).max(0.0)
+    // It keeps a fifth of what it can store.
+    let spare = (c.fuel.to_f32() - 0.2 * c.full(l)).max(0.0) / l.build
+    let used = std.num.min(n, room.min(spare).to_u32())
+    let cost = std.num.min((used.to_f32() * l.build).to_u32(), c.fuel)
+    c.mass += used
+    c.fuel -= cost
+    c.got[from] += used.to_f32()
+    s.cells[i] = c
+    used
+}
+
+/// How much energy a cell can store.
+@inline
+fn Cell.full(c: Cell, l: Law) -> f32 { c.mass.to_f32() * (l.hold + l.store * c.on(STORE)) }
+
+/// A tick in the life of everybody: they feed, wear out, repair, divide and die.
+fn Sea.live(mut s: Sea, mut r: std.rand.Rng) {
+    let l = s.law
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.mass == 0 { continue }
+        let (g, m) = (s.box(c.x, c.y), c.mass.to_f32())
+        let able = m * c.fit()
+        let near = s.smoke[g].to_f32()
+        let smoke = std.num.min((l.vent * c.on(VENT) * able * near / (near + 0.5 * UNIT)).to_u32(), s.smoke[g].to_u32())
+        s.smoke[g] -= smoke.to_i32()
+        let light = (s.shine[g] * c.on(LIGHT) * able).to_u32()
+        c.fuel += smoke + light
+        c.fed[VENT] += smoke.to_f32()
+        c.fed[LIGHT] += light.to_f32()
+        s.tally.taken += (smoke + light).to_u64()
+        s.cells[i] = c
+        let lies = s.dead[g].to_f32()
+        let rot = std.num.min((l.rot * c.on(DIGEST) * able * lies / (lies + 0.5 * UNIT)).to_u32(), s.dead[g].to_u32())
+        if rot > 0 { s.dead[g] -= rot.to_i32(); s.tally.rotted += rot.to_u64(); s.eats(i, rot, DEAD) }
+        let there = s.water[g].to_f32()
+        let sip = std.num.min((l.soak * UNIT * (m / UNIT).cbrt() * (m / UNIT).cbrt() * c.fit() * there / (there + 0.5 * UNIT)).to_u32(), s.water[g].to_u32())
+        let used = s.grows(i, sip, 0)
+        s.water[g] -= used.to_i32()
+        c = s.cells[i]
+        c.worn += (l.wear * (c.mass - c.worn).to_f32()).to_u32()
+        let mend = std.num.min(std.num.min((l.mend * c.on(REPAIR) * m).to_u32(), c.worn), if l.toil > 0.0 { (c.fuel.to_f32() / l.toil).to_u32() } else { c.worn })
+        c.worn -= mend
+        let cost = std.num.min((l.leak * m + l.each * UNIT + l.toil * mend.to_f32()).to_u32(), c.fuel)
+        // What it cannot store is lost.
+        c.fuel = std.num.min(c.fuel - cost, c.full(l).to_u32())
+        s.cells[i] = c
+        if c.fuel == 0 || c.mass < 500 {
+            s.tally.starved += 1
+            s.falls(c)
+            s.cells[i].mass = 0
+            s.cells[i].fuel = 0
+        } else if c.mass.to_f32() >= 0.98 * c.size() * UNIT && c.fuel.to_f32() > 1.5 * l.split * c.mass.to_f32() { s.divides(i, mut r) }
+    }
+    let kept: Vec<Cell> = []
+    for c in s.cells { if c.mass > 0 { kept.push(c) } }
+    s.cells = kept
+    // Heat is what came in and is not there any more.
+    s.tally.heat = s.tally.taken - std.num.min(s.tally.taken, s.energy())
+}
+
+/// The energy in everybody, alive or dead.
+pub fn Sea.energy(s: Sea) -> u64 {
+    let (n, flesh) = (0u64, 0u64)
+    for c in s.cells { n += c.fuel.to_u64(); flesh += c.mass.to_u64() }
+    for d in s.dead { flesh += d.to_u64() }
+    n + (flesh.to_f64() * s.law.flesh.to_f64()).to_u64()
+}
+
+fn Sea.falls(mut s: Sea, c: Cell) {
+    s.dead[s.box(c.x, c.y)] += c.mass.to_i32()
+    s.tally.fell += c.mass.to_u64()
+}
+
+/// A cell becomes two.
+fn Sea.divides(mut s: Sea, i: u64, mut r: std.rand.Rng) {
+    let (l, c) = (s.law, s.cells[i])
+    c.fuel -= (l.split * c.mass.to_f32()).to_u32()
+    for k in 0u64..4 { c.fed[k] *= 0.5; c.got[k] *= 0.5 }
+    let new = c
+    new.mass = c.mass / 2
+    new.worn = c.worn / 2
+    new.fuel = c.fuel / 2
+    c.mass -= new.mass
+    c.worn -= new.worn
+    c.fuel -= new.fuel
+    if r.unit_f32() < l.err {
+        new.genes = mistake(new.genes, l.harm, mut r)
+        while r.below(3) == 0 { new.genes = mistake(new.genes, l.harm, mut r) }
+    }
+    s.cells[i] = c
+    s.cells.push(new)
+    s.tally.born += 1
+}
+
+/// Genes with a mistake in them. Some of the budget goes from one part to another, or a wish or the size changes a little.
+pub fn mistake(genes: [u8; 13], harm: f32, mut r: std.rand.Rng) -> [u8; 13] {
+    let g = genes
+    let much = 1 + r.below(32).to_u32()
+    if r.below(3) == 0 {
+        let k = SIZE + r.below(GENES - SIZE)
+        g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()
+        return g
+    }
+    // The more is spent on a part, the more often it is hit.
+    let (at, from) = (r.below(255).to_u32(), 0u64)
+    while at >= g[from].to_u32() { at -= g[from].to_u32(); from += 1 }
+    let to = if r.unit_f32() < harm { BROKEN } else { r.below(PARTS - 1) }
+    let n = std.num.min(much, g[from].to_u32()).to_u8()
+    g[from] -= n
+    g[to] += n
+    g
+}
+
+/// How a cell with those genes wants to move: across and down, together at most 1. It is told where more others are.
+fn Sea.wish(s: Sea, c: Cell) -> (f32, f32) {
+    let k = if c.fuel.to_f32() < 0.5 * c.full(s.law) { 0u64 } else { 2 }
+    let (rise, seek) = ((c.genes[RISE + k].to_f32() - 128.0) / 127.0, (c.genes[SEEK + k].to_f32() - 128.0) / 127.0)
+    let g = s.box(c.x, c.y)
+    let (x, y) = (g % s.wide, g / s.wide)
+    let (left, right) = (s.crowd[y * s.wide + (x + s.wide - 1) % s.wide], s.crowd[y * s.wide + (x + 1) % s.wide])
+    let (up, down) = (if y > 0 { s.crowd[g - s.wide] } else { 0.0 }, if y + 1 < s.deep { s.crowd[g + s.wide] } else { 0.0 })
+    let all = left + right + up + down + 0.1
+    let (dx, dy) = (seek * (right - left) / all, seek * (down - up) / all - rise)
+    let far = (dx * dx + dy * dy).sqrt().max(1.0)
+    (dx / far, dy / far)
+}
+
+/// Whether a cell can swim and does.
+pub fn Cell.swims(c: Cell) -> bool {
+    let far = 0u32
+    for k in RISE..GENES { far = std.num.max(far, std.num.max(c.genes[k].to_u32(), 128) - std.num.min(c.genes[k].to_u32(), 128)) }
+    c.genes[SWIM] >= 13 && far >= 25
+}
+
+/// The currents: two pairs of large eddies that wander along the sea. What crosses the side of a box is the difference between its
+/// two corners, so as much water comes into every box as goes out.
+fn Sea.eddies(mut s: Sea) {
+    let along = [{ let at = 2.0 * x.to_f32() / s.wide.to_f32() + (s.tick % 20000).to_f32() * 0.00005; (6.2831855 * at).sin() } for x in 0..s.wide]
+    let down = [(3.1415927 * y.to_f32() / s.deep.to_f32()).sin() for y in 0..s.deep + 1]
+    s.turns = [s.law.flow * along[n % s.wide] * down[n / s.wide] for n in 0..s.wide * (s.deep + 1)]
+}
+
+/// Everybody drifts and swims.
+fn Sea.go(mut s: Sea, mut r: std.rand.Rng) {
+    let (l, w, h) = (s.law, s.wide.to_f32(), s.deep.to_f32())
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        let g = s.box(c.x, c.y)
+        let (u, v) = (s.turns[g + s.wide] - s.turns[g], s.turns[g] - s.turns[g / s.wide * s.wide + (g + 1) % s.wide])
+        let (dx, dy) = (0.0f32, 0.0f32)
+        if c.genes[SWIM] > 0 {
+            let (wx, wy) = s.wish(c)
+            let cost = l.effort * c.on(SWIM) * c.mass.to_f32() * (wx * wx + wy * wy)
+            c.fuel -= std.num.min(cost.to_u32(), std.num.max(c.fuel, 1) - 1)
+            let fast = l.pace * c.on(SWIM) * c.fit()
+            dx = wx * fast
+            dy = wy * fast
+        }
+        c.x += u + dx + 0.2 * (r.unit_f32() - 0.5)
+        if c.x < 0.0 { c.x += w }
+        if c.x >= w { c.x -= w }
+        c.y = (c.y + v + dy + 0.2 * (r.unit_f32() - 0.5)).clamp(0.0, h - 0.01)
+        s.cells[i] = c
+    }
+}
+
+/// What is in the water drifts and spreads, the dead sink and dissolve, and the vents smoke.
+fn Sea.stir(mut s: Sea) {
+    let (l, w, h) = (s.law, s.wide, s.deep)
+    // How much of what is in a box goes to the right and down in a tick, less than 0 if it comes from there.
+    let right = [{ let e = n / w * w + (n + 1) % w; s.turns[e + w] - s.turns[e] } for n in 0..w * h]
+    let down = [{ let e = n / w * w + (n + 1) % w; s.turns[n + w] - s.turns[e + w] } for n in 0..w * h]
+    s.water = carried(s.water, right, down, w, l.spread, 0.0)
+    s.smoke = carried(s.smoke, right, down, w, l.spread, 0.0)
+    s.dead = carried(s.dead, right, down, w, 0.0, l.sink)
+    for g in 0..w * h {
+        s.smoke[g] -= (s.smoke[g].to_f32() * 0.002).to_i32()
+        let n = std.num.min((s.dead[g].to_f32() * l.melt).ceil().to_i32(), s.dead[g])
+        s.dead[g] -= n
+        s.water[g] += n
+    }
+    for k in 0u64..3 { s.smoke[(h - 1) * w + (2 * k + 1) * w / 6] += (l.smoke * UNIT).to_i32() }
+}
+
+/// The same amounts a tick later. What leaves one box comes into the next, so nothing is lost.
+@inline(never)
+fn carried(old: [i32], right: [f32], down: [f32], w: u64, spread: f32, sink: f32) -> Vec<i32> requires right.len == old.len && down.len == old.len {
+    let new = old.to_vec()
+    for g in 0..old.len {
+        let e = g / w * w + (g + 1) % w
+        let (here, there) = (old[g].to_f32(), old[e].to_f32())
+        let n = (spread * (here - there) + if right[g] > 0.0 { here * right[g] } else { there * right[g] }).to_i32()
+        new[g] -= n
+        new[e] += n
+        if g + w < old.len {
+            let (under, v) = (old[g + w].to_f32(), down[g] + sink)
+            let n = (spread * (here - under) + if v > 0.0 { here * v } else { under * v }).to_i32()
+            new[g] -= n
+            new[g + w] += n
+        }
+    }
+    new
+}

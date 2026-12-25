@@ -1,0 +1,183 @@
+/// What stays true whatever evolves, and what each rule does to one or two cells.
+namespace origin
+
+/// A cell that spends its budget like that and does nothing else, with energy for a while.
+fn cell(parts: [(u64, u8)], x: f32, y: f32, mass: f32) -> Cell {
+    let c = Cell { x: x, y: y, mass: (mass * UNIT).to_u32(), fuel: (0.5 * mass * UNIT).to_u32() }
+    c.genes = [0, 0, 0, 0, 0, 0, 0, 255, 255, 128, 128, 128, 128]
+    for (k, v) in parts { c.genes[k] = v; if k < BROKEN { c.genes[BROKEN] -= v } }
+    c
+}
+
+/// Still water with nobody in it, without what the law leaves out.
+fn still(law: Law) -> Sea {
+    let l = law
+    l.flow = 0.0
+    let s = sea(1, 12, 12, l)
+    s.cells = []
+    s
+}
+
+/// All the material there is. It never changes.
+fn Sea.matter(s: Sea) -> u64 {
+    let n = 0u64
+    for w in s.water { n += w.to_u64() }
+    for d in s.dead { n += d.to_u64() }
+    for c in s.cells { n += c.mass.to_u64() }
+    n
+}
+
+test "material is never made or lost, energy never comes from nothing, and budgets stay whole" {
+    for seed in 1u64..4 {
+        let s = sea(seed, 24, 24, Law { smoke: 12.0, flow: 0.3, bite: 0.1 })
+        let (all, heat) = (s.matter(), 0u64)
+        // Some of everything, so that no test has to wait for it.
+        for n in 0u64..60 {
+            let c = cell([(n % 7, 100), ((n + 1) % 7, 100), (SIZE, 120)], (n % 24).to_f32() + 0.5, (n / 3).to_f32() + 0.5, 1.0)
+            all += c.mass.to_u64()
+            s.tally.taken += c.fuel.to_u64() + (c.mass.to_f32() * 0.6).to_u64() + 1
+            s.cells.push(c)
+        }
+        for _ in 0..1500 {
+            s.step()
+            assert s.matter() == all
+            assert s.tally.heat >= heat && s.energy() <= s.tally.taken
+            heat = s.tally.heat
+        }
+        assert s.tally.born > 100 && s.tally.bitten > 0 && s.tally.rotted > 0
+        for w in s.water { assert w >= 0 }
+        for d in s.dead { assert d >= 0 }
+        for c in s.cells {
+            let sum = 0u32
+            for k in 0..PARTS { sum += c.genes[k].to_u32() }
+            assert sum == 255 && c.worn <= c.mass && c.y >= 0.0 && c.y < 24.0 && c.x >= 0.0 && c.x < 24.0
+        }
+    }
+}
+
+fn run(seed: u64) -> str { let s = sea(seed, 24, 24, Law { smoke: 12.0 }); for _ in 0..1200 { s.step() }; s.line() }
+
+test "the same seed gives the same sea, and another seed another" {
+    assert run(3) == run(3) && run(3) != run(4)
+}
+
+fn lasts(store: u8) -> u64 {
+    let s = still(Law { smoke: 0.0, sun: 0.0 })
+    let c = cell([(STORE, store)], 6.0, 6.0, 1.0)
+    c.fuel = (c.full(s.law)).to_u32()
+    s.cells.push(c)
+    while s.cells.len() > 0 && s.tick < 5000 { s.step() }
+    assert s.tally.starved == 1 && s.tally.fell > 9000
+    s.tick
+}
+
+test "a cell without food lives as long as what it stored lasts, and longer if it stores more" {
+    let (little, much) = (lasts(0), lasts(200))
+    assert little > 100 && much > 2 * little
+}
+
+fn worn(mend: u8) -> f32 {
+    let s = still(Law { smoke: 0.0, sun: 0.0 })
+    let c = cell([(REPAIR, mend)], 6.0, 6.0, 1.0)
+    c.fuel = 40000
+    s.law.hold = 9.0
+    s.cells.push(c)
+    for _ in 0..300 { s.step() }
+    s.cells[0].worn.to_f32() / s.cells[0].mass.to_f32()
+}
+
+test "who repairs itself wears out less" {
+    assert worn(0) > 0.3 && worn(100) < 0.5 * worn(0)
+}
+
+fn fed(part: u64, y: f32, above: bool) -> f32 {
+    let s = still(Law { smoke: 0.0 })
+    s.cells.push(cell([(part, 200)], 6.5, y, 1.0))
+    if above { for _ in 0..20 { s.cells.push(cell([(LIGHT, 200)], 6.5, 0.5, 4.0)) } }
+    s.step()
+    s.cells[0].fed[LIGHT]
+}
+
+test "light feeds only who catches it, the more the higher up, and whoever is above takes it from those below" {
+    let (high, low, shaded) = (fed(LIGHT, 1.5, false), fed(LIGHT, 9.5, false), fed(LIGHT, 1.5, true))
+    assert fed(VENT, 1.5, false) == 0.0 && high > low && low > 0.0 && shaded < 0.5 * high
+}
+
+fn bitten(guard: u8, able: u8) -> u64 {
+    let s = still(Law { smoke: 0.0, sun: 0.0, rot: 0.0 })
+    s.cells.push(cell([(DIGEST, able)], 6.5, 6.5, 1.0))
+    s.cells.push(cell([(GUARD, guard)], 6.5, 6.5, 1.0))
+    for _ in 0..6 { for c in 0u64..2 { s.cells[c].x = 6.5; s.cells[c].y = 6.5 }; s.step() }
+    s.tally.bitten
+}
+
+test "who digests eats the living beside it and the dead under it, and a guard makes that harder" {
+    assert bitten(0, 0) == 0 && bitten(0, 200) > 500 && 3 * bitten(200, 200) < 2 * bitten(0, 200)
+    let s = still(Law { smoke: 0.0, sun: 0.0, sink: 0.0 })
+    for g in 0..s.dead.len() { s.dead[g] = 20000 }
+    s.cells.push(cell([(DIGEST, 200)], 6.5, 6.5, 1.0))
+    for _ in 0..20 { s.step() }
+    assert s.tally.rotted > 1000 && s.cells[0].got[DEAD] > 0.0 && s.cells[0].fed[DEAD] > 0.0
+}
+
+fn soaked(mass: f32) -> f32 { let s = still(Law { smoke: 0.0, sun: 0.0 }); s.cells.push(cell([], 6.5, 6.5, mass)); s.step(); s.cells[0].got[0] / mass }
+
+test "a small cell soaks up more for its size, and who divides shares out everything" {
+    assert soaked(0.5) > 1.5 * soaked(4.0)
+    let s = still(Law { smoke: 0.0, sun: 0.0, err: 0.0 })
+    let c = cell([(SIZE, 85)], 6.5, 6.5, 1.0)
+    c.fuel = 12000
+    s.cells.push(c)
+    s.step()
+    let (a, b) = (s.cells[0], s.cells[1])
+    assert s.cells.len() == 2 && a.genes == b.genes && a.mass - b.mass < 2 && a.fuel - b.fuel < 2 && a.fuel + b.fuel < 9000
+}
+
+fn goes(gene: u64, wish: u8, fuel: u32) -> f32 {
+    let s = still(Law { smoke: 0.0, sun: 0.0 })
+    s.cells.push(cell([(SWIM, 200), (gene, wish)], 6.5, 6.5, 1.0))
+    s.cells[0].fuel = fuel
+    for _ in 0..12 { s.step() }
+    s.cells[0].y
+}
+
+test "who swims goes where its genes say" {
+    // The first pair of wishes is for when it is short of energy, the second for when it is not.
+    assert goes(RISE + 2, 255, 8000) < 5.5 && goes(RISE + 2, 1, 8000) > 7.5 && (goes(RISE, 255, 8000) - 6.5).abs() < 0.8 && goes(RISE, 255, 2500) < 5.5
+    let s = still(Law { smoke: 0.0, sun: 0.0 })
+    s.cells.push(cell([(SWIM, 200), (SEEK + 2, 255)], 5.5, 6.5, 1.0))
+    for _ in 0..5 { s.cells.push(cell([], 7.5, 6.5, 1.0)) }
+    s.sort()
+    s.cells[0].x = 6.5
+    let (dx, _) = s.wish(s.cells[0])
+    assert dx > 0.0
+}
+
+test "mistakes keep the budget whole, and half of them break something" {
+    let (r, broken) = (std.rand.seeded(5), 0u64)
+    for _ in 0..4000 {
+        let g = mistake(first(), 0.5, mut r)
+        let sum = 0u32
+        for k in 0..PARTS { sum += g[k].to_u32() }
+        assert sum == 255 && g != [0u8; 13]
+        if g[BROKEN] > first()[BROKEN] { broken += 1 }
+    }
+    // Two of three hit the budget, a quarter of those what is broken already.
+    assert broken > 850 && broken < 1150
+}
+
+test "a number of the world is set by its name, and nonsense is refused" {
+    let l = Law {}
+    assert l.set("flow=0.25") && l.flow == 0.25 && l.set("sun=0") && l.sun == 0.0
+    for bad in ["", "=", "flow", "flow=", "flow=x", "flow=-1", "flow=3", "sink=1", "rich=99", "wind=1", "leaf=nan", "leaf=1e9", "leaf==1"] { assert !l.set(bad) }
+}
+
+test "the strongest currents and thickest smoke that can be set leave no box with less than nothing" {
+    let l = Law {}
+    for word in ["flow=2", "spread=0.1", "sink=0.2", "smoke=100", "rich=40", "melt=1", "bite=100", "vent=100", "split=0"] { assert l.set(word) }
+    let s = sea(1, 96, 48, l)
+    let all = s.matter()
+    for _ in 0..300 { s.step() }
+    for g in 0..s.water.len() { assert s.water[g] >= 0 && s.smoke[g] >= 0 && s.dead[g] >= 0 }
+    assert s.matter() == all
+}

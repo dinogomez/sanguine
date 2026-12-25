@@ -1,0 +1,30 @@
+/// origin SEED TICKS [NAME=NUMBER..] [FILE.csv] [FILE.ppm]: runs a sea from one cell. NAME is one of `Law`. The table has a line for
+/// each hundredth of the run, and the picture shows the end: a dot for each cell, red as far as it lives on the vents, green on light,
+/// yellow on the dead and violet on the living.
+///
+///     origin 1 100000 story.csv end.ppm
+///     origin 1 100000 flow=0 still.csv
+namespace origin
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let (law, good) = (Law {}, args.len() > 1)
+    if good { for a in args[2..] { good = good && (a.ends_with(".csv") || a.ends_with(".ppm") || law.set(a)) } }
+    // Flesh that holds more than it cost would be energy from nothing.
+    good = good && law.build >= law.flesh
+    if !good || (args[0].parse_u64() ?? 0) == 0 || (args[1].parse_u64() ?? 0) < 100 {
+        std.sys.Stdio.eprintln("use: origin SEED TICKS [NAME=NUMBER..] [FILE.csv] [FILE.ppm], with at least 100 ticks")
+        return 2
+    }
+    let (s, ticks, table) = (sea(args[0].parse_u64() ?? 0, 96, 48, law), args[1].parse_u64() ?? 0, head())
+    for _ in 0..ticks {
+        s.step()
+        if s.tick % (ticks / 100) == 0 { table.push(s.line()) }
+        if s.cells.len() == 0 { break }
+    }
+    for a in args[2..] {
+        if a.ends_with(".csv") { std.sys.Fs.write_atomic(a, std.bytes.of_str(table))? }
+        if a.ends_with(".ppm") { std.sys.Fs.write_atomic(a, s.picture(8))? }
+    }
+    0
+}

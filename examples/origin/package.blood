@@ -1,0 +1,8 @@
+/// One cell at a vent, and a few general rules: a small test of what comes of them.
+Package {
+    name: "origin"
+    entry: "origin.main"
+    src: "."
+    caps: [.Stdio, .Fs, .Env]
+    deps: [Dep { name: "sanguine", caps: [] }]
+}
