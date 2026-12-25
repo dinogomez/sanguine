@@ -136,8 +136,33 @@ pub fn Sea.line(s: Sea) -> str {
     out
 }
 
-/// A picture as a PPM file, so many pixels to a box. A cell has the colour of what it can do: vents orange, light green, digesting
-/// violet, storing beige, repairing grey, guards blue, swimming cyan. What is joined has a line between it. The dead are brown.
+/// The colour of what a cell can do: vents orange, light green, digesting violet, storing beige, repairing grey, guards blue, swimming
+/// cyan.
+fn Cell.hue(c: Cell) -> [f32; 3] {
+    let hues: [[f32; 3]; 8] = [[255.0, 120.0, 40.0], [60.0, 220.0, 90.0], [225.0, 80.0, 255.0], [235.0, 215.0, 160.0], [150.0, 150.0, 160.0], [70.0, 110.0, 255.0], [70.0, 235.0, 255.0], [60.0, 60.0, 60.0]]
+    let (sum, rgb) = (0.0f32, [0.0f32; 3])
+    for k in 0..PARTS { let v = c.genes[c.page.to_u64() * PAGE + k].to_f32(); sum += v * v; for j in 0u64..3 { rgb[j] += v * v * hues[k][j] } }
+    for j in 0u64..3 { rgb[j] /= sum.max(1.0) }
+    rgb
+}
+
+fn low(mut f: Vec<u8>, n: u32) { f.push((n % 256).to_u8()); f.push((n / 256 % 256).to_u8()) }
+
+/// Adds this moment to a film: the tick and how many cells there are, 4 bytes each, and then 11 bytes for each cell. Those are where
+/// it is, 2 bytes each in parts of 65536 of the sea, how large, in twentieths of a box, its colour, and its mother plus 1.
+pub fn Sea.films(s: Sea, mut f: Vec<u8>) {
+    for n in [s.tick.to_u32(), s.cells.len().to_u32()] { low(mut f, n); low(mut f, n / 65536) }
+    for c in s.cells {
+        low(mut f, std.num.min((c.x / s.wide.to_f32() * 65536.0).to_u32(), 65535))
+        low(mut f, std.num.min((c.y / s.deep.to_f32() * 65536.0).to_u32(), 65535))
+        f.push(std.num.min((20.0 * radius(c.mass)).to_u32(), 255).to_u8())
+        for v in c.hue() { f.push(v.to_u8()) }
+        low(mut f, c.up)
+        f.push((c.up / 65536 % 256).to_u8())
+    }
+}
+
+/// A picture as a PPM file, so many pixels to a box. What is joined has a line between it. The dead are brown.
 pub fn Sea.picture(s: Sea, scale: u32) -> Vec<u8> {
     let (w, h, z) = (s.wide.to_u32() * scale, s.deep.to_u32() * scale, scale.to_f32())
     let f = std.bytes.of_str("P6 ${w} ${h} 255\n")
@@ -147,7 +172,6 @@ pub fn Sea.picture(s: Sea, scale: u32) -> Vec<u8> {
         let (d, v) = ((s.dead[g].to_f32() / UNIT * 6.0).min(70.0), (s.smoke[g].to_f32() / UNIT * 8.0).min(80.0))
         f.push((d + v).to_u8()); f.push((0.7 * d + 6.0).to_u8()); f.push((0.4 * d + 12.0).to_u8())
     } }
-    let hues: [[f32; 3]; 8] = [[255.0, 120.0, 40.0], [60.0, 220.0, 90.0], [225.0, 80.0, 255.0], [235.0, 215.0, 160.0], [150.0, 150.0, 160.0], [70.0, 110.0, 255.0], [70.0, 235.0, 255.0], [60.0, 60.0, 60.0]]
     for pass in 0..2 { for c in s.cells {
         if pass == 0 {
             if c.up == 0 { continue }
@@ -155,10 +179,7 @@ pub fn Sea.picture(s: Sea, scale: u32) -> Vec<u8> {
             for k in 0..40 { let t = k.to_f32() / 40.0; dot(mut f, start, w, h, z * (c.x + t * s.across(c.x, p.x)), z * (c.y + t * (p.y - c.y)), 0.1 * z, [200.0, 200.0, 200.0]) }
             continue
         }
-        let (sum, rgb) = (0.0f32, [0.0f32; 3])
-        for k in 0..PARTS { let v = c.genes[c.page.to_u64() * PAGE + k].to_f32(); sum += v * v; for j in 0u64..3 { rgb[j] += v * v * hues[k][j] } }
-        for j in 0u64..3 { rgb[j] /= sum }
-        dot(mut f, start, w, h, z * c.x, z * c.y, 0.9 * z * radius(c.mass), rgb)
+        dot(mut f, start, w, h, z * c.x, z * c.y, 0.9 * z * radius(c.mass), c.hue())
     } }
     f
 }

@@ -368,3 +368,14 @@ test "a store is not lost to a daughter that cannot hold it" {
     }
     assert left[0] > 50000 && 100 * left[1] > 97 * left[0]
 }
+
+test "a film has 8 bytes for each moment and 11 for each cell" {
+    let (s, f) = (dish(1), std.bytes.of_str(""))
+    for _ in 0..40 { s.step() }
+    s.films(mut f)
+    let n = s.cells.len()
+    assert f.len() == 8 + 11 * n && f[0] == 40 && f[4].to_u64() + 256 * f[5].to_u64() == n
+    let (c, at) = (s.cells[n - 1], 8 + 11 * (n - 1))
+    assert ((f[at].to_f32() + 256.0 * f[at + 1].to_f32()) / 65536.0 * 24.0 - c.x).abs() < 0.01
+    assert f[at + 8].to_u32() + 256 * f[at + 9].to_u32() == c.up
+}
