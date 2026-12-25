@@ -8,8 +8,8 @@
 ///  6. A cell that is large enough divides. That costs a lot of energy.
 ///  7. Its genes say how it shares out a fixed budget: on using chemicals, catching light, digesting, storing, repairing, protecting
 ///     itself and swimming. Half-hearted tools are worse than half as good.
-///  8. What digests works on the dead, and on whoever it touches, unless its first page is like its own. The larger the body of the prey,
-///     the harder that is.
+///  8. What digests works on the dead, and on whoever it touches, but it has to fit. Everybody inherits a surface and a taste for one, and
+///     the less the two are alike, the less is swallowed. The larger the body of the prey, the harder that is.
 ///  9. Daughters stay joined if the genes say so. They then read the next page of the genes, and share energy and material with their
 ///     mother. A cell that has all such daughters sets free others, which begin on the first page.
 /// 10. When a cell is set free, its copy of the genes goes wrong now and then. Many mistakes break something.
@@ -40,7 +40,10 @@ pub const PAGES: u64 = 4
 /// 128 is neither.
 pub const RISE: u64 = 44
 pub const SEEK: u64 = 45
-pub const GENES: u64 = 48
+/// What its surface is like, and which surface its mouths fit. Both go round in a ring of 256.
+pub const COAT: u64 = 48
+pub const TASTE: u64 = 49
+pub const GENES: u64 = 50
 /// How far apart two budgets are, of 255, that count as different.
 pub const APART: u32 = 64
 
@@ -76,6 +79,8 @@ pub struct Law {
     pub share: f32 = 0.2,
     /// How much the rest of its body counts when somebody tries to swallow a cell.
     pub whole: f32 = 1.0,
+    /// How unlike a surface can be to what a mouth is made for until it cannot be swallowed at all, of 128.
+    pub pick: f32 = 40.0,
 }
 
 @derive(Copy)
@@ -88,7 +93,7 @@ pub struct Cell {
     /// Which page of the genes it reads, its mother, plus 1, if it is joined to her, which of her daughters it is, and which
     /// daughters it has itself, one bit each. A mother always comes before her daughters.
     pub page: u32 = 0, pub up: u32 = 0, pub slot: u32 = 0, pub buds: u32 = 0,
-    pub genes: [u8; 48] = [0u8; 48],
+    pub genes: [u8; 50] = [0u8; 50],
 }
 
 /// What is known of a whole body, kept with its first cell.
@@ -120,10 +125,11 @@ pub struct Sea {
 }
 
 /// The first cell could use chemicals, repair itself and store a little. A quarter of what it had did nothing, and all pages say the
-/// same. No daughter stays with it.
-pub fn first() -> [u8; 48] {
-    let (page, g): ([u8; 11], [u8; 48]) = ([140, 0, 0, 20, 30, 0, 0, 65, 100, 0, 128], [128u8; 48])
+/// same. No daughter stays with it, and its taste is for what is least like itself.
+pub fn first() -> [u8; 50] {
+    let (page, g): ([u8; 11], [u8; 50]) = ([140, 0, 0, 20, 30, 0, 0, 65, 100, 0, 128], [128u8; 50])
     for k in 0..PAGES * PAGE { g[k] = page[k % PAGE] }
+    g[TASTE] = 0
     g
 }
 
@@ -169,7 +175,7 @@ pub fn radius(mass: u32) -> f32 { 0.3 * (mass.to_f32() / UNIT).sqrt() }
 
 /// How far apart two pages of genes are in what they spend the budget on, of 255. What is broken does not make them different.
 @inline
-pub fn apart(a: [u8; 48], p: u64, b: [u8; 48], q: u64) -> u32 {
+pub fn apart(a: [u8; 50], p: u64, b: [u8; 50], q: u64) -> u32 {
     let n = 0u32
     for k in 0..BROKEN { let (x, y) = (a[p * PAGE + k].to_i32(), b[q * PAGE + k].to_i32()); n += (x - y).abs().to_u32() }
     n / 2
@@ -286,9 +292,11 @@ fn Sea.bites(mut s: Sea) {
         let (c, j) = (s.cells[i], s.prey[i].to_u64() - 1)
         let p = s.cells[j]
         if p.mass == 0 { continue }
-        let strange = (apart(c.genes, 0, p.genes, 0).to_f32() / APART.to_f32()).min(1.0)
+        let (taste, coat) = (c.genes[TASTE].to_i32(), p.genes[COAT].to_i32())
+        let off = (taste - coat).abs()
+        let fits = (1.0 - std.num.min(off, 256 - off).to_f32() / l.pick.max(0.001)).max(0.0)
         let (able, tough) = (c.on(DIGEST, s.worth) * c.mass.to_f32(), (l.skin + p.on(GUARD, s.worth)) * (p.mass.to_f32() + l.whole * (s.all[s.root[j].to_u64()].mass * UNIT - p.mass.to_f32()).max(0.0)))
-        let n = std.num.min((l.bite * strange * able * c.fit() * able / (able + tough)).to_u32(), p.mass)
+        let n = std.num.min((l.bite * fits * able * c.fit() * able / (able + tough)).to_u32(), p.mass)
         if n == 0 { continue }
         // It gets the energy that this much of the other had stored, too.
         let fuel = (p.fuel.to_u64() * n.to_u64() / p.mass.to_u64()).to_u32()
@@ -488,12 +496,13 @@ fn Cell.angle(c: Cell, slot: u32) -> f32 {
 
 /// Genes with a mistake in them, or not, if it hits a page that is not in use. On a page some of the budget goes from one part to another, or the size, the number of
 /// daughters or their place changes. Or a wish changes a little.
-pub fn mistake(genes: [u8; 48], harm: f32, mut r: std.rand.Rng) -> [u8; 48] {
+pub fn mistake(genes: [u8; 50], harm: f32, mut r: std.rand.Rng) -> [u8; 50] {
     let (g, much, page, what) = (genes, 1 + r.below(48).to_u32(), r.below(PAGES), r.below(12))
     if what != 2 && what != 3 { for k in 0..page { if g[k * PAGE + MANY] == 0 { return g } } }
     let row = page * PAGE
     if what < 4 {
         let k = if what == 0 { row + SIZE } else if what == 1 { row + PLACE } else { RISE + r.below(GENES - RISE) }
+        if k >= COAT { g[k] = ((g[k].to_u32() + if r.below(2) == 0 { much } else { 256 - much }) % 256).to_u8(); return g }
         g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()
         return g
     }

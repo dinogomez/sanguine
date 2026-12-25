@@ -187,7 +187,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
         "wear" => { l.wear = v }, "mend" => { l.mend = v }, "toil" => { l.toil = v }, "skin" => { l.skin = v },
         "pace" => { l.pace = v }, "effort" => { l.effort = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         "sink" => { l.sink = v }, "melt" => { l.melt = v }, "flow" => { l.flow = v }, "spread" => { l.spread = v },
-        "bend" => { l.bend = v }, "join" => { l.join = v }, "share" => { l.share = v }, "whole" => { l.whole = v },
+        "bend" => { l.bend = v }, "join" => { l.join = v }, "share" => { l.share = v }, "whole" => { l.whole = v }, "pick" => { l.pick = v },
         _ => { return false }
     }
     true

@@ -1,10 +1,12 @@
 /// What stays true whatever evolves, and what each rule does to one or two cells.
 namespace origin
 
-/// A cell all of whose pages spend the budget like that, and which does nothing else, with energy for a while.
+/// A cell all of whose pages spend the budget like that, and which does nothing else, with energy for a while. Its taste
+/// fits all like it.
 fn cell(parts: [(u64, u8)], x: f32, y: f32, mass: f32) -> Cell {
     let c = Cell { x: x, y: y, mass: (mass * UNIT).to_u32(), fuel: (0.5 * mass * UNIT).to_u32() }
     c.genes = first()
+    c.genes[TASTE] = 128
     for p in 0..PAGES {
         for k in 0..PAGE { c.genes[p * PAGE + k] = if k == BROKEN || k == SIZE { 255 } else if k == PLACE { 128 } else { 0 } }
         for (k, v) in parts { if k < PAGE { c.genes[p * PAGE + k] = v; if k < BROKEN { c.genes[p * PAGE + BROKEN] -= v } } }
@@ -130,7 +132,7 @@ test "light feeds only who catches it, more higher up and less in the shade, and
     assert 5 * fed(LIGHT, 100, 1.5, false) < 2 * high
 }
 
-/// How much is bitten off a stranger of that mass with that guard in one tick.
+/// How much is bitten off a prey of that mass with that guard in one tick.
 fn bitten(guard: u8, able: u8, mass: f32) -> u64 {
     let l = dark()
     l.rot = 0.0
@@ -141,14 +143,27 @@ fn bitten(guard: u8, able: u8, mass: f32) -> u64 {
     s.tally.bitten
 }
 
-test "who digests eats strangers that it touches, worse if they have guards or are large, and never its own body or its like" {
+test "who digests eats whom it touches if its taste fits, worse if they have guards or are large, and never its own body" {
     let easy = bitten(0, 200, 1.0)
     assert bitten(0, 0, 1.0) == 0 && easy > 50 && 3 * bitten(200, 200, 1.0) < 2 * easy && 3 * bitten(0, 200, 8.0) < 2 * easy
     let s = still(dark())
     s.cells.push(cell([(DIGEST, 200)], 6.5, 6.5, 1.0))
     s.cells.push(cell([(DIGEST, 200)], 6.5, 6.6, 1.0))
+    s.cells[0].buds = 1
+    s.cells[1].up = 1
+    s.cells[1].page = 1
     s.step()
     assert s.tally.bitten == 0
+    // The further a taste is from the surface, the less it gets, and the two go round in a ring.
+    let got: Vec<u64> = []
+    for (taste, coat) in [(10u8, 10u8), (250, 14), (10, 34), (10, 60), (10, 138)] {
+        let s = still(dark())
+        s.cells.push(cell([(DIGEST, 200), (TASTE, taste)], 6.5, 6.5, 1.0))
+        s.cells.push(cell([(LIGHT, 200), (COAT, coat)], 6.5, 6.6, 1.0))
+        s.step()
+        got.push(s.tally.bitten)
+    }
+    assert got[0] > got[1] && got[1] > got[2] && got[2] > 0 && got[3] == 0 && got[4] == 0
     // A small prey is as hard to swallow as the whole body that it belongs to.
     let alone = 0u64
     for joined in [false, true] {
