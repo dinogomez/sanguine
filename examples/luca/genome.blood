@@ -1,0 +1,215 @@
+/// What is inherited: a list of kinds of cell. Each says what such a cell is, how large it gets, and which buds it grows.
+/// All of it is bytes, and copying them goes wrong now and then.
+namespace luca
+
+/// What a cell can be. It is one of these for life.
+pub const LEAF: u32 = 0
+pub const MOUTH: u32 = 1
+pub const TAIL: u32 = 2
+pub const SPIKE: u32 = 3
+pub const SHELL: u32 = 4
+pub const EYE: u32 = 5
+pub const JOBS: u64 = 6
+
+/// How many kinds of cell a genome has room for. The first is the one that every life starts as.
+pub const KINDS: u64 = 8
+/// The genes of a kind: what it is, how heavy it gets (the first: from 1 to 16; the others: up to as much as that), how
+/// much of a cell a bud of it takes along, how long its struts are, and whether it sets free cells that begin a new life.
+pub const JOB: u64 = 0
+pub const SIZE: u64 = 1
+pub const GIFT: u64 = 2
+pub const REACH: u64 = 3
+pub const FERTILE: u64 = 4
+/// Two sets of buds that stay joined: how many, of which kind, and where.
+pub const BUDS: u64 = 5
+pub const MANY: u64 = 0
+pub const WHICH: u64 = 1
+pub const WHERE: u64 = 2
+pub const SETS: u64 = 2
+/// How often a kind can bud its own kind in a row.
+pub const CHAIN: u64 = 11
+pub const ROW: u64 = 12
+
+/// What it goes for (above 128) or shuns (below), and how much: water with much in it, light, what it can eat, who can eat
+/// it, and its own kin.
+pub const WANT: u64 = 96
+pub const RICH: u64 = 0
+pub const BRIGHT: u64 = 1
+pub const FOOD: u64 = 2
+pub const THREAT: u64 = 3
+pub const KIN: u64 = 4
+pub const WANTS: u64 = 5
+/// Its scent, which goes round in a circle, and how different somebody has to smell to be food.
+pub const SCENT: u64 = 101
+pub const TASTE: u64 = 102
+pub const GENES: u64 = 103
+
+/// Buds that stay joined: how many, of which kind, and at what angle from ahead.
+@derive(Copy, sanguine.Component)
+pub struct Buds { pub many: u32 = 0, pub which: u32 = 0, pub place: f32 = 0.0 }
+
+/// A kind of cell as its genes say it.
+@derive(Copy, sanguine.Component)
+pub struct Kind { pub job: u32 = 0, pub size: f32 = 1.0, pub gift: f32 = 0.5, pub reach: f32 = 1.0, pub fertile: bool = false, pub chain: u32 = 0, pub one: Buds = Buds {}, pub two: Buds = Buds {} }
+
+fn Buds.of(g: [u8]) -> Buds requires g.len == 3 { Buds { many: many(g[MANY]), which: which(g[WHICH]).to_u32(), place: g[WHERE].to_f32() * 6.2831855 / 256.0 } }
+
+/// What the genes of a kind say. `first` is how heavy the first kind gets, or 0 if this is that one.
+pub fn Kind.of(g: [u8], first: f32) -> Kind requires g.len == ROW {
+    let (k, v) = (Kind {}, share(g[SIZE]))
+    k.job = job(g[JOB])
+    k.size = if first > 0.0 { first * (0.12 + 0.88 * v) } else { 1.0 + 3.0 * v + 12.0 * v * v * v }
+    k.gift = 0.15 + 0.35 * share(g[GIFT])
+    k.reach = 1.3 + 1.2 * share(g[REACH])
+    k.fertile = g[FERTILE] >= 128
+    k.one = Buds.of(g[BUDS..BUDS + 3])
+    k.two = Buds.of(g[BUDS + 3..BUDS + 6])
+    k.chain = g[CHAIN].to_u32() >> 5
+    k
+}
+
+/// A gene as a number from 0 to 1.
+@inline
+pub fn share(v: u8) -> f32 { v.to_f32() / 255.0 }
+
+/// A gene as a number from -1 to 1.
+@inline
+pub fn sway(v: u8) -> f32 { ((v.to_f32() - 128.0) / 127.0).max(-1.0) }
+
+/// What a cell with that gene is, and a gene that says so.
+@inline
+pub fn job(v: u8) -> u32 { v.to_u32() * JOBS.to_u32() / 256 }
+@inline
+pub fn being(j: u32) -> u8 { ((2 * j + 1) * 128 / JOBS.to_u32()).to_u8() }
+
+/// Which kind a set of buds is of.
+@inline
+pub fn which(v: u8) -> u64 { v.to_u64() * KINDS / 256 }
+
+/// How many buds a set has: none, one, a mirrored pair, or 3 to 5 around.
+@inline
+pub fn many(v: u8) -> u32 { v.to_u32() * 6 / 256 }
+
+/// The one that all others come from: a green cell that parts in two halves, and wants nothing.
+pub fn first() -> [u8; 103] {
+    let g = [0u8; 103]
+    for k in 0..KINDS {
+        let row = k * ROW
+        g[row + SIZE] = 60
+        g[row + GIFT] = 255
+        g[row + REACH] = 128
+        g[row + FERTILE] = 255
+    }
+    for k in 0..WANTS { g[WANT + k] = 128 }
+    g
+}
+
+/// How many cells of each job a body with these genes has when it is grown up, 200 at most of each.
+pub fn plan(g: [u8]) -> [u32; 6] requires g.len == GENES {
+    // What grows out of a cell of each kind, from the last to the first: kinds bud only themselves and later ones.
+    let grown = [[0u32; 6]; 8]
+    for back in 0..KINDS {
+        let k = KINDS - 1 - back
+        let row = Kind.of(g[k * ROW..(k + 1) * ROW], 1.0)
+        let end = [0u32; 6]
+        for run in 0..row.chain + 1 {
+            let all = [0u32; 6]
+            all[row.job.to_u64()] = 1
+            for s in 0..SETS {
+                let set = if s == 0 { row.one } else { row.two }
+                let to = set.which.to_u64()
+                if to < k { continue }
+                for j in 0..JOBS { all[j] = std.num.min(all[j] + set.many * (if to == k { end[j] } else { grown[to][j] }), 200) }
+            }
+            end = all
+        }
+        grown[k] = end
+    }
+    grown[0]
+}
+
+/// How somebody with such a body lives: no leaf, one or several (0 to 2), and a bit for each other thing that it has.
+pub fn way(plan: [u32; 6]) -> u32 {
+    let w = std.num.min(plan[LEAF.to_u64()], 2)
+    for j in 1..JOBS { if plan[j] > 0 { w |= 2u32 << j.to_u32() } }
+    w
+}
+
+/// The kinds that a body with these genes can have, one bit each.
+fn used(g: [u8]) -> u32 requires g.len == GENES {
+    let (seen, todo) = (1u32, 1u32)
+    while todo > 0 {
+        let k = todo.trailing_zeros().to_u64()
+        todo &= todo - 1
+        for s in 0..SETS {
+            let at = k * ROW + BUDS + s * 3
+            let bit = 1u32 << which(g[at + WHICH]).to_u32()
+            // As in `plan`: kinds bud only themselves and later ones.
+            if many(g[at + MANY]) > 0 && seen & bit == 0 && bit >> k.to_u32() > 0 { seen |= bit; todo |= bit }
+        }
+    }
+    seen
+}
+
+@inline
+fn byte(mut r: std.rand.Rng) -> u8 { (r.next() >> 56).to_u8() }
+
+/// A gene a little larger or smaller, or now and then quite another.
+fn nudge(v: u8, mut r: std.rand.Rng) -> u8 {
+    if r.below(12) == 0 { return byte(mut r) }
+    (v.to_f32() + r.normal_f32() * 24.0 + 0.5).clamp(0.0, 255.0).to_u8()
+}
+
+/// One mistake in genes that were just copied.
+pub fn mistake(mut g: [u8], mut r: std.rand.Rng) requires g.len == GENES {
+    let use = used(g)
+    let k = r.below(KINDS)
+    while use >> k.to_u32() & 1 == 0 { k = r.below(KINDS) }
+    let (row, what, new) = (k * ROW, r.below(20), KINDS)
+    if what < 5 {
+        let set = row + BUDS + r.below(SETS) * 3
+        if many(g[set + MANY]) == 0 {
+            g[set + MANY] = if r.below(2) == 0 { 60 } else { 100 }
+            g[set + WHERE] = if r.below(3) == 0 { 128 * r.below(2).to_u8() } else { byte(mut r) }
+            // A new limb: more of the same in a row, or a kind that is copied to where none is in use, and becomes something else.
+            let to = k + r.below(KINDS - k)
+            if to == k || r.below(3) == 0 {
+                to = k
+                g[row + CHAIN] = std.num.max(g[row + CHAIN], 32 + 32 * r.below(4).to_u8())
+            } else if use >> to.to_u32() & 1 == 0 {
+                for i in 0..ROW { g[to * ROW + i] = g[row + i] }
+                for s in 0..SETS { g[to * ROW + BUDS + s * 3 + MANY] = 0 }
+                g[to * ROW + JOB] = being(r.below(JOBS).to_u32())
+                g[to * ROW + SIZE] = byte(mut r)
+                new = to
+            }
+            g[set + WHICH] = (to * 32 + 16).to_u8()
+        }
+    } else if what == 5 {
+        // A limb less.
+        g[row + BUDS + r.below(SETS) * 3 + MANY] = 0
+    } else if what < 8 {
+        // It becomes something else.
+        g[row + JOB] = being(r.below(JOBS).to_u32())
+        new = k
+    } else if what < 11 {
+        // It goes for something, or shuns it, as never before.
+        g[WANT + r.below(WANTS)] = byte(mut r)
+    } else if what == 11 {
+        g[TASTE] = nudge(g[TASTE], mut r)
+    } else if what == 12 {
+        // All of it gets larger or smaller.
+        g[SIZE] = (g[SIZE].to_f32() + r.normal_f32() * 60.0 + 0.5).clamp(0.0, 255.0).to_u8()
+    } else {
+        let i = row + SIZE + r.below(ROW - SIZE)
+        // Where buds are goes round in a circle.
+        let round = i == row + BUDS + WHERE || i == row + BUDS + 3 + WHERE
+        g[i] = if round { ((g[i].to_f32() + r.normal_f32() * 20.0 + 1024.5).max(0.0).to_u32() & 255).to_u8() } else { nudge(g[i], mut r) }
+    }
+    // Who can do something new gets some want to use it on, or it would never find out what it is for.
+    if new < KINDS {
+        if g[new * ROW + JOB] == being(MOUTH) { g[WANT + FOOD] = 128 + byte(mut r) / 2 } else { g[WANT + r.below(WANTS)] = byte(mut r) }
+    }
+    // Whoever differs smells a little different: the longer ago two had the same parent, the stranger they are.
+    g[SCENT] = g[SCENT].wrapping_add((1 + r.below(3)).to_u8()).wrapping_sub(if r.below(2) == 0 { 4 } else { 0 })
+}

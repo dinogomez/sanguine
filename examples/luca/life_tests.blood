@@ -1,0 +1,690 @@
+/// What stays true whatever evolves, and what the rules do to one or two bodies at a time.
+namespace luca
+
+/// Genes like those of the first cell but for these.
+fn like(of: [(u64, u8)]) -> Vec<u8> { let g = first().to_vec(); for (k, v) in of { g[k] = v }; g }
+
+/// Where a gene of a kind is, and one of its two sets of buds.
+fn at(kind: u64, gene: u64) -> u64 { kind * ROW + gene }
+fn bud(kind: u64, set: u64, gene: u64) -> u64 { kind * ROW + BUDS + set * 3 + gene }
+
+/// A leaf with something on it, a chain of leaves with spikes, and a hunter with two tails.
+fn with(j: u32) -> Vec<u8> { like([(bud(0, 0, MANY), 60), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), 128), (at(1, JOB), being(j))]) }
+fn hedge() -> Vec<u8> { like([(bud(0, 0, MANY), 60), (bud(0, 0, WHICH), 16), (at(0, CHAIN), 64), (bud(0, 1, MANY), 100), (bud(0, 1, WHICH), 48), (bud(0, 1, WHERE), 64), (at(1, JOB), being(SPIKE)), (at(1, SIZE), 60)]) }
+fn hunter() -> Vec<u8> { like([(at(0, JOB), being(MOUTH)), (bud(0, 0, MANY), 100), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), 110), (at(1, JOB), being(TAIL)), (at(1, SIZE), 90), (WANT + FOOD, 255)]) }
+
+/// The same, but it gets no children.
+fn barren(of: [u8]) -> Vec<u8> { let g = of.to_vec(); for k in 0..KINDS { g[at(k, FERTILE)] = 0 }; g }
+
+/// Puts a cell there that faces that way, and says which one it is. Its matter comes from nowhere.
+fn Sea.put(mut s: Sea, g: [u8], x: f32, y: f32, mass: f32, hx: f32) -> u64 {
+    let l = s.line(g, 0)
+    s.lines[l.to_u64()].cells = 1
+    s.ids += 1
+    let m = (mass * UNIT).to_u32()
+    s.cells.push(Cell { x: x, y: y, mass: m, top: m, hx: hx, line: l, id: s.ids })
+    s.cells.len() - 1
+}
+
+/// A sea with nobody in it.
+fn empty(rich: f32) -> Sea {
+    let s = sea(1, 32, 16, rich)
+    s.leaves(s.cells[0])
+    s.cells = []
+    s
+}
+
+/// A small sea with all kinds of bodies, so that no test has to wait for them.
+fn dish(seed: u64) -> Sea {
+    let s = sea(seed, 32, 16, 0.8)
+    let r = std.rand.seeded(seed)
+    for n in 0u64..40 {
+        let g = match n % 5 { 0 => hunter(), 1 => with(SHELL), 2 => hedge(), 3 => with(EYE), _ => first().to_vec() }
+        g[SCENT] = (n % 5 * 50).to_u8()
+        let _ = s.put(g, r.unit_f32() * 127.9, r.unit_f32() * 63.9, 1.0, 1.0)
+    }
+    s
+}
+
+fn whole(s: Sea) -> bool { s.sized() && s.sorted() && s.sound() }
+
+test "matter is neither made nor lost, and everybody has a place of their own" {
+    let s = dish(3)
+    let all = s.matter()
+    for _ in 0..60 {
+        for _ in 0..50 { s.step() }
+        assert s.matter() == all
+        assert whole(s)
+    }
+    // It all means little if hardly anything happened.
+    let t = s.tally
+    assert t.born > 300 && t.grown > 100 && t.eaten > 10 && t.starved > 20 && t.aged > 50 && t.mistakes > 30
+}
+
+test "the same seed gives the same history, also from a saved sea" {
+    let (a, b) = (dish(5), dish(5))
+    for _ in 0..300 { a.step(); b.step() }
+    assert a.save() == b.save()
+    let c = open(a.save())?
+    assert c.save() == a.save()
+    for _ in 0..300 { a.step(); c.step() }
+    assert a.save() == c.save()
+    let d = dish(6)
+    for _ in 0..300 { d.step() }
+    assert d.save() != b.save()
+}
+
+test "everybody meets everybody who is near, as if each looked at all" {
+    let (r, across, down) = (std.rand.seeded(9), 24u64, 10u64)
+    let w = across.to_f32() * REGION
+    let thorn = like([(at(0, JOB), being(SPIKE))])
+    for round in 0u64..30 {
+        let s = empty(0.0)
+        s.wide = 24
+        s.deep = 10
+        s.water = [0i32 for _ in 0u64..240]
+        s.bins = []
+        for n in 0u64..120 {
+            // Some are large, some are alike, some stand at the seam where the sea closes to a ring, and some are joined to the one before.
+            let m = if n % 9 == 0 { 25.0 * r.unit_f32() } else if n % 9 < 5 { 1.0 } else { 0.05 + r.unit_f32() }
+            let x = if n % 4 == 0 { (w - 3.0 + 6.0 * r.unit_f32()) % w } else { r.unit_f32() * (w - 0.1) }
+            let g = if n % 3 == 0 { hunter() } else if n % 3 == 1 { thorn } else { first().to_vec() }
+            g[SCENT] = (n % 2).to_u8()
+            g[TASTE] = (n % 7 * 4).to_u8()
+            let i = s.put(g, x, r.unit_f32() * 39.9, m, 1.0)
+            // Some are hurt, some are full, and some are dead.
+            if n % 11 == 0 { s.cells[i].hurt = 100.0 }
+            if n % 13 == 0 { s.cells[i].line = 0 }
+            if n % 5 > 2 && s.cells[i - 1].line > 0 { let o = s.cells[i - 1]; s.cells[i].up = i.to_u32(); s.cells[i].line = o.line; s.cells[i].x = (o.x + r.unit_f32() * 2.0) % w; s.cells[i].y = (o.y + 1.0) % 40.0 }
+        }
+        s.sort()
+        s.pairs = []
+        crowd(s.near, s.bins, s.genes, mut s.pushes, mut s.pairs, across, down, w)
+        let (many, met, found) = (0u64, [false for _ in 0u64..14400], 0u64)
+        for p in s.pairs { let k = s.near[p.a.to_u64()].i * 120 + s.near[p.b.to_u64()].i; assert !met[k.to_u64()]; met[k.to_u64()] = true; found += 1 }
+        for n in 0u64..120 {
+            let (p, sum) = (s.near[n], Push {})
+            for q in s.near {
+                let (dx, dy) = (q.x - p.x - w * ((q.x - p.x) / w).round(), q.y - p.y)
+                let (d, both) = ((dx * dx + dy * dy).sqrt(), p.r + q.r)
+                if q.i == p.i || d >= APART * both || p.up == q.i + 1 || q.up == p.i + 1 { continue }
+                let strangers = p.root != q.root
+                let (one, two) = (strangers && strange(s.genes, p.line, q.line), strangers && strange(s.genes, q.line, p.line))
+                if one && (p.bites || p.stings) { many += 1; assert met[(p.i * 120 + q.i).to_u64()] }
+                let close = both * (if strangers && ((one && p.bites) || (two && q.bites)) { 1.0 } else { APART })
+                if d >= close { continue }
+                let f = PUSH * (close - d.max(0.05)) / d.max(0.05) * q.mass / (p.mass + q.mass)
+                sum.x -= f * dx
+                sum.y -= f * dy
+            }
+            assert (sum.x - s.pushes[n].x).abs() < 0.0001 * (1.0 + sum.x.abs()) && (sum.y - s.pushes[n].y).abs() < 0.0001 * (1.0 + sum.y.abs())
+        }
+        assert many == found && many > 0
+    }
+}
+
+/// Whether it is as far from its mother as her genes say, on its place there, and faces away from her.
+fn Sea.placed(s: Sea, c: Cell) -> bool {
+    let p = s.cells[c.up.to_u64() - 1]
+    let (dx, dy) = (along(p.x, c.x, s.width()), c.y - p.y)
+    let d = (dx * dx + dy * dy).sqrt()
+    (d / ((radius(c.mass) + radius(p.mass)) * s.kind(p).reach) - 1.0).abs() < 0.2 && bent(c.hx, c.hy, dx / d, dy / d).abs() < 0.3 && bent(p.hx * c.sx - p.hy * c.sy, p.hx * c.sy + p.hy * c.sx, dx / d, dy / d).abs() < 0.3
+}
+
+test "a body grows what its genes say, and nothing else" {
+    // The last has five buds in its first set, one in its second, and a chain that starts on a cell of another kind.
+    for genes in [with(TAIL), hedge(), hunter(), like([(bud(0, 0, MANY), 200), (bud(0, 0, WHICH), 80), (bud(2, 1, MANY), 100), (bud(2, 1, WHICH), 112), (bud(2, 1, WHERE), 40), (at(2, JOB), being(SHELL)), (at(3, JOB), being(EYE))]), like([(at(0, CHAIN), 32), (bud(0, 0, MANY), 60), (bud(0, 0, WHICH), 16), (bud(0, 1, MANY), 60), (bud(0, 1, WHICH), 48), (at(1, JOB), being(EYE)), (at(1, CHAIN), 64), (bud(1, 0, MANY), 60), (bud(1, 0, WHICH), 48)]), like([(bud(0, 0, MANY), 255), (bud(0, 0, WHICH), 48), (bud(0, 1, MANY), 60), (bud(0, 1, WHICH), 80), (bud(0, 1, WHERE), 25), (at(1, JOB), being(EYE)), (at(2, JOB), being(SHELL))])] {
+        let g = barren(genes)
+        g[at(0, JOB)] = being(LEAF)
+        // One cell in so many dies just so, and then it buds anew: so it is whole now and then, and never more than that.
+        // What grew on the dead one is on its own, and does not count. If the first one dies early, another try has more luck.
+        let (plan, most, whole) = (plan(g), [0u32; 6], 0u32)
+        for seed in 1u64..5 {
+            let s = empty(4.0)
+            s.seed = seed
+            let i = s.put(g, 60.0, 20.0, 1.0, 1.0)
+            for _ in 0..1000 {
+                s.step()
+                let (does, placed) = ([0u32; 6], true)
+                if s.cells[i].line == 0 { break }
+                for c in s.cells {
+                    let o = c
+                    while o.up > 0 { o = s.cells[o.up.to_u64() - 1] }
+                    if o.id == s.cells[i].id && c.line > 0 { does[s.job(c).to_u64()] += 1; placed = placed && (c.up == 0 || s.placed(c)) }
+                }
+                for j in 0..JOBS { assert does[j] <= plan[j] }
+                if does == plan && placed { whole += 1 }
+                for j in 0..JOBS { most[j] = std.num.max(most[j], does[j]) }
+            }
+        }
+        assert most == plan
+        assert whole > 100
+    }
+    assert plan(hedge()) == [3, 0, 0, 6, 0, 0]
+    assert way(plan(hedge())) == 18 && way(plan(hunter())) == 12
+}
+
+/// What somebody loses in so many ticks beside a mouth of that mass that faces them.
+fn bitten(g: [u8], mass: f32, mouth: f32, scent: u8) -> f32 {
+    let s = empty(0.0)
+    let i = s.put(barren(g), 60.0, 30.0, mass, 1.0)
+    let h = hunter()
+    h[SCENT] = scent
+    h[at(0, SIZE)] = 255
+    let _ = s.put(h, 60.0 + 0.9 * (mass.sqrt() + mouth.sqrt()), 30.0, mouth, -1.0)
+    for _ in 0..12 { s.step() }
+    mass - s.cells[i].mass.to_f32() / UNIT
+}
+
+test "a mouth eats strangers, and best those that are small beside it" {
+    // Everybody loses a little by living.
+    let (kin, small, large) = (bitten(first(), 1.0, 2.0, 0), bitten(first(), 1.0, 2.0, 9), bitten(first(), 16.0, 0.5, 9))
+    assert kin < 0.05 && small > 0.5 && large < 0.25
+    // A shell is only worth something once it is there.
+    let s = empty(0.0)
+    let i = s.put(with(SHELL), 60.0, 30.0, 1.0, 1.0)
+    s.sort()
+    assert s.all[i].soft() == 1.0
+    s.cells[i].kind = 1
+    s.sort()
+    assert s.all[i].soft() < 0.1
+}
+
+test "a spike wounds a mouth, which lets go, and nobody else" {
+    let lost = [0.0f32; 2]
+    for n in 0u64..2 {
+        let s = empty(0.0)
+        let i = s.put(barren(with(SPIKE)), 60.0, 30.0, 1.0, 1.0)
+        s.cells[i].kind = 1
+        let g = barren(if n == 0 { hunter() } else { first().to_vec() })
+        g[SCENT] = 99
+        let j = s.put(g, 62.0, 30.0, 1.0, 1.0)
+        for _ in 0..10 { s.step() }
+        lost[n] = 1.0 - s.cells[j].mass.to_f32() / UNIT
+        assert (s.cells[j].hurt > 0.002 * UNIT) == (n == 0)
+        // Wounds are forgotten.
+        s.cells[i].line = 0
+        for _ in 0..100 { s.step() }
+        assert s.cells[j].mass > 0 && s.cells[j].hurt == 0.0
+    }
+    assert lost[0] > 0.2 && lost[1] < 0.05
+}
+
+test "who is born ripe can grow a tail and swim at once" {
+    let (s, r) = (empty(0.0), std.rand.seeded(1))
+    let i = s.put(with(TAIL), 60.0, 30.0, 2.0, 1.0)
+    s.sort()
+    // The first bud is the tail, the second a new life, and the third the tail of that.
+    s.buds(i, mut r)
+    s.cells[i].mass = 20000
+    s.buds(i, mut r)
+    s.cells[2].mass = 20000
+    s.buds(2, mut r)
+    assert s.cells.len() == 4 && s.cells[1].up == 1 && s.cells[2].up == 0 && s.cells[3].up == 3
+    s.go(mut r)
+    assert s.sound()
+}
+
+test "tails carry a body to what it wants, and away from what it shuns" {
+    for want in [255u8, 0] {
+        let g = barren(hunter())
+        g[WANT + BRIGHT] = want
+        // One cell in so many dies just so.
+        let there = 0u32
+        for seed in 1u64..5 {
+            let s = empty(0.0)
+            s.seed = seed
+            let i = s.put(g, 60.0, 32.0, 1.0, 1.0)
+            // It lives on what it has.
+            for _ in 0..400 { for k in 0..s.cells.len() { let c = s.cells[k]; if c.line > 0 { s.cells[k].mass = (s.kind(c).size * UNIT * 1.05).to_u32() } }; s.step() }
+            assert s.cells.len() > 2
+            if s.cells[i].line == 0 { continue }
+            assert if want == 255 { s.cells[i].y < 16.0 } else { s.cells[i].y > 48.0 }
+            there += 1
+        }
+        assert there > 0
+    }
+}
+
+test "the water turns, and as much of it comes into every region as goes out" {
+    for start in [0.0f32, 0.3] {
+        let (across, down) = (waves(WIDE, 2.0, 3.0, start), waves(DEEP, 0.5, 1.0, 0.0))
+        let (w, h) = (WIDE.to_f32() * REGION, DEEP.to_f32() * REGION)
+        let fastest = 0.0f32
+        for x in 0..across.len() {
+            let (left, right) = (across[(x + across.len() - 1) % across.len()], across[(x + 1) % across.len()])
+            // Hardly any through the surface and the bottom.
+            assert flow(across[x], down[0], w, h).1.abs() < 0.1 * DRIFT && flow(across[x], down[down.len() - 1], w, h).1.abs() < 0.1 * DRIFT
+            for y in 1..down.len() - 1 {
+                let more = flow(right, down[y], w, h).0 - flow(left, down[y], w, h).0 + flow(across[x], down[y + 1], w, h).1 - flow(across[x], down[y - 1], w, h).1
+                assert more.abs() < 0.001 * DRIFT
+                fastest = fastest.max(flow(across[x], down[y], w, h).1.abs())
+            }
+        }
+        assert fastest > DRIFT && fastest < 2.0 * DRIFT
+    }
+    // Something dead goes with it.
+    let s = empty(0.0)
+    s.tick = ROUND / 4
+    let i = s.put(first(), 40.0, 30.0, 1.0, 1.0)
+    s.cells[i].line = 0
+    s.step()
+    let (u, v) = flow(waves(32, 2.0, 3.0, 0.25)[10], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+    for _ in 0..40 { s.step() }
+    let c = s.cells[i]
+    assert (c.vx - u).abs() < 0.2 * DRIFT && (c.vy - v - SINK).abs() < 0.2 * DRIFT
+}
+
+test "what is in the water spreads evenly" {
+    let s = empty(0.0)
+    s.water[40] = 1000000
+    for _ in 0..4000 { s.seep() }
+    let (least, most, all) = (s.water[0], s.water[0], 0i64)
+    for w in s.water { least = std.num.min(least, w); most = std.num.max(most, w); all += w.to_i64() }
+    assert all == 1000000 && least >= 0 && most - least < 300
+    // Whatever is stirred, it goes neither up nor down on the whole.
+    let r = std.rand.seeded(1)
+    s.wide = 8
+    s.deep = 64
+    for _ in 0..6000 {
+        for _ in 0u64..64 { let (a, b) = (r.below(512), r.below(512)); let n = std.num.min(s.water[a], 8); s.water[a] -= n; s.water[b] += n }
+        s.seep()
+    }
+    let up = 0i64
+    for w in s.water[0..256] { up += w.to_i64() }
+    assert (up - 500000).abs() < 10000
+}
+
+test "a mistake leaves genes that can be read, and all jobs come of the first cell sooner or later" {
+    let (r, seen, moved) = (std.rand.seeded(4), [0u32; 6], [0u32; 103])
+    let (lost, chains, bare) = (0u32, 0u32, 0u32)
+    for _ in 0u64..300 {
+        let g = first().to_vec()
+        for _ in 0u64..60 {
+            let old = g.clone()
+            mistake(mut g, mut r)
+            // Its children are strangers sooner or later, and a mouth goes for food.
+            assert g[SCENT] != old[SCENT]
+            for k in 0..KINDS { if g[at(k, JOB)] != old[at(k, JOB)] && g[at(k, JOB)] == being(MOUTH) { assert g[WANT + FOOD] >= 128 } }
+            for i in 0..GENES { if g[i] != old[i] { moved[i] += 1 } }
+            for k in 0..KINDS {
+                for t in 0..SETS { if many(old[bud(k, t, MANY)]) > 0 && g[bud(k, t, MANY)] == 0 { lost += 1 } }
+                if old[at(k, CHAIN)] < 32 && g[at(k, CHAIN)] >= 32 { chains += 1 }
+                if used(g) & ~used(old) & (1u32 << k.to_u32()) > 0 && g[bud(k, 0, MANY)] == 0 && g[bud(k, 1, MANY)] == 0 { bare += 1 }
+            }
+            let p = plan(g)
+            // Who is in use is who makes a difference. Beyond 200 the plan does not count.
+            let k = r.below(KINDS)
+            let h = g.clone()
+            h[at(k, JOB)] = being((job(g[at(k, JOB)]) + 1) % 6)
+            if std.num.max(p[job(g[at(k, JOB)]).to_u64()], p[job(h[at(k, JOB)]).to_u64()]) < 200 { assert (plan(h) != p) == (used(g) >> k.to_u32() & 1 > 0) }
+            let n = 0u32
+            for j in 0..JOBS { n += p[j]; assert p[j] <= 200; if p[j] > 0 { seen[j] += 1 } }
+            assert n > 0
+            for k in 0..KINDS { let kind = Kind.of(g[k * ROW..(k + 1) * ROW], 2.0); assert kind.job < 6 && kind.size > 0.2 && kind.size <= 2.0 && kind.one.many < 6 && kind.two.which < 8 }
+        }
+    }
+    for n in seen { assert n > 500 }
+    // Every gene there is changes sooner or later.
+    for n in moved { assert n > 0 }
+    // Limbs go, chains come, and a new kind begins without buds of its own.
+    assert lost > 200 && chains > 400 && bare > 700
+}
+
+test "the tree knows who comes from whom, and forgets what came to nothing" {
+    let s = dish(8)
+    // They are counted every 32 ticks.
+    for _ in 0..3008 { s.step() }
+    let (many, places, caught) = ([0u32 for _ in 0..s.tree.len()], 0u64, 0u64)
+    for c in s.cells { if c.line > 0 && c.up == 0 { many[s.lines[c.line.to_u64()].branch.to_u64()] += 1 } }
+    for i in 0..s.tree.len() {
+        let b = s.tree[i]
+        if b.id == 0 { continue }
+        places += 1
+        if b.from > 0 { assert b.way != s.tree[b.from.to_u64() - 1].way }
+        if b.caught > 0 { caught += 1; assert b.most >= CAUGHT }
+        assert b.now == many[i] && b.most >= b.now
+    }
+    assert caught > 3 && s.sprouts.to_u64() > places
+    for i in 1..s.lines.len() { if s.lines[i].cells > 0 { assert way(plan(s.genes[i * GENES..(i + 1) * GENES])) == s.tree[s.lines[i].branch.to_u64()].way } }
+    assert s.story.len() == 5
+    // The first cell's matter came out of the water.
+    assert sea(8, 32, 16, 0.5).matter() == 32 * 16 * 5000
+    let (deep, early) = (0u32, 0u32)
+    for b in s.tree {
+        if b.id == 0 { continue }
+        // Only those that were put there come from nobody.
+        assert (b.from == 0) == (b.id <= 41) && (b.id < 50 || b.born > 0)
+        if b.from > 1 { deep += 1 }
+        if b.caught > 0 && b.caught < 1000 { early += 1 }
+    }
+    assert deep > 5 && early > 2
+    // Places are used again.
+    assert s.cells.len() < 700 && s.lines.len() < 110 && s.tree.len().to_u32() < s.sprouts
+    // Who had caught on is remembered, and when the last of them was gone.
+    let t = empty(0.0)
+    t.tree[0].caught = 7
+    for n in 1u64..4 { t.tick = COUNT * n; t.census() }
+    assert t.tree[0].id == 1 && t.tree[0].caught == 7 && t.tree[0].gone.to_u64() == COUNT
+}
+
+/// Whether a file is refused.
+fn refused(bytes: [u8]) -> bool { let s = try { open(bytes)? } catch { std.Malformed { .. } => { return true } }; s.cells.len() > 0xffffffff }
+
+test "a file that was cut or has a wrong byte is refused, or is a sea that lives on" {
+    let s = dish(2)
+    for _ in 0..400 { s.step() }
+    let (good, r, bad) = (s.save(), std.rand.seeded(7), 0u64)
+    for _ in 0u64..60 { assert refused(good[0..r.below(good.len())]) }
+    for _ in 0u64..600 {
+        let bytes = good.clone()
+        let k = r.below(bytes.len())
+        bytes[k] = (bytes[k].to_u32() ^ (1u32 << r.below(8).to_u32())).to_u8()
+        let t = try { open(bytes)? } catch { std.Malformed { .. } => { bad += 1; continue } }
+        for _ in 0..12 { t.step() }
+        assert whole(t)
+    }
+    assert bad > 100
+}
+
+test "a file that says what cannot be is refused" {
+    let s = dish(3)
+    for _ in 0..600 { s.step() }
+    // Until somebody has dissolved whose place is not taken yet.
+    while s.free.len() == 0 { s.step() }
+    assert open(s.save())?.story.len() == 1
+    let (live, joined, dead) = (0u64, 0u64, 0u64)
+    for i in 0..s.cells.len() { let c = s.cells[i]; if c.line > 0 { if c.up > 0 { joined = i } else if c.buds == 0 { live = i } } else if c.mass > 0 { dead = i } }
+    // A bud of a bud, and two buds of one mother.
+    let (limb, pair, last) = (0u64, (0u64, 0u64), [0u64 for _ in s.cells])
+    for i in 0..s.cells.len() {
+        if s.cells[i].up == 0 { continue }
+        let up = s.cells[i].up.to_u64() - 1
+        if s.cells[up].up > 0 { limb = i }
+        if last[up] > 0 { pair = (last[up], i) }
+        last[up] = i
+    }
+    assert live > 0 && joined > 0 && dead > 0 && limb > 0 && pair.0 > 0 && s.free.len() > 0
+    for n in 0u64..55 {
+        let t = s.clone()
+        let c = t.cells[live]
+        match n {
+            0 => { t.wide = 16 }
+            1 => { t.water.push(0) }
+            2 => { t.water[0] = -1 }
+            3 => { t.water[0] = 2000000000; t.water[1] = 2000000000 }
+            4 => { t.genes.push(0) }
+            5 => { t.free.push(live.to_u32()) }
+            6 => { c.x = 128.0 }
+            7 => { c.x = 0.0 / (c.x - c.x) }
+            8 => { c.y = -0.1 }
+            9 => { c.vx = 1000000.0 }
+            10 => { c.hx = 5.0 }
+            11 => { c.kind = 8 }
+            12 => { c.line = 0 }
+            13 => { c.line = 1000000 }
+            14 => { c.up = live.to_u32() + 1 }
+            15 => { c.up = 1000000 }
+            16 => { t.cells[joined].slot = 11 }
+            17 => { t.cells[t.cells[joined].up.to_u64() - 1].buds = 0 }
+            18 => { t.cells[dead].up = live.to_u32() + 1 }
+            19 => { c.mass = 5000000 }
+            20 => { c.age = 0xffffffff }
+            21 => { c.kids = 0xffffffff }
+            22 => { t.lines[c.line.to_u64()].cells += 1 }
+            23 => { t.lines[c.line.to_u64()].branch = 1000000 }
+            24 => { t.lines[0].cells = 1 }
+            25 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].kids += 1 }
+            26 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].from = 1000000 }
+            27 => { let b = t.lines[c.line.to_u64()].branch; t.tree[b.to_u64()].from = b + 1; t.tree[b.to_u64()].kids += 1 }
+            28 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].way = 999 }
+            29 => { t.sprouts = 0 }
+            30 => { t.spare.push(c.line) }
+            31 => { t.bare.push(0) }
+            32 => { t.tally.born = 0xffffffffffffffff }
+            33 => { t.tick = 0xffffffffffffffff }
+            34 => { c.mass = 0 }
+            // A bud of other genes than its mother.
+            35 => {
+                let l = t.line(first(), 0)
+                t.lines[l.to_u64()].cells = 1
+                t.lines[t.cells[joined].line.to_u64()].cells -= 1
+                t.cells[joined].line = l
+            }
+            36 => { c.y = 64.0 }
+            37 => { c.vy = 0.0 / (c.x - c.x) }
+            38 => { c.spin = 2.0 }
+            39 => { c.ax = 2.0 }
+            40 => { c.ay = 2.0 }
+            41 => { c.fed = -1.0 }
+            42 => { c.hurt = -1.0 }
+            43 => { c.sx = 5.0 }
+            // Places where nobody is that say something, a mother with an impossible place on hers, two buds in one place.
+            44 => { t.cells[t.free[0].to_u64()].up = 1 }
+            45 => { t.cells[t.free[0].to_u64()].line = 1 }
+            46 => { let m = t.cells[limb].up.to_u64() - 1; t.cells[m].slot = 40; t.cells[t.cells[m].up.to_u64() - 1].buds = 0xffffffff }
+            47 => { t.cells[pair.0].slot = t.cells[pair.1].slot }
+            // More matter than so small a sea can have, and more branches and bodies than can be counted.
+            48 => { for w in mut t.water { w = 200000 } }
+            49 => { t.sprouts = 0xffffffff }
+            50 => { t.tree[0].now = 0xffffffff }
+            51 => { t.tree[t.lines[c.line.to_u64()].branch.to_u64()].gone = 5 }
+            // As much as is allowed for each region, but too much in all.
+            52 => { t = sea(1, 200, 128, 9.9) }
+            // One body of more than a thousand.
+            53 => {
+                t = sea(1, 32, 16, 0.5)
+                t.cells[0].buds = 31
+                for i in 1u32..1101 { t.cells.push(Cell { x: (i % 128).to_f32(), y: (i % 64).to_f32(), mass: 1, line: 1, buds: 31, up: (i - 1) / 5 + 1, slot: (i - 1) % 5 }) }
+                t.lines[1].cells = 1101
+            }
+            // Too many in one place.
+            _ => { for i in 0..t.cells.len() { t.cells[i].x = 1.0; t.cells[i].y = 1.0 } }
+        }
+        if n != 18 && n < 52 { t.cells[live] = c }
+        assert refused(t.save())
+    }
+}
+
+test "a mouth bites what is in front of it, near, strange, soft and small, and only if it is well" {
+    // The same bite but for one thing: 0 to 9 by a mouth, 10 to 12 by a spike.
+    let took = [0u32; 13]
+    for n in 0u64..13 {
+        let (s, h, p) = (empty(0.0), hunter(), with(SHELL))
+        // One apart on the circle of scents.
+        p[SCENT] = 1
+        match n { 1 => { h[TASTE] = 16 }, 2 => { p[TASTE] = 255 }, 10 | 11 | 12 => { h[JOB] = being(SPIKE) }, _ => {} }
+        if n > 10 { p[JOB] = being(MOUTH) }
+        let a = s.put(h, 60.0, 30.0, 1.0, 0.6)
+        s.cells[a].hy = 0.8
+        let b = if n == 3 { s.put(p, 61.5, 32.0, 1.0, 1.0) } else { s.put(p, 60.9, 31.2, 1.0, 1.0) }
+        match n {
+            4 => { s.cells[a].hx = -0.6; s.cells[a].hy = -0.8 }
+            5 => { s.cells[a].hurt = 100.0 }
+            6 => { s.cells[a].mass = 25000 }
+            7 => { s.cells[b].line = 0 }
+            8 => { s.cells[b].kind = 1 }
+            // It hangs on something nine times as heavy.
+            9 | 12 => { s.cells.push(Cell { x: 64.0, y: 33.0, mass: 90000, line: s.cells[b].line, kind: (n / 12).to_u32() }); s.cells[b].up = 3 }
+            _ => {}
+        }
+        let had = s.cells[a].mass
+        s.sort()
+        s.touch()
+        took[n] = 10000 - s.cells[b].mass
+        if n == 0 { assert s.cells[a].mass - had < took[0] && s.cells[a].mass > had }
+    }
+    assert took[0] > 300 && took[2] == took[0] && took[7] > took[0] && took[11] > 300
+    for n in [1u64, 3, 4, 5, 6, 10] { assert took[n] == 0 }
+    // Of two that could bite each other both do if they are alike, and otherwise the larger, unless it looks elsewhere or likes the other.
+    for n in 0u64..4 {
+        let (s, one, two) = (empty(0.0), hunter(), hunter())
+        two[SCENT] = 99
+        if n == 3 { two[SCENT] = 9; two[TASTE] = 255 }
+        let (a, b) = (s.put(one, 60.0, 30.0, 1.0, 1.0), s.put(two, 62.0, 30.0, if n == 0 { 1.0 } else { 1.2 }, if n == 2 { 1.0 } else { -1.0 }))
+        s.sort()
+        s.touch()
+        assert (s.cells[a].hurt > 0.0) == (n < 2) && (s.cells[b].hurt > 0.0) == (n != 1)
+        assert n > 0 || s.cells[a].mass == s.cells[b].mass
+    }
+    assert took[8] < took[0] / 5 && took[9] < took[0] / 2 && took[9] > 50 && took[12] < took[11] / 5 && took[12] > 10
+}
+
+test "everybody goes for what it wants, and away from what it shuns" {
+    // Where there is water rich in matter, light, food (over the seam), a large mouth, and kin.
+    let to = [(3.0f32, 1.0f32), (0.0, -1.0), (-4.0, 3.0), (4.0, 4.5), (3.0, -5.0)]
+    for n in 0u64..20 {
+        let (s, g, (dx, dy)) = (empty(0.0), hunter(), to[n % 5])
+        g[WANT + FOOD] = 128
+        g[WANT + n % 5] = if n < 10 { 255 } else { 0 }
+        let (leaf, mouth) = (like([(SCENT, 99)]), like([(JOB, being(MOUTH)), (SCENT, 99)]))
+        let food = s.put(leaf, 125.0, 33.0, 1.0, 1.0)
+        // It also eats what is dead.
+        s.cells[food].line *= (n / 5 % 2).to_u32()
+        let i = s.put(g, 1.0, 30.0, 1.0, 1.0)
+        for (o, x, y, m) in [(g, 4.0f32, 25.0f32, 1.0f32), (leaf, 8.0, 29.0, 1.0), (mouth, 5.0, 34.5, 16.0)] { let _ = s.put(o, x, y, m, 1.0) }
+        s.water[7 * 32 + 1] = 3000
+        s.water[8 * 32] = 1000
+        s.sort()
+        for _ in 0..8 { s.feel(); s.tick += 1 }
+        let (c, long) = (s.cells[i], (dx * dx + dy * dy).sqrt() * if n < 10 { 1.0 } else { -1.0 })
+        assert (c.ax * dx + c.ay * dy) / long > 0.2 && ((c.ax * dy - c.ay * dx) / long).abs() < 0.001
+    }
+    // An eye on a body sees farther than the body, and a body does not see itself.
+    let (s, g) = (empty(0.0), with(EYE))
+    g[WANT + KIN] = 255
+    let (i, _) = (s.put(g, 60.0, 30.0, 1.0, 1.0), s.put(g, 60.0, 45.0, 1.0, 1.0))
+    s.cells.push(Cell { x: 62.0, y: 30.0, mass: 10000, line: s.cells[i].line, kind: 1, up: i.to_u32() + 1 })
+    s.sort()
+    for _ in 0..8 { s.feel(); s.tick += 1 }
+    assert s.cells[i].ax == 0.0 && s.cells[i].ay == 0.0 && s.cells[2].ay > 0.2
+}
+
+test "buds stand where the genes say, at the length they say, and face outward" {
+    // A pair is mirrored, four stand around, and the buds of a bud keep clear of the strut to its mother.
+    for (gene, place, up, x, y) in [(100u8, 40u8, 0u32, 1.1111404f32, 0.0f32), (200, 40, 0, 0.0, 0.0), (60, 100, 1, -0.3826834, 0.9238795), (60, 200, 1, 0.45399043, -0.8910066), (100, 200, 1, 0.90798086, 0.0)] {
+        let (s, r, sx, sy) = (empty(0.0), std.rand.seeded(1), 0.0f32, 0.0f32)
+        let i = s.put(like([(bud(0, 0, MANY), gene), (bud(0, 0, WHICH), 48), (bud(0, 0, WHERE), place)]), 60.0, 30.0, 1.0, 1.0)
+        s.sort()
+        s.cells[i].up = up
+        for _ in 0..many(gene) { s.cells[i].mass = 10000; s.buds(i, mut r) }
+        assert s.cells.len() == 1 + many(gene).to_u64()
+        for c in s.cells[1..] { sx += c.sx; sy += c.sy }
+        assert (sx - x).abs() < 0.00001 && (sy - y).abs() < 0.00001
+        // Nobody grows without end.
+        for b in 0..CROWD { s.cells[i].mass = 10000; s.cells[i].buds = 0; s.buds(i, mut r) }
+        assert s.cells.len() == CROWD.to_u64()
+    }
+}
+
+test "who is born parts from its mother, over the seam too, and only when she is full" {
+    let (s, r) = (empty(0.0), std.rand.seeded(1))
+    let i = s.put(like([(GIFT, 0)]), 0.1, 30.0, 1.0, 1.0)
+    let full = (s.kind(s.cells[i]).size * UNIT).to_u32()
+    s.sort()
+    s.cells[i].mass = full - 100
+    s.buds(i, mut r)
+    assert s.cells.len() == 1
+    for n in 1u64..9 {
+        s.cells[i].mass = full + 10
+        s.cells[i].top = full + 10
+        s.buds(i, mut r)
+        let (m, c) = (s.cells[i], s.cells[n])
+        // It takes along as much as the genes say, and faces away from her.
+        assert c.up == 0 && (c.mass.to_f32() / full.to_f32() - 0.15).abs() < 0.001 && m.mass + c.mass == full + 10 && m.top == m.mass
+        let (dx, dy, d) = (along(m.x, c.x, 128.0), c.y - m.y, 0.6 * (radius(m.mass) + radius(c.mass)))
+        assert (dx - d * c.hx).abs() < 0.0001 && (dy - d * c.hy).abs() < 0.0001
+    }
+    // It does not get the place of somebody who dissolves in the same tick, or it would look as if that one had come back to life.
+    let (t, dead, mother) = (empty(0.0), first(), first())
+    let (d, m) = (t.put(dead, 90.0, 30.0, 0.0003, 1.0), t.put(mother, 60.0, 30.0, 1.0, 1.0))
+    t.cells[d].line = 0
+    t.cells[m].mass = full + 100
+    t.step()
+    assert t.tally.born == 1 && t.cells[d].mass == 0 && t.cells[t.cells.len() - 1].by == m.to_u32() + 1
+}
+
+test "leaves take where there is light, living costs, and who has lost two thirds dies" {
+    // What a cell gains in a tick: one of each job in empty water, one of each in rich water, then a leaf in the deep and a full one.
+    let more = [0i64; 14]
+    for n in 0u64..14 {
+        let (s, r) = (empty(if n < 6 { 0.0 } else { 1.0 }), std.rand.seeded(1))
+        let i = s.put(barren(with((n % 6).to_u32())), 60.0, if n == 12 { 60.0 } else { 4.0 }, 1.0, 1.0)
+        s.cells[i].mass = if n == 13 { 19000 } else { 5000 }
+        s.cells[i].top = 5000
+        s.cells[i].hurt = 100.0
+        s.cells[i].buds = 1023
+        if n < 12 { s.cells[i].kind = 1 }
+        s.sort()
+        s.live(mut r)
+        let c = s.cells[i]
+        more[n] = c.mass.to_i64() - if n == 13 { 19000 } else { 5000 }
+        assert c.age == 1 && c.hurt < 95.0
+    }
+    assert more[LEAF.to_u64()] < 0 && more[MOUTH.to_u64()] < more[LEAF.to_u64()] && more[EYE.to_u64()] < more[LEAF.to_u64()]
+    for j in 1u64..6 { assert more[6 + j] == more[j] }
+    assert more[6] > 2 * more[12] && more[12] > 0 && more[13] < 0
+    for (mass, hurt, dead, eaten) in [(3100u32, 9.0f32, 0u64, 0u64), (2900, 9.0, 1, 1), (2900, 0.0, 1, 0)] {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let i = s.put(first(), 60.0, 30.0, 0.3, 1.0)
+        s.cells[i].mass = 9000
+        s.sort()
+        s.live(mut r)
+        s.cells[i].mass = mass
+        s.cells[i].hurt = hurt
+        s.live(mut r)
+        assert s.tally.eaten == eaten && s.tally.starved == dead - eaten && (s.cells[i].line == 0) == (dead > 0)
+    }
+}
+
+test "the water carries the living too, a mouth creeps, who was just born pushes off, and strangers part" {
+    let (u, v) = flow(waves(32, 2.0, 3.0, 0.0)[10], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+    for (job, age, x) in [(LEAF, 1000u32, 0.0f32), (MOUTH, 1000, THRUST * CREEP * 0.3), (LEAF, 0, START)] {
+        let s = empty(0.0)
+        let i = s.put(barren(like([(JOB, being(job))])), 40.0, 30.0, 1.0, 1.0)
+        s.cells[i].age = age
+        for _ in 0..40 { s.step() }
+        let c = s.cells[i]
+        assert (c.vx - u - x * GLIDE / (1.0 - GLIDE)).abs() < 0.1 * DRIFT && (c.vy - v).abs() < 0.5 * DRIFT
+    }
+    // Two that are too close, the second of which comes first in the bins.
+    let s = empty(0.0)
+    let (a, b) = (s.put(barren(first()), 60.0, 32.5, 1.0, 1.0), s.put(barren(first()), 60.2, 31.5, 1.0, 1.0))
+    for _ in 0..60 { s.step() }
+    let (a, b) = (s.cells[a], s.cells[b])
+    assert a.y - b.y > 2.0
+    // Nobody sticks to the surface or to the bottom.
+    for (from, least, most) in [(1.0f32, 3.0f32, 32.0f32), (63.0, 32.0, 61.0)] {
+        let s = empty(0.0)
+        let i = s.put(barren(first()), 40.0, from, 1.0, 1.0)
+        for _ in 0..60 { s.step() }
+        assert s.cells[i].y > least && s.cells[i].y < most
+    }
+}
+
+test "a tail pushes towards the middle of its body, and only if that is where it wants to go" {
+    for (wx, wy) in [(0.6f32, 0.8f32), (-0.6, -0.8)] {
+        let (s, r) = (empty(0.0), std.rand.seeded(1))
+        let i = s.put(with(TAIL), 60.0, 30.0, 1.0, 1.0)
+        let l = s.cells[i].line
+        for (x, y, m, k) in [(57.5f32, 29.0f32, 10000u32, 1u32), (61.0, 33.0, 30000, 0)] { s.cells.push(Cell { x: x, y: y, mass: m, line: l, kind: k, up: 1 }) }
+        s.cells[i].ax = wx
+        s.cells[i].ay = wy
+        s.sort()
+        s.go(mut r)
+        let (u, v) = flow(waves(32, 2.0, 3.0, 0.0)[14], waves(16, 0.5, 1.0, 0.0)[7], 128.0, 64.0)
+        let c = s.cells[1]
+        let (px, py) = (c.vx - u * (1.0 - GLIDE), c.vy - v * (1.0 - GLIDE))
+        // The middle of all three is at 60.1, 31.6, as far to the right of it as below.
+        assert (px - py).abs() < 0.0005 && if wx > 0.0 { px > 0.04 } else { px.abs() < 0.0001 }
+    }
+}
+
+test "the story says who lives how" {
+    // One leaf, a chain, one with spikes, with a shell, with a tail, with an eye, a green eater, one that creeps, and one that swims.
+    let s = empty(0.0)
+    for g in [first().to_vec(), with(LEAF), with(SPIKE), with(SHELL), with(TAIL), with(EYE), with(MOUTH), like([(JOB, being(MOUTH))]), hunter(), hunter()] { let _ = s.put(g, 60.0, 30.0, 1.0, 1.0) }
+    s.census()
+    let m = s.moment()
+    assert m.single == 2 && m.joined == 1 && m.armed == 2 && m.swims == 1 && m.both == 1 && m.creeps == 1 && m.hunts == 2
+}

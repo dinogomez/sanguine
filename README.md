@@ -61,6 +61,8 @@ begins with the commands that set up a game of your own.
 | `examples/window` | the same world in a browser, by way of WebAssembly |
 | `examples/thalassa` | a sea of particles that form bodies, feed, hunt, learn and branch into species |
 | `examples/thalassa_window` | the same sea in a browser |
+| `examples/luca` | a flat sea in which everything that lives comes from one cell |
+| `examples/luca_window` | the same sea in a browser |
 | `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
 
 ## How fast it is

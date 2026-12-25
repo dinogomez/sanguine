@@ -1,0 +1,76 @@
+/// Who comes from whom. A mistake that gives a body another way of living starts a branch. Branches that never caught on are
+/// forgotten when they are gone, so this grows only by what did.
+namespace luca
+
+/// How many bodies make a branch worth remembering, how often they are counted, and how often that is written down.
+pub const CAUGHT: u32 = 12
+priv const COUNT: u64 = 32
+pub const EVERY: u64 = 512
+
+@derive(Copy, sanguine.Component)
+pub struct Branch {
+    /// Its number, the place of the branch it comes from, plus 1, and how many come from it.
+    pub id: u32 = 0, pub from: u32 = 0, pub kids: u32 = 0,
+    /// How it lives, as `way` says.
+    pub way: u32 = 0,
+    /// When it began, when it had caught on, and when the last was gone; 0 if that has not happened.
+    pub born: u32 = 0, pub caught: u32 = 0, pub gone: u32 = 0,
+    /// How many bodies it has, and had at most.
+    pub now: u32 = 0, pub most: u32 = 0,
+}
+
+/// How many bodies lived in which way at some time: plants of one cell, plants of several, plants with spikes or a shell,
+/// plants that swim, those that eat and are green too, eaters that creep, and eaters that swim.
+@derive(Copy, sanguine.Component)
+pub struct Moment {
+    pub tick: u32 = 0, pub single: u32 = 0, pub joined: u32 = 0, pub armed: u32 = 0, pub swims: u32 = 0, pub both: u32 = 0, pub creeps: u32 = 0, pub hunts: u32 = 0,
+}
+
+/// The branch for genes that make such a body, in a copy from a line of that branch (plus 1, or 0 for the very first).
+fn Sea.branch(mut s: Sea, way: u32, from: u32) -> u32 {
+    if from > 0 && s.tree[from.to_u64() - 1].way == way { return from - 1 }
+    s.sprouts += 1
+    let b = Branch { id: s.sprouts, from: from, way: way, born: s.now() }
+    if from > 0 { s.tree[from.to_u64() - 1].kids += 1 }
+    if s.bare.len() > 0 { let at = s.bare.pop() ?? 0; s.tree[at.to_u64()] = b; return at }
+    s.tree.push(b)
+    s.tree.len().to_u32() - 1
+}
+
+/// Counts who is there, now and then, and forgets branches that came to nothing.
+fn Sea.census(mut s: Sea) {
+    if s.tick % COUNT != 0 { return }
+    for b in mut s.tree { b.now = 0 }
+    for c in s.cells { if c.mass > 0 && c.line > 0 && c.up == 0 { s.tree[s.lines[c.line.to_u64()].branch.to_u64()].now += 1 } }
+    let now = s.now()
+    for i in 0..s.tree.len() {
+        let b = s.tree[i]
+        if b.id == 0 { continue }
+        b.most = std.num.max(b.most, b.now)
+        if b.caught == 0 && b.now >= CAUGHT { b.caught = now }
+        if b.gone == 0 && b.now == 0 { b.gone = now }
+        if b.gone > 0 && b.caught == 0 && b.kids == 0 {
+            if b.from > 0 { s.tree[b.from.to_u64() - 1].kids -= 1 }
+            b = Branch {}
+            s.bare.push(i.to_u32())
+        }
+        s.tree[i] = b
+    }
+    if s.tick % EVERY == 0 { let m = s.moment(); s.story.push(m) }
+}
+
+/// Who lives how, as counted last.
+pub fn Sea.moment(s: Sea) -> Moment {
+    let m = Moment { tick: s.now() }
+    for b in s.tree {
+        let (leaves, w) = (b.way & 3, b.way >> 2)
+        let (eats, swims, armed) = (w & 1 > 0, w & 2 > 0, w & 12 > 0)
+        if eats && leaves > 0 { m.both += b.now } else if eats && swims { m.hunts += b.now } else if eats { m.creeps += b.now } else if swims { m.swims += b.now }
+        else if armed { m.armed += b.now } else if leaves > 1 { m.joined += b.now } else { m.single += b.now }
+    }
+    m
+}
+
+/// The time, in as many bits as records have for it.
+@inline
+pub fn Sea.now(s: Sea) -> u32 { std.num.min(s.tick, 0xffffffff).to_u32() }

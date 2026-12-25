@@ -1,0 +1,42 @@
+/// luca SEED|FILE.sea STEP..: runs a sea, from its first cell or from a file. A step is a number of ticks, and after every
+/// EVERY of them a line says what lives there; or a file to write: `.sea` to go on from, `.csv` what lived when.
+///
+///     luca 1 40000 one.sea story.csv
+///     luca one.sea 1000
+namespace luca
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let good = args.len() > 1
+    if good { for a in args[1..] { good = good && (a.ends_with(".sea") || a.ends_with(".csv") || (a.parse_u64() ?? 0) > 0) } }
+    if !good || (!args[0].ends_with(".sea") && (args[0].parse_u64() ?? 0) == 0) {
+        std.sys.Stdio.eprintln("use: luca SEED|FILE.sea TICKS|FILE.sea|FILE.csv..")
+        return 2
+    }
+    let s = if args[0].ends_with(".sea") {
+        try { open(std.sys.Fs.read(args[0])?)? } catch { std.Malformed { .. } => { std.sys.Stdio.eprintln("${args[0]} is not a sea that can be read"); return 1 }, _ => ? }
+    } else { sea(args[0].parse_u64() ?? 0, WIDE, DEEP, FULL) }
+    for a in args[1..] {
+        if a.ends_with(".sea") { std.sys.Fs.write_atomic(a, s.save())?; continue }
+        if a.ends_with(".csv") { std.sys.Fs.write_atomic(a, std.bytes.of_str(s.told()))?; continue }
+        for _ in 0..a.parse_u64() ?? 0 {
+            s.step()
+            if s.tick % EVERY == 0 { std.sys.Stdio.eprintln(s.report()) }
+        }
+    }
+    0
+}
+
+/// The story as a table.
+fn Sea.told(s: Sea) -> str {
+    let out = "tick,single plants,joined plants,armed plants,swimming plants,plants that eat,creeping eaters,swimming eaters\n"
+    for m in s.story { out.push("${m.tick},${m.single},${m.joined},${m.armed},${m.swims},${m.both},${m.creeps},${m.hunts}\n") }
+    out
+}
+
+/// What lives in the sea, on one line.
+fn Sea.report(s: Sea) -> str {
+    let (m, a, cells, dead) = (s.moment(), s.tally, 0u64, 0u64)
+    for c in s.cells { if c.line > 0 { cells += 1 } else if c.mass > 0 { dead += 1 } }
+    "${s.tick} matter ${s.matter()} cells ${cells} dead ${dead} | plants single ${m.single} joined ${m.joined} armed ${m.armed} swimming ${m.swims} | eaters green ${m.both} creeping ${m.creeps} swimming ${m.hunts} | born ${a.born} grown ${a.grown} starved ${a.starved} aged ${a.aged} eaten ${a.eaten}"
+}

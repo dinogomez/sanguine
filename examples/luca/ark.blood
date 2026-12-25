@@ -1,0 +1,118 @@
+/// A sea in bytes, and back. What follows from the rest is left out and worked out again.
+namespace luca
+
+/// Goes up when anything in `Sea` changes.
+const VERSION: u64 = 1
+/// What a file may say at most: how many regions there are a side, how much matter for each of them, how heavy a cell is, how many
+/// are in one region and in one body, and how high numbers are that count something. Seas that have grown stay far below, and
+/// more would take too much time.
+priv const LARGEST: u32 = 4096
+priv const RICHEST: u64 = 100000
+priv const HEAVIEST: u32 = 400000
+priv const PILE: u32 = 400
+priv const LIMBS: u32 = 1000
+priv const HIGH: u64 = 1u64 << 62
+
+pub fn Sea.save(s: Sea) -> Vec<u8> {
+    let t = s.clone()
+    t.kinds = []
+    t.bins = []
+    t.near = []
+    t.pushes = []
+    t.pairs = []
+    t.bites = []
+    t.root = []
+    t.all = []
+    sanguine.save(VERSION, t)
+}
+
+/// The sea in those bytes. An error if they are not what `save` writes, or say what cannot be.
+pub fn open(bytes: [u8]) -> Sea fails { std.Malformed } {
+    let s: Sea = sanguine.load(VERSION, bytes)?
+    if !s.sized() || !s.sorted() || !s.sound() { fail std.Malformed { at: 0 } }
+    s.kinds = [Kind {} for _ in 0..s.lines.len() * KINDS]
+    for i in 1..s.lines.len() { s.reads(i) }
+    s.bites = []
+    s.near = []
+    s.pushes = []
+    s.root = []
+    s.all = []
+    s
+}
+
+/// Whether there is as much of everything as there should be, and no more matter than can be counted.
+fn Sea.sized(s: Sea) -> bool {
+    if s.wide < 24 || s.wide > LARGEST || s.deep < 8 || s.deep > LARGEST || s.water.len() != (s.wide * s.deep).to_u64() { return false }
+    if s.lines.len() == 0 || s.genes.len() != s.lines.len() * GENES || s.cells.len() > 0xfffffff0 || s.lines.len() > 0xfffffff0 || s.tree.len() > 0xfffffff0 { return false }
+    let (n, a) = (0u64, s.tally)
+    for w in s.water { if w < 0 { return false }; n += w.to_u64() }
+    for c in s.cells { n += c.mass.to_u64() }
+    let bodies = 0u64
+    for b in s.tree { bodies += b.now.to_u64() }
+    n < 1 << 31 && n <= s.water.len() * RICHEST && bodies < 1 << 31 && s.sprouts >> 31 == 0 && s.tick < HIGH && a.born < HIGH && a.grown < HIGH && a.starved < HIGH && a.aged < HIGH && a.eaten < HIGH && a.mistakes < HIGH
+}
+
+/// Whether the lists of empty places name each of them once, and nothing else.
+fn Sea.sorted(s: Sea) -> bool {
+    let nobody = [c.mass == 0 for c in s.cells]
+    let unused = [i > 0 && s.lines[i].cells == 0 for i in 0..s.lines.len()]
+    let bare = [b.id == 0 for b in s.tree]
+    s.lines[0].cells == 0 && listed(mut nobody, s.free) && listed(mut unused, s.spare) && listed(mut bare, s.bare)
+}
+
+fn listed(mut empty: [bool], places: [u32]) -> bool {
+    for p in places { if p.to_u64() >= empty.len || !empty[p.to_u64()] { return false }; empty[p.to_u64()] = false }
+    for e in empty { if e { return false } }
+    true
+}
+
+/// Whether all numbers are such as life makes them.
+fn Sea.sound(s: Sea) -> bool {
+    let (w, h) = (s.width(), s.depth())
+    let (uses, pile, kids) = ([0u32 for _ in 0..s.lines.len()], [0u32 for _ in 0..s.water.len()], [0u32 for _ in 0..s.tree.len()])
+    let (slots, limbs) = ([0u32 for _ in 0..s.cells.len()], [0u32 for _ in 0..s.cells.len()])
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        if c.mass == 0 { if c.up > 0 || c.line > 0 { return false }; continue }
+        // Every comparison with what is no number is false.
+        let fine = c.x >= 0.0 && c.x < w && c.y >= 0.0 && c.y < h && c.vx.abs() <= FASTEST && c.vy.abs() <= FASTEST && c.spin.abs() <= 1.0
+        fine = fine && one(c.hx, c.hy) && one(c.sx, c.sy) && c.ax.abs() <= 1.1 && c.ay.abs() <= 1.1 && c.fed >= 0.0 && c.fed < 1e9 && c.hurt >= 0.0 && c.hurt < 1e9
+        if !fine || c.mass > HEAVIEST || c.age >> 31 > 0 || c.kids >> 31 > 0 || c.kind >= KINDS.to_u32() || c.slot >= 10 || c.line.to_u64() >= s.lines.len() { return false }
+        let g = s.region(c.x, c.y)
+        pile[g] += 1
+        if pile[g] > PILE { return false }
+        if c.line == 0 { if c.up > 0 { return false }; continue }
+        uses[c.line.to_u64()] += 1
+        // From cell to cell it comes to a first one of the same genes.
+        let (at, m) = (i, 0u32)
+        while s.cells[at].up > 0 {
+            let up = s.cells[at].up.to_u64()
+            if up > s.cells.len() || m == CROWD || s.cells[at].slot >= 10 { return false }
+            let to = s.cells[up - 1]
+            if to.mass == 0 || to.line != c.line || to.buds >> s.cells[at].slot & 1 == 0 { return false }
+            // No two buds are in the same place on her.
+            if at == i { if slots[up - 1] >> c.slot & 1 > 0 { return false }; slots[up - 1] |= 1u32 << c.slot }
+            at = up - 1
+            m += 1
+        }
+        limbs[at] += 1
+        if limbs[at] > LIMBS { return false }
+    }
+    for b in s.tree {
+        if b.id == 0 { continue }
+        if b.id > s.sprouts || b.way > 255 || b.from.to_u64() > s.tree.len() { return false }
+        if b.from == 0 { continue }
+        let f = b.from.to_u64() - 1
+        if s.tree[f].id == 0 || s.tree[f].id >= b.id { return false }
+        kids[f] += 1
+    }
+    for i in 0..s.tree.len() { if s.tree[i].id > 0 && s.tree[i].kids != kids[i] { return false } }
+    for i in 1..s.lines.len() {
+        let l = s.lines[i]
+        if l.cells != uses[i] || (l.cells > 0 && (l.branch.to_u64() >= s.tree.len() || s.tree[l.branch.to_u64()].id == 0 || s.tree[l.branch.to_u64()].gone > 0)) { return false }
+    }
+    true
+}
+
+/// Whether that is a direction.
+fn one(x: f32, y: f32) -> bool { (x * x + y * y - 1.0).abs() < 0.01 }

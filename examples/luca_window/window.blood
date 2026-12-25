@@ -1,0 +1,101 @@
+/// The sea behind plain numbers, which is all that WebAssembly can hand to JavaScript. A sea is known by a handle, and
+/// whoever asks brings the memory for the answer.
+namespace luca_window
+
+@export("luca_new")
+pub fn new(seed: u64) -> u64 { std.hot.box_new<luca.Sea>(luca.sea(seed, luca.WIDE, luca.DEEP, luca.FULL)) }
+
+/// The sea in those bytes, or 0 if there is none.
+@export("luca_open")
+pub fn open(bytes: [u8]) -> u64 {
+    let s = try { luca.open(bytes)? } catch { std.Malformed { .. } => { return 0 } }
+    std.hot.box_new<luca.Sea>(s)
+}
+
+@export("luca_drop")
+pub fn drop(sea: u64) { std.hot.box_drop<luca.Sea>(sea) }
+
+@export("luca_run")
+pub fn run(sea: u64, ticks: u32) { std.hot.with_box_mut<luca.Sea, ()>(sea) { mut s => for _ in 0..ticks { s.step() } } }
+
+/// Equal for equal seas, wherever they ran.
+@export("luca_print")
+pub fn print(sea: u64) -> u64 { std.hot.with_box<luca.Sea, u64>(sea) { s => std.hash.xxh64(s.save(), 0) } }
+
+/// Everything there is to see. The answer is how many numbers that takes; if there is no room nothing is written.
+/// 12 numbers first: the tick, how many places for cells there are, how many bites, branches of the tree and moments of
+/// the story, how many regions across and down, and how many were born, grew on somebody, starved, just died and were eaten so far. Then
+///  - for each cell, always in the same place, 8 numbers: x and y, as the bits of a float each; where it faces, a 65536th of
+///    a turn, and its radius in thousandths, 16 bits each; what it is (0 to 5, and 8 more if it is dead), how much it has just
+///    eaten, how much it has just lost to others, and how hard it swims, 8 bits each; its age and its branch, 16 bits each;
+///    which cell it is joined to, plus 1; which one it came from, plus 1; and its number. With a radius of 0 there is nobody.
+///  - for each bite who eats and who is eaten;
+///  - for each branch 8 numbers: as in `Branch`, without how many come from it. If the first is 0 there is none.
+///  - for each moment of the story 8, as in `Moment`; the last one is now;
+///  - for each region how much matter is in the water, 255 for all there was at first, 4 of them in a number.
+@export("luca_look")
+pub fn look(sea: u64, mut out: [u32]) -> u32 {
+    std.hot.with_box<luca.Sea, u32>(sea) { s =>
+        let (n, bites, tree, story, wet) = (s.cells.len(), s.bites.len(), s.tree.len(), s.story.len() + 1, (s.water.len() + 3) / 4)
+        let size = 12 + n * 8 + bites * 2 + tree * 8 + story * 8 + wet
+        if size > out.len { return size.to_u32() }
+        let (at, t) = (0u64, s.tally)
+        for v in [s.tick, n, bites, tree, story, s.wide.to_u64(), s.deep.to_u64(), t.born, t.grown, t.starved, t.aged, t.eaten] { out[at] = (v & 0xffffffff).to_u32(); at += 1 }
+        for c in s.cells {
+            let dead = c.line == 0
+            let turn = c.hy.atan2(c.hx) / 6.2831855 + 1.0
+            let does = if dead { c.kind | 8 } else { s.job(c) }
+            let push = if dead { 0.0f32 } else { (c.ax * c.ax + c.ay * c.ay).sqrt() }
+            let all = [
+                c.x.to_bits(), c.y.to_bits(), (turn * 65536.0).to_u32() & 65535 | bits(luca.radius(c.mass) * 1000.0, 65535) << 16,
+                does | bits(c.fed / 4.0, 255) << 8 | bits(c.hurt / 4.0, 255) << 16 | bits(push * 255.0, 255) << 24,
+                std.num.min(c.age, 65535) | std.num.min(s.lines[c.line.to_u64()].branch, 65535) << 16, c.up, c.by, c.id,
+            ]
+            for k in 0u64..8 { out[at + k] = all[k] }
+            at += 8
+        }
+        for b in s.bites { out[at] = b.a; out[at + 1] = b.b; at += 2 }
+        for b in s.tree { for v in [b.id, b.from, b.way, b.born, b.caught, b.gone, b.now, b.most] { out[at] = v; at += 1 } }
+        for i in 0..story {
+            let m = if i + 1 < story { s.story[i] } else { s.moment() }
+            for v in [m.tick, m.single, m.joined, m.armed, m.swims, m.both, m.creeps, m.hunts] { out[at] = v; at += 1 }
+        }
+        for i in 0..wet { out[at + i] = 0 }
+        for i in 0..s.water.len() { out[at + i / 4] |= bits(s.water[i].to_f32() * 255.0 / (luca.FULL * luca.UNIT), 255) << (i % 4 * 8).to_u32() }
+        size.to_u32()
+    }
+}
+
+/// So much as a whole number, `most` at the most.
+@inline
+fn bits(x: f32, most: u32) -> u32 { std.num.min(x.max(0.0).to_u32(), most) }
+
+/// What there is to know about the body that begins with that cell, if it is still the one with that number (0: whoever is
+/// there): its number, its age, how many cells it has, what it weighs, how many it has set free, what it has eaten, in what
+/// branch it is, and then the five things it goes for or shuns, from -1 to 1.
+pub const ONE: u64 = 12
+
+@export("luca_one")
+pub fn one(sea: u64, cell: u32, id: u32, mut out: [f64]) -> bool requires out.len == ONE {
+    std.hot.with_box<luca.Sea, bool>(sea) { s =>
+        let i = cell.to_u64()
+        if i >= s.cells.len() || s.cells[i].line == 0 || s.cells[i].mass == 0 || (id != 0 && s.cells[i].id != id) { return false }
+        let c = s.cells[i]
+        let (cells, mass, kids, ate) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+        for k in 0..s.cells.len() {
+            let (o, at) = (s.cells[k], k)
+            if o.line != c.line { continue }
+            while s.cells[at].up > 0 { at = s.cells[at].up.to_u64() - 1 }
+            if at != i { continue }
+            cells += 1.0
+            mass += o.mass.to_f64()
+            kids += o.kids.to_f64()
+            ate += o.ate.to_f64()
+        }
+        let unit = luca.UNIT.to_f64()
+        let all = [c.id.to_f64(), c.age.to_f64(), cells, mass / unit, kids, ate / unit, s.lines[c.line.to_u64()].branch.to_f64()]
+        for n in 0u64..7 { out[n] = all[n] }
+        for w in 0..luca.WANTS { out[7 + w] = s.want(c, w).to_f64() }
+        true
+    }
+}

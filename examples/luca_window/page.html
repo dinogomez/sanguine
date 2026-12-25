@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Luca first cell</title>
+<meta name="claude:search" content="A flat sea that begins with one living cell, simulated in the page. It divides, copies go wrong, and over time leaves, mouths, tails, spikes, shells and eyes, bodies of many cells, hunters and defended plants come of it. Every cell has a shape for what it does. Watch cells divide, eat and die, follow one, see the family tree and the first of each kind.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: dark; --ink: #eceae4; --soft: #a3a5ad; --line: #ffffff24 }
+* { box-sizing: border-box; min-width: 0; margin: 0 }
+html, body { height: 100% }
+body { background: #000; color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px }
+#view:active { cursor: grabbing }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+header { position: fixed; left: 16px; top: 12px; max-width: calc(100% - 390px); pointer-events: none; padding: 9px 14px 11px; border-radius: 8px; background: #000000b8 }
+h1 { font-size: 26px; font-weight: 500; letter-spacing: -.01em; line-height: 1.15 }
+h2 { font-size: 15px; font-weight: 600 }
+#age { color: var(--soft); margin-top: 3px }
+#age b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums }
+#panel { position: fixed; right: 0; top: 0; bottom: 0; width: 350px; overflow-y: auto; scrollbar-width: none; padding: 24px 24px 28px; display: grid; gap: 24px; align-content: start; border-left: 1px solid var(--line);
+  /* Not quite opaque: under an opaque panel some browsers leave out a piece of the canvas, and at narrow widths the wrong one. */
+  background: #0a0b0dfa }
+.rows { display: grid; grid-template-columns: 26px auto 1fr auto; gap: 4px 8px; align-items: center; color: var(--soft); margin-top: 8px }
+.rows b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; color: var(--ink) }
+.rows em { font-style: normal; color: var(--ink) }
+.rows svg, .icons svg { display: block; width: 26px; height: 22px }
+.dot { width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; background: var(--of) }
+.small { font-size: 13px; color: var(--soft) }
+.gap { margin-top: 8px }
+.icons { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px }
+.icons span { display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums }
+ul { padding-left: 16px; display: grid; gap: 5px }
+canvas.chart { display: block; width: 100%; margin-top: 8px }
+#map { border: 1px solid var(--line); margin-top: 0; cursor: pointer }
+#tree { cursor: pointer }
+#keys { position: fixed; left: 28px; bottom: 24px; max-width: calc(100% - 400px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+.group { display: flex; align-items: center }
+button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); background: #15161af0; border-radius: 8px; padding: 0 15px }
+input, select { font-size: 16px }
+button, select { cursor: pointer; white-space: nowrap }
+button:hover, select:hover { background: #26282f }
+button[aria-pressed=true] { background: var(--ink); color: #101114; border-color: var(--ink) }
+.group button { border-radius: 0; margin-left: -1px }
+.group > :first-child { border-radius: 8px 0 0 8px; margin: 0 }
+.group > :last-child { border-radius: 0 8px 8px 0 }
+.group span { display: flex; align-items: center; min-height: 44px; border: 1px solid var(--line); background: #15161af0; color: var(--soft); padding: 0 11px 0 13px }
+.first { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; width: 100%; padding: 2px 10px 2px 6px; margin-top: 6px; text-align: left; white-space: normal; line-height: 1.25 }
+.first svg { width: 26px; height: 22px }
+.first small { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums }
+.first:disabled { cursor: default; background: none }
+form { display: flex }
+form input { width: 82px; border-radius: 0 8px 8px 0; border-left: 0; font-variant-numeric: tabular-nums }
+form button { border-radius: 8px 0 0 8px }
+#sorry { position: fixed; inset: 0; display: grid; place-content: center; padding: 32px; text-align: center; background: #000; font-size: 18px }
+[hidden] { display: none !important }
+@media (max-width: 760px) {
+  header { left: 8px; top: 8px; max-width: calc(100% - 16px) }
+  #panel { top: auto; left: 0; width: auto; height: 38%; padding: 14px 18px 24px; border-left: 0; border-top: 1px solid var(--line) }
+  #map { max-width: 360px }
+  #keys { left: 0; right: 0; bottom: 38%; max-width: none; gap: 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 18px }
+  #keys > * { flex: none }
+  #keys button { padding: 0 12px }
+  form input { width: 64px; padding: 0 8px }
+}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The sea. Drag or use the arrow keys to move along, scroll or use plus and minus to come closer, click a body to follow it, press Escape to let it go."></canvas>
+<header><h1>Luca</h1><p id="age">Opening the sea</p><p class="small" id="none" role="status"></p></header>
+<aside id="panel" aria-label="About this sea">
+  <section id="one" hidden><h2 id="name"></h2><div class="icons" id="parts"></div><p class="small gap" id="life"></p><p class="small gap" id="mind"></p></section>
+  <canvas class="chart" id="map" role="img" aria-label="The whole sea, with a frame around what is in view. Click to go there."></canvas>
+  <section><h2>What a cell can be</h2><div class="rows" id="jobs"></div><p class="small gap">Struts join the cells of one body. A cell that is being bitten or wounded turns pale, and what is brown is dead.</p><p class="small gap" id="deaths"></p></section>
+  <section><h2>Who comes from whom</h2><canvas class="chart" id="tree" role="img" aria-label="Family tree of the largest branches of life"></canvas>
+    <p class="small gap">Each line is a branch: all bodies built alike that come from one mistake in a copy. It is thicker the more there were, and ends where the last one died. Click one that lives to visit it.</p></section>
+  <section><h2>The first of each</h2><p class="small gap">When the first kind began of which 12 lived at a time later on. Click one to visit such a body.</p><div id="firsts"></div></section>
+  <section><h2>Ways to live</h2><canvas class="chart" id="ways" role="img" aria-label="Bodies over time by how they live"></canvas><div class="rows" id="key"></div></section>
+  <section><h2>The rules</h2>
+    <ul class="small gap">
+      <li>The sea begins with one leaf cell. Nothing is ever put in or taken out: all that lives is made of what was in the water.</li>
+      <li>Leaves take matter from the water, faster where there is light. Living gives it back.</li>
+      <li>A full cell divides. What its genes ask for stays joined to it. Once it has all that, it sets cells free that begin new lives.</li>
+      <li>Copies of genes go wrong now and then: a cell becomes something else, a body gets a limb more, somebody wants something new.</li>
+      <li>Mouths eat strangers and the dead, best those that are small beside them. Of two mouths face to face the larger bites. A bite takes real matter, and a cell that has lost two thirds of its own dies.</li>
+      <li>Spikes wound strange mouths that come close. Shell makes a body hard to bite. Tails push. Eyes see far.</li>
+      <li>One cell in 4,000 dies each tick just so. The dead sink, dissolve, and are water again.</li>
+      <li>The water turns in slow eddies, and carries everybody along.</li>
+    </ul>
+    <p class="small gap">What a cell can be, and these rules, are given. Who eats whom, which bodies there are, who flees and who hunts are not: that comes of mistakes, and of who is left.</p></section>
+</aside>
+<div id="keys">
+  <div class="group" role="group" aria-label="Speed"><button id="pause">Pause</button><button id="slow">Slow</button><button id="normal">Normal</button><button id="fast">Fast</button><button id="full">Fastest</button></div>
+  <div class="group" role="group" aria-label="Show me"><span>Show a</span><button id="hunt">Meal</button><button id="hunter">Hunter</button><button id="giant">Giant</button></div>
+  <button id="paint" aria-pressed="false">Colour families</button>
+  <select id="old" aria-label="Go to another age or another sea"><option value="" disabled selected>Go to an age</option></select>
+  <form id="again"><button disabled>New sea</button><input id="seed" inputmode="numeric" maxlength="9" placeholder="seed" aria-label="Seed of the new sea"></form>
+</div>
+<div id="sorry" hidden></div>
+<script id="wasm" type="text/plain">
+@WASM@
+</script>
+<script>
+// Numbers that `look` and `one` in window.blood write.
+const HEAD = 12, CELL = 8, BRANCH = 8, MOMENT = 8, ONE = 12, REGION = 4
+// The seed of the sea that the page begins with, and the width of the panel.
+const SEED = 58, PANEL = 350
+
+// The sea runs in here, away from the page, so that neither has to wait for the other.
+function work(ONE) {
+  let e, sea = 0n, box = 0, room = 0, told = 0, rate = 0, due = 0, last = 0, shown = true, stale = true, one = null, era = 0
+  // Who is asked about, by place and number, and then what luca_one says; without that, once, if they have died.
+  const about = () => {
+    if (!one) return null
+    if (!e.luca_one(sea, ...one, told, ONE)) { const who = one; one = null; return who }
+    const v = new Float64Array(e.memory.buffer, told, ONE); one[1] = v[0]; return [...one, ...v]
+  }
+  const look = () => {
+    let size = e.luca_look(sea, box, room)
+    if (size > room) { room = size + (size >> 2); box = e.blood_alloc(room * 4, 16) >>> 0; size = e.luca_look(sea, box, room) }
+    const all = new Uint32Array(e.memory.buffer, box, size).slice()
+    shown = stale = false
+    postMessage({ all, rate, era, one: about() }, [all.buffer])
+  }
+  const turn = () => {
+    const now = performance.now()
+    due = Math.min(due + rate * (now - last) / 1000, 20); last = now
+    if (stale && shown) look()
+    else while (due >= 1) { e.luca_run(sea, 1); due--; stale = true; if (performance.now() - now > 12) break }
+    setTimeout(turn, rate && (due >= 1 || stale && shown) ? 0 : 4)
+  }
+  const open = s => { if (!s) throw Error('This sea cannot be read.'); if (sea) e.luca_drop(sea); else setTimeout(turn); sea = s; era++; one = null; stale = shown = true; due = 0 }
+  const does = {
+    async wasm(bytes) { e = (await WebAssembly.instantiate(bytes)).instance.exports; e.__wasm_call_ctors?.(); told = e.blood_alloc(1024, 16) >>> 0 },
+    ark(bytes) { const at = e.blood_alloc(bytes.length, 16) >>> 0; new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes); const s = e.luca_open(at, bytes.length); e.blood_free(at, bytes.length); open(s) },
+    seed(n) { open(e.luca_new(BigInt(n))) },
+    step(n) { e.luca_run(sea, n); stale = shown = true },
+    rate(n) { rate = n; due = 0; last = performance.now() },
+    follow(who) { one = who; postMessage({ one: about() }) },
+    shown() { shown = true },
+  }
+  let queue = Promise.resolve()
+  onmessage = m => { for (const k in m.data) queue = queue.then(() => does[k](m.data[k])).catch(x => postMessage({ broken: String(x.stack || x), early: !e })) }
+}
+
+const $ = id => document.getElementById(id)
+const sorry = text => { $('sorry').textContent = text; $('sorry').hidden = false }
+// Until all is ready, whatever goes wrong is said.
+onerror = () => sorry('This browser cannot draw the sea.')
+const worker = new Worker(URL.createObjectURL(new Blob([`(${work})(${ONE})`], { type: 'text/javascript' })))
+const tell = message => worker.postMessage(message)
+const within = (v, a, b) => Math.min(b, Math.max(a, v))
+const number = n => Math.round(n).toLocaleString('en')
+const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e }
+
+const LEAF = 0, MOUTH = 1, TAIL = 2, SPIKE = 3, SHELL = 4, EYE = 5
+// Name, what it does, colour, and its shape on paper, in a box from -13 to 13 and -11 to 11.
+const JOBS = [
+  ['Leaf', 'feeds from the water', '#4aca71', 'M-11 0Q0-10 11 0Q0 10-11 0Z'],
+  ['Mouth', 'eats others', '#ef5423', 'M-1 0L6.5-5.6A8.5 8.5 0 1 0 6.5 5.6Z'],
+  ['Tail', 'pushes', '#5bdaff', 'M-11-3Q-6-6-1-1T11 1Q5 5 0 2.500T-11 3Z'],
+  ['Spike', 'wounds mouths', '#f07ac8', 'M-10-4.500L12 0L-10 4.500Z'],
+  ['Shell', 'hard to bite', '#9a6bf0', 'M-4-10Q8-6 8 0T-4 10Q2 4 2 0T-4-10Z'],
+  ['Eye', 'sees far', '#fbf8f3', 'M-8 0A8 8 0 1 0 8 0A8 8 0 1 0-8 0ZM-4 0A4 4 0 1 1 4 0A4 4 0 1 1-4 0Z'],
+]
+const DEAD = '#6d6254'
+const icon = (k, colour = JOBS[k][2]) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '-13 -11 26 22'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', JOBS[k][3]); p.setAttribute('fill', colour); s.append(p); return s }
+const rgb = c => [1, 3, 5].map(k => parseInt(c.slice(k, k + 2), 16) / 255)
+
+// ---- The picture
+//
+// A cell is a card on which a shader works out, for each pixel, how far that is from the edge of its shape. So shapes stay
+// sharp however close one comes. All cells are in a texture, where shaders also find whom a cell is joined to.
+const canvas = $('view'), gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' })
+let water, struts, cells, bits, tables, wet, hues, vao, buffer
+function build() {
+  const program = (vertex, fragment) => {
+    const p = gl.createProgram(), make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, '#version 300 es\nprecision highp float; precision highp int; precision highp usampler2D;\n' + text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s) }
+    make(gl.VERTEX_SHADER, vertex); make(gl.FRAGMENT_SHADER, fragment); gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw Error(gl.getProgramInfoLog(p))
+    const set = {}
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+      const { name, type } = gl.getActiveUniform(p, i), at = gl.getUniformLocation(p, name)
+      set[name.replace('[0]', '')] = v => type == gl.FLOAT_VEC3 ? gl.uniform3fv(at, v) : type == gl.FLOAT_VEC2 ? gl.uniform2fv(at, v) : type == gl.FLOAT ? gl.uniform1f(at, v) : gl.uniform1i(at, v)
+    }
+    return { p, set }
+  }
+  // `mid` is what is in the middle of the picture, `size` that of the sea, `zoom` how many pixels a unit is, `lens` the size of the picture
+  // in pixels, and `shift` where its middle is.
+  const SEA = `uniform vec2 mid, size, lens, shift; uniform float zoom, T;
+vec2 near(vec2 p) { p -= mid; p.x -= size.x * round(p.x / size.x); return p; }
+vec4 show(vec2 p) { return vec4(p * vec2(1., -1.) * zoom * 2. / lens + shift, 0., 1.); }
+float bright(float y) { float up = 1. - y / size.y; return .78 + .3 * up * up; }`
+  const CELLS = `${SEA}
+uniform usampler2D now, was; uniform sampler2D families; uniform float time; uniform int paint; uniform float hero; uniform vec3 colours[7];
+uvec4 word(usampler2D t, int i, int k) { return texelFetch(t, ivec2((i & 1023) * 2 + k, i >> 10), 0); }
+struct Cell { vec2 at; float r, turn; int job; bool dead; float fed, hurt, push, age; int branch, up, by; vec3 colour; bool mine; };
+Cell cell(int i) {
+  uvec4 a = word(now, i, 0), b = word(now, i, 1), c = word(was, i, 0), d = word(was, i, 1);
+  Cell o; vec2 p = uintBitsToFloat(a.xy); o.r = float(a.z >> 16) / 1000.; o.turn = float(a.z & 65535u) / 65536. * 6.2831853;
+  if (d.w == b.w && c.z >> 16 > 0u) {
+    vec2 q = uintBitsToFloat(c.xy) - p; q.x -= size.x * round(q.x / size.x); p += q * (1. - time); o.r = mix(float(c.z >> 16) / 1000., o.r, time);
+    float t = float(c.z & 65535u) / 65536. * 6.2831853 - o.turn; o.turn += (t - 6.2831853 * round(t / 6.2831853)) * (1. - time);
+  }
+  o.at = near(p); o.job = int(a.w & 7u); o.dead = (a.w & 8u) > 0u; o.mine = (a.w & 16u) > 0u;
+  o.fed = float(a.w >> 8 & 255u) / 255.; o.hurt = float(a.w >> 16 & 255u) / 255.; o.push = float(a.w >> 24) / 255.;
+  o.age = float(b.x & 65535u); o.branch = int(b.x >> 16); o.up = int(b.y); o.by = int(b.z);
+  // Leaves of one family are of one green, somewhere between that of grass and that of the sea.
+  vec3 family = texelFetch(families, ivec2(o.branch & 1023, o.branch >> 10), 0).rgb;
+  o.colour = paint == 1 ? family : o.job == 0 ? mix(vec3(.58, .82, .16), vec3(.13, .76, .62), clamp(.5 + .8 * (family.b - family.r), 0., 1.)) : colours[o.job];
+  o.colour *= bright(p.y);
+  if (o.dead) o.colour = mix(mix(o.colour, colours[6], .5), colours[6], min(1., o.age / 40.));
+  else o.colour = mix(o.colour, vec3(1., .96, .9), min(.75, o.hurt * 5.));
+  if (!o.mine) o.colour *= 1. - .28 * hero;
+  return o;
+}`
+  const corner = `vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.`
+  // Specks show how much matter is in the water, and that one moves along.
+  water = program(`${SEA} uniform sampler2D wet; uniform float ticks, wander; out float c;
+vec3 chance(uint v) { uvec3 u = uvec3(v, v * 7u + 1u, v ^ 77u) * 1664525u + 1013904223u; u.x += u.y * u.z; u.y += u.z * u.x; u.z += u.x * u.y; u ^= u >> 16u; u.x += u.y * u.z; u.y += u.z * u.x; u.z += u.x * u.y; return vec3(u >> 8u) / 16777216.; }
+void main() {
+  // Each speck goes with the water for 512 ticks, as flow in life.blood says, fades, and begins again.
+  vec3 h = chance(uint(gl_VertexID)); vec2 p = h.xy * size; float life = fract(ticks / 512. + h.z * 7.), a = 6.2831853 * 2. * p.x / size.x + wander, b = 6.2831853 * 3. * p.x / size.x - wander, c1 = 3.1415927 * p.y / size.y;
+  p += (life - .5) * 512. * .045 * vec2(size.x / size.y * (.25 * sin(a) * cos(c1) + sin(b) * cos(2. * c1) / 3.), -cos(a) * sin(c1) - cos(b) * sin(2. * c1)); p.y = clamp(p.y, 0., size.y);
+  gl_Position = show(near(p)); gl_PointSize = clamp(zoom * .14 * (.5 + h.z), 1.4, 9.); c = texture(wet, p / size).r * (.35 + .5 * h.z) * clamp(zoom * .14, .3, 1.) * smoothstep(0., .15, life) * smoothstep(1., .85, life);
+}`, `in float c; out vec4 o; void main() { vec2 p = gl_PointCoord * 2. - 1.; float a = c * smoothstep(1., .3, length(p)); o = vec4(vec3(.42, .55, .62) * a, 0.); }`)
+  // Struts, and the necks between those that are just parting.
+  struts = program(`${CELLS} out vec2 p; flat out float wide, long_; flat out vec3 from, to; flat out float strong;
+void main() {
+  Cell a = cell(gl_InstanceID); int m = a.up > 0 ? a.up : a.by; gl_Position = vec4(2, 2, 2, 1);
+  if (a.r == 0. || a.dead || m == 0) return;
+  Cell b = cell(m - 1); vec2 d = a.at - b.at; float l = length(d), both = a.r + b.r, thin = min(a.r, b.r), young = clamp(1. - a.age / (a.up > 0 ? 30. : 45.), 0., 1.);
+  if (b.r == 0. || l > size.x * .4 || (a.up == 0 && (young == 0. || l > 1.9 * both || b.dead))) return;
+  float w = a.up > 0 ? mix(.3, .8, young * young) * thin : .8 * thin * young * smoothstep(1.9, .8, l / both);
+  float ink = max(w * zoom, .6); strong = min(1., w * zoom / .6); wide = ink; long_ = l * zoom; vec2 x = d / max(l, .001), y = vec2(-x.y, x.x), uv = ${corner};
+  p = vec2(uv.x > 0. ? long_ + ink + 1. : -ink - 1., uv.y * (ink + 1.5)); from = b.colour; to = a.colour;
+  float dim = a.up > 0 ? mix(.5, .85, young) : .85; from *= dim; to *= dim;
+  gl_Position = show(b.at + (x * p.x + y * p.y) / zoom);
+}`, `in vec2 p; flat in float wide, long_; flat in vec3 from, to; flat in float strong; out vec4 o;
+void main() { float t = clamp(p.x / max(long_, 1.), 0., 1.), d = length(vec2(p.x - t * long_, p.y)) - wide * (.72 + .28 * abs(2. * t - 1.)), a = clamp(.5 - d, 0., 1.) * strong; o = vec4(mix(from, to, t) * a, a); }`)
+  cells = program(`${CELLS} out vec2 p; flat out vec3 colour; flat out int job; flat out float ink, open, wave, swing, strong, seed;
+void main() {
+  Cell c = cell(gl_InstanceID); gl_Position = vec4(2, 2, 2, 1); if (c.r == 0.) return;
+  float r = c.r * zoom, most = max(r, 1.5); strong = min(1., .3 + .7 * r / most); ink = most; colour = c.colour; job = c.dead && c.age > 25. ? 6 : c.job; seed = float(gl_InstanceID);
+  // A mouth gapes when it is after something, and chews.
+  open = c.dead ? .3 : c.fed > .02 ? .25 + .6 * abs(sin(T * 9. + seed)) : mix(.6, .95, smoothstep(.2, .7, c.push));
+  wave = (c.dead ? 0. : -11. * T) + seed * 2.4; swing = c.dead ? .2 : .25 + .5 * c.push;
+  vec2 uv = ${corner}, x = vec2(cos(c.turn), sin(c.turn)), y = vec2(-x.y, x.x); float far = c.job < 2 || c.job == 5 ? 1.75 : 2.9;
+  p = uv * (far + 1.5 / most);
+  gl_Position = show(c.at + (x * p.x + y * p.y) * most / zoom);
+}`, `in vec2 p; flat in vec3 colour; flat in int job; flat in float ink, open, wave, swing, strong, seed; out vec4 o;
+void main() {
+  // How far outside the edge that is, in radii of a ball of the same mass. All shapes have about the area of that ball.
+  float d; vec2 q = p; float core = length(p) - .24;
+  if (job == 0) { float w = .8 * (1. - q.x * q.x / 2.2); d = (abs(q.y) - w) / sqrt(1. + .53 * q.x * q.x); d = max(d, abs(q.x) - 1.48); }
+  else if (job == 1) { d = length(q) - 1.14; q.x += .2; d = max(d, q.x * sin(open) - abs(q.y) * cos(open)); core = length(p + vec2(.55, 0.)) - .2; }
+  else if (job == 2) { float t = clamp((q.x + 1.1) / 3.7, 0., 1.), k = 2.5, y = swing * t * sin(k * q.x + wave) * 1.1, s = swing * t * k * cos(k * q.x + wave); d = (abs(q.y - y) - .68 * (1. - .75 * t)) / sqrt(1. + s * s); d = max(d, max(-1.1 - q.x, q.x - 2.6)); core = length(p + vec2(.55, 0.)) - .2; }
+  else if (job == 3) { d = max((abs(q.y) - .83 * (2.7 - q.x) / 3.8) * .98, -1.1 - q.x); core = length(p + vec2(.5, 0.)) - .2; }
+  else if (job == 4) { q.x += 1.5; float a = abs(atan(q.y, q.x)); d = max(abs(length(q) - 1.95) - .42 * (1. - .35 * a), (a - 1.15) * 1.9); core = 9.; }
+  else if (job == 5) { d = length(q) - 1.; core = 9.; }
+  else { float a = atan(q.y, q.x); d = length(q) - .85 - .1 * sin(a * 3. + seed) - .06 * sin(a * 5. + seed * 2.); core = 9.; }
+  float a = clamp(.5 - d * ink, 0., 1.); if (a <= 0.) discard;
+  float fine = smoothstep(3., 9., ink), rim = smoothstep(-.42, -.1, d);
+  vec3 c = colour * mix(1., mix(.62, 1.08, rim), fine);
+  // The kernel, and the rib of a leaf.
+  c = mix(c, colour * 1.25 + .08, fine * clamp(.5 - core * ink, 0., 1.));
+  if (job == 0) c = mix(c, colour * 1.02, fine * .7 * clamp(1. - (abs(p.y) - .035) * ink, 0., 1.));
+  if (job == 5) { float l = length(p - vec2(.25, 0.)); c = mix(c, vec3(.04, .05, .07), clamp(.5 - (l - .52) * ink, 0., 1.)); }
+  if (job == 6) { c = colour * .8; a *= .75; }
+  o = vec4(c * a, a) * strong;
+}`)
+  // Crumbs on their way into a mouth, and a ring around whoever is followed.
+  bits = program(`${SEA} layout(location=0) in vec4 dot_; layout(location=1) in vec4 tint; out vec2 p; flat out vec4 c; flat out float ink;
+void main() { vec2 uv = ${corner}; ink = max(dot_.z * zoom, 1.2); p = uv * (ink + 2.); c = vec4(tint.rgb, dot_.w); gl_Position = show(near(dot_.xy) + p / zoom); }`, `in vec2 p; flat in vec4 c; flat in float ink; out vec4 o;
+void main() { float d = length(p) - ink, a = c.w > 0. ? clamp(.5 - abs(d) + .4, 0., 1.) * c.w : clamp(.5 - d, 0., 1.); o = vec4(c.rgb * a, a); }`)
+  tables = [0, 1].map(() => texture(gl.NEAREST)); wet = texture(gl.LINEAR, gl.REPEAT); hues = texture(gl.NEAREST); vao = gl.createVertexArray(); buffer = gl.createBuffer()
+  gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+  for (const k of [0, 1]) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 32, k * 16); gl.vertexAttribDivisor(k, 1) }
+  // Shaders that read no such list must not have one switched on that is shorter than what they draw.
+  vao = [vao, gl.createVertexArray()]
+}
+const texture = (filter, wrap = gl.CLAMP_TO_EDGE) => {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t)
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+  return t
+}
+const use = ({ p, set }, all) => { gl.useProgram(p); for (const k in all) set[k]?.(all[k]) }
+
+// ---- The look on the screen
+
+const clock = () => window.CLOCK ?? performance.now()
+let now = null, next = null, came = 0, every = 300, asked = 0, era = 1, one = null, crumbs = [], families = 0
+// `auto`: the camera keeps all that lives in view, as long as that is little and nobody has touched it.
+const camera = { x: 0, y: 0, zoom: 40 }, aim = { x: 0, y: 0, zoom: 40, auto: true }
+// A camera that films the page sets MOMENT (0 to 1 between two looks) and CLOCK (milliseconds) itself.
+const moment = () => window.MOMENT ?? Math.min(1, (clock() - came) / every)
+/// The short way from a to b around the sea.
+const short = (a, b) => { const d = (b - a) % now.w; return d > now.w / 2 ? d - now.w : d < -now.w / 2 ? d + now.w : d }
+
+const rows = n => Math.max(1, Math.ceil(n / 1024))
+function table(t, list) { const h = rows(list.length / CELL), all = new Uint32Array(h * 1024 * CELL); all.set(list); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 2048, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, all) }
+
+/// Takes a look in, as `look` in window.blood writes it.
+function adopt({ all, one: told, rate, got }) {
+  const first = !now, before = now, [tick, n, bites, tree, story, across, down, born, grown, starved, aged, eaten] = all
+  every = first ? 33 : within(Math.max(got - asked, rate && 1000 / rate), 16, 1500)
+  came = asked = performance.now()
+  let at = HEAD
+  const part = many => all.subarray(at, at += many)
+  now = { all, tick, n, w: across * REGION, h: down * REGION, born, grown, starved, aged, eaten, cells: part(n * CELL), bites: part(bites * 2), tree: part(tree * BRANCH), story: part(story * MOMENT), wet: part(across * down + 3 >> 2) }
+  now.at = new Float32Array(all.buffer, HEAD * 4, n * CELL)
+  bear()
+  if (one?.cell >= 0) hold()
+  now.from = before && before.tick <= tick ? before.tick : tick
+  const was = before && before.tick <= tick ? before.cells : now.cells, old = new Uint32Array(n * CELL); old.set(was.subarray(0, n * CELL))
+  table(tables[0], now.cells); table(tables[1], old)
+  gl.bindTexture(gl.TEXTURE_2D, wet); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, across, down, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(now.wet.buffer, now.wet.byteOffset, across * down))
+  tint(tree)
+  if (first) begin()
+  if (easy && tick >= 200) go('normal')
+  if (aim.auto) fit()
+  feed(rate)
+  about(told)
+}
+/// In the sea a cell divides in a single tick. Here the new one swells out of its mother, who gives it her matter bit by bit.
+const BIRTH = 45
+function bear() {
+  // Not twice, if the graphics card forgets all and the same look is taken in again.
+  if (now.all.born) return; now.all.born = true
+  const { cells, at } = now, size = (i, mass) => { cells[i * CELL + 2] = cells[i * CELL + 2] & 65535 | within(Math.sqrt(mass) * 1000, 1, 65535) << 16 }
+  for (let i = 0; i < now.n; i++) {
+    const age = cells[i * CELL + 4] & 65535, m = cells[i * CELL + 6] - 1
+    if (age >= BIRTH || m < 0 || !lives(i) || !lives(m)) continue
+    const x = short(at[m * CELL], at[i * CELL]), y = at[i * CELL + 1] - at[m * CELL + 1], far = Math.hypot(x, y), a = radius(i) ** 2, b = radius(m) ** 2, u = age / BIRTH, s = u * u * (3 - 2 * u)
+    // Somebody younger is not its mother, but has only taken her place.
+    if ((cells[m * CELL + 4] & 65535) < age || far > 20) continue
+    size(i, a * (.1 + .9 * s)); size(m, b + a * .9 * (1 - s))
+    // It hangs on her until it is half as large as it will be, and only then goes where it is.
+    const near = Math.min(1, 1.05 * (radius(i) + radius(m)) / Math.max(far, .01)), t = within(2 * u - 1, 0, 1), k = near + (1 - near) * t * t * (3 - 2 * t)
+    at[i * CELL] = at[m * CELL] + x * k; at[i * CELL + 1] = at[m * CELL + 1] + y * k
+  }
+}
+const radius = i => (now.cells[i * CELL + 2] >>> 16) / 1000
+const does = i => now.cells[i * CELL + 3] & 15
+const lives = i => now.cells[i * CELL + 2] >>> 16 > 0 && does(i) < 8
+const root = i => { while (now.cells[i * CELL + 5]) i = now.cells[i * CELL + 5] - 1; return i }
+/// What each body has, by its first cell: how many cells of each job, and what it weighs.
+function bodies() {
+  if (now.bodies) return now.bodies
+  const all = new Map()
+  for (let i = 0; i < now.n; i++) { if (!lives(i)) continue; const r = root(i); let b = all.get(r); if (!b) all.set(r, b = { first: r, jobs: [0, 0, 0, 0, 0, 0], cells: 0, mass: 0, fed: 0, hurt: 0, prey: 0 }); b.jobs[does(i)]++; b.cells++; b.mass += radius(i) ** 2; const v = now.cells[i * CELL + 3]; b.fed = Math.max(b.fed, v >> 8 & 255); b.hurt = Math.max(b.hurt, v >> 16 & 255) }
+  // The largest living thing that each is biting just now.
+  for (let k = 0; k < now.bites.length; k += 2) { const [a, v] = now.bites.subarray(k, k + 2), b = lives(a) && lives(v) && all.get(root(a)); if (b) b.prey = Math.max(b.prey, radius(v) ** 2) }
+  return now.bodies = all
+}
+/// Marks the cells of whoever is followed, and finds their middle.
+function hold() {
+  if (!lives(one.cell) || now.cells[one.cell * CELL + 7] != one.id) return
+  const x = now.at[one.cell * CELL], y = now.at[one.cell * CELL + 1]; let sum = [0, 0, 0], far = 0; const all = []
+  for (let i = 0; i < now.n; i++) { now.cells[i * CELL + 3] &= ~16; if (!lives(i) || root(i) != one.cell) continue; now.cells[i * CELL + 3] |= 16; const m = radius(i) ** 2, d = [short(x, now.at[i * CELL]), now.at[i * CELL + 1] - y]; sum = [sum[0] + m * d[0], sum[1] + m * d[1], sum[2] + m]; all.push([...d, radius(i)]) }
+  const at = [sum[0] / sum[2], sum[1] / sum[2]]; for (const [a, b, r] of all) far = Math.max(far, Math.hypot(a - at[0], b - at[1]) + r)
+  one.was = one.at ?? [x + at[0], y + at[1]]; one.at = [x + at[0], y + at[1]]; one.far = far
+}
+/// A colour for each branch, some way around the circle from that of the one it came from.
+function tint(n) {
+  const h = rows(n), all = new Uint8Array(h * 1024 * 4), hue = new Float32Array(n).fill(-1)
+  const of = k => { if (hue[k] >= 0) return hue[k]; const [id, from] = now.tree.subarray(k * BRANCH), by = (id * 2654435761 >>> 0) / 2 ** 32; return hue[k] = from ? (of(from - 1) + (by < .5 ? -1 : 1) * (.09 + .14 * by) + 1) % 1 : .38 }
+  for (let k = 0; k < n; k++) if (now.tree[k * BRANCH]) { const a = of(k) * 6.2832; [0, 2.0944, 4.1888].forEach((p, c) => { all[k * 4 + c] = 255 * within(.62 + .42 * Math.cos(a - p), .12, 1) }); all[k * 4 + 3] = 255 }
+  now.tints = all
+  gl.bindTexture(gl.TEXTURE_2D, hues); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, all)
+}
+/// Whoever eats gets crumbs in the colour of what they eat. Not when time runs so fast that nobody could see it.
+function feed(rate) {
+  if (rate > 100) { crumbs = []; return }
+  const t = clock()
+  for (let k = 0; k < now.bites.length; k += 2) {
+    const [a, b] = now.bites.subarray(k, k + 2); if (Math.random() > .12 || crumbs.length > 900 || !lives(a)) continue
+    const turn = Math.random() * 6.28, r = radius(b) * .7, job = does(b)
+    crumbs.push({ x: now.at[b * CELL] + r * Math.cos(turn), y: now.at[b * CELL + 1] + r * Math.sin(turn), to: a, id: now.cells[a * CELL + 7], r: .1 + .12 * Math.sqrt(radius(b)), colour: rgb(job > 7 ? DEAD : JOBS[job][2]), t })
+  }
+}
+
+// How much of the picture the panel and the buttons leave free, in pixels of the page.
+const narrow = () => innerWidth <= 760
+const free = () => narrow() ? [innerWidth, innerHeight * .62 - 60] : [innerWidth - PANEL, innerHeight - 120]
+/// No farther out than as shows the whole ring once.
+const least = () => now ? free()[0] / now.w : 1
+/// So close that shapes can be told apart: as shows about a sixth of the sea.
+const home = () => Math.max(least(), Math.max(free()[0] / now.w, free()[1] / now.h) * 3.5)
+function begin() {
+  let many = 0; for (let i = 0; i < now.n; i++) if (lives(i)) many++
+  aim.auto = many < 900; aim.goal = null
+  if (aim.auto) { fit(); camera.zoom = aim.zoom * 1.4 } else { [aim.x, aim.y] = busiest(); aim.zoom = home(); camera.zoom = aim.zoom * .8 }
+  camera.x = aim.x; camera.y = aim.y
+}
+/// So that all that live are in view, but no farther off than home.
+function fit() {
+  let from = [1e9, 1e9], to = [-1e9, -1e9], mid = now.w / 2, many = 0
+  for (let i = 0; i < now.n; i++) if (lives(i)) { const x = short(mid, now.at[i * CELL]), y = now.at[i * CELL + 1]; from = [Math.min(from[0], x), Math.min(from[1], y)]; to = [Math.max(to[0], x), Math.max(to[1], y)]; many++ }
+  if (!many) return
+  aim.x = mid + (from[0] + to[0]) / 2; aim.y = (from[1] + to[1]) / 2
+  aim.zoom = within(Math.min(free()[0] / (to[0] - from[0] + 14), free()[1] / (to[1] - from[1] + 14)), home(), 55)
+  // Where the most different things happen it stays, once it is there.
+  if (aim.zoom == home()) { [aim.x, aim.y] = aim.goal ??= busiest(); if (camera.zoom < home() * 1.05) aim.auto = false }
+}
+/// The middle of the part, a quarter of the sea wide, where the most different things happen.
+function busiest() {
+  const n = new Float32Array(32); for (const b of bodies().values()) { const i = b.first * CELL; n[(now.at[i] / now.w * 8 & 7) + 8 * Math.min(3, now.at[i + 1] / now.h * 4 | 0)] += b.jobs[MOUTH] * (1 + b.jobs[TAIL]) * 2 + b.jobs[SPIKE] + b.jobs[SHELL] + (b.cells > 3) }
+  let best = 0, most = -1
+  for (let y = 0; y < 3; y++) for (let x = 0; x < 8; x++) { const v = n[x + 8 * y] + n[(x + 1) % 8 + 8 * y] + n[x + 8 * y + 8] + n[(x + 1) % 8 + 8 * y + 8]; if (v > most) { most = v; best = [x, y] } }
+  return [(best[0] + 1) / 8 * now.w, (best[1] + 1) / 4 * now.h]
+}
+
+let past = 0, dim = 0, sharp = 1, slowness = 16, judged = 0
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+function frame(time) {
+  requestAnimationFrame(frame)
+  time = window.CLOCK ?? time
+  if (next && moment() >= 1) { adopt(next); next = null; tell({ shown: 1 }) }
+  if (!now) return
+  const dt = Math.min(100, time - past), soft = 1 - Math.exp(-dt / 160); past = time
+  report()
+  const t = moment()
+  if (one?.at) { aim.x = one.was[0] + short(one.was[0], one.at[0]) * t; aim.y = one.was[1] + (one.at[1] - one.was[1]) * t }
+  aim.zoom = within(aim.zoom, least(), 110); aim.y = within(aim.y, 0, now.h)
+  const pan = aim.auto ? 1 - Math.exp(-dt / 2000) : soft; camera.x += short(camera.x, aim.x) * pan; camera.y += (aim.y - camera.y) * pan
+  // Slowly outward while life spreads, and at once where a hand asks for it.
+  const step = Math.log(aim.zoom / camera.zoom) * soft; camera.zoom *= Math.exp(aim.auto && step < 0 ? Math.max(step, -.12 * within(RATES[speed] / 90, 1, 8) * dt / 1000) : step)
+  const scale = Math.min(devicePixelRatio, 2) * sharp, w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale)
+  if (canvas.width != w || canvas.height != h) { canvas.width = w; canvas.height = h }
+  // Whoever has a slow graphics card gets a coarser picture instead of a jerky one.
+  slowness = slowness * .95 + dt * .05
+  if (time - judged > 2500) { if (slowness > 45 && sharp > .5 && !window.CLOCK) sharp *= .75; judged = time }
+  const [fw, fh] = free(), shift = [fw / innerWidth - 1, 1 - fh / innerHeight]
+  const all = { mid: [camera.x, camera.y], size: [now.w, now.h], lens: [w, h], shift, zoom: camera.zoom * scale, T: calm ? 0 : time / 1000 % 3600, time: t, ticks: (now.from + (now.tick - now.from) * t) % 512, wander: now.tick % 16384 / 16384 * 2 * Math.PI, now: 0, was: 1, families: 2, wet: 3, paint: families, hero: dim += ((one?.at ? 1 : 0) - dim) * soft, colours: PAINT }
+  tables.concat(hues, wet).forEach((x, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, x) }); gl.activeTexture(gl.TEXTURE0)
+  gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT)
+  // Light comes from above and is lost on the way down. Above and below the sea there is nothing.
+  const top = y => (y - camera.y) * camera.zoom + fh / 2; gl.enable(gl.SCISSOR_TEST)
+  for (let k = 0; k < 48; k++) { const a = Math.max(0, top(now.h * k / 48)), b = Math.min(innerHeight, top(now.h * (k + 1) / 48)); if (b <= a) continue; const l = (1 - k / 48) ** 2; gl.scissor(0, Math.round((innerHeight - b) * scale), w, Math.ceil((b - a) * scale) + 1); gl.clearColor(.004 + .010 * l, .010 + .030 * l, .014 + .036 * l, 1); gl.clear(gl.COLOR_BUFFER_BIT) }
+  gl.disable(gl.SCISSOR_TEST)
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(vao[1])
+  use(water, all); gl.drawArrays(gl.POINTS, 0, 5000)
+  use(struts, all); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, now.n)
+  use(cells, all); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, now.n)
+  // Each crumb is on its way for half a second.
+  const list = []
+  crumbs = crumbs.filter(c => { const u = (time - c.t) / 500; if (u >= 1 || now.cells[c.to * CELL + 7] != c.id) return false; const e = u * u * (3 - 2 * u), x = now.at[c.to * CELL], y = now.at[c.to * CELL + 1]; list.push(c.x + short(c.x, x) * e, c.y + (y - c.y) * e, c.r * (1 - .5 * u), 0, ...c.colour, 1); return true })
+  if (one?.at) list.push(aim.x, aim.y, one.far + 1.2 + 4 / camera.zoom, .8, .93, .92, .9, 1)
+  if (list.length) { gl.bindVertexArray(vao[0]); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STREAM_DRAW); use(bits, all); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, list.length / 8) }
+}
+const PAINT = [...JOBS.map(j => j[2]), DEAD].flatMap(rgb)
+
+// ---- Hands
+
+/// Where in the sea a point of the page is.
+const under = (x, y) => { const [w, h] = free(); return [camera.x + (x - w / 2) / camera.zoom, camera.y + (y - h / 2) / camera.zoom] }
+/// Closer, so that what is under the finger stays there.
+const closer = (by, x, y) => { aim.auto = false; const was = aim.zoom; aim.zoom = within(aim.zoom * by, least(), 110); if (one?.at || x == null) return; const [w, h] = free(), k = 1 / was - 1 / aim.zoom; aim.x += (x - w / 2) * k; aim.y += (y - h / 2) * k }
+const along = (dx, dy) => { aim.auto = false; if (one) leave(); aim.x -= dx / camera.zoom; aim.y -= dy / camera.zoom }
+const fingers = new Map()
+let moved = 0
+canvas.onpointerdown = e => { if (e.button) return; canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size == 1) moved = 0 }
+canvas.onpointermove = e => {
+  const was = fingers.get(e.pointerId)
+  if (!was || !now) return
+  const gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, old = fingers.size == 2 ? gap() : 0
+  const dx = e.clientX - was[0], dy = e.clientY - was[1]
+  fingers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy)
+  if (fingers.size == 2) { const [a, b] = [...fingers.values()]; closer(gap() / Math.max(old, 1), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); if (!one?.at) along(dx / 2, dy / 2) }
+  else if (moved > 8) { along(dx, dy); camera.x = aim.x; camera.y = aim.y }
+}
+canvas.onpointerup = canvas.onpointercancel = e => {
+  const alone = fingers.size == 1
+  // Fingers never leave at the same moment. The one that is left does nothing until it is put down again.
+  fingers.clear()
+  if (e.type != 'pointerup' || !alone || moved > 8 || !now) return
+  const [x, y] = under(e.clientX, e.clientY); let best = -1, most = 1
+  for (let i = 0; i < now.n; i++) if (lives(i)) { const d = Math.hypot(short(x, now.at[i * CELL]), now.at[i * CELL + 1] - y) / Math.max(radius(i) * 1.6, 16 / camera.zoom); if (d < most) { most = d; best = i } }
+  if (best >= 0) follow(root(best)); else leave()
+}
+canvas.addEventListener('wheel', e => { e.preventDefault(); closer(Math.exp(-within(e.deltaY, -120, 120) * .0022), e.clientX, e.clientY) }, { passive: false })
+
+function follow(cell) {
+  const near = aim.zoom
+  one = { cell, id: now.cells[cell * CELL + 7] }; aim.auto = false
+  hold(); table(tables[0], now.cells)
+  aim.zoom = Math.max(near, Math.min(34, Math.min(...free()) / (one.far * 2 + 26)))
+  tell({ follow: [cell, one.id] })
+}
+function leave() { if (one && now) { for (let i = 0; i < now.n; i++) now.cells[i * CELL + 3] &= ~16; one = null; $('one').hidden = true; tell({ follow: null }) } }
+
+const met = new Set()
+/// Somebody worth a look, not the same one again: who eats just now, who hunts, who is largest, or who is of a branch.
+function worth(good) {
+  let best = null, most = 0
+  for (const b of bodies().values()) { const v = met.has(now.cells[b.first * CELL + 7]) ? 0 : good(b); if (v > most) { most = v; best = b } }
+  if (best) met.add(now.cells[best.first * CELL + 7]); else met.clear()
+  return best
+}
+const branchOf = i => now.cells[i * CELL + 4] >>> 16
+const GOOD = {
+  hunt: b => b.prey * (1 + Math.min(2, b.jobs[TAIL])),
+  hunter: b => b.jobs[MOUTH] && b.jobs[TAIL] && !b.jobs[LEAF] ? b.mass * (1 + b.jobs[TAIL]) : 0,
+  giant: b => b.cells > 3 ? b.mass * b.cells : 0,
+}
+let hush
+const said = text => { clearTimeout(hush); $('none').textContent = text; hush = setTimeout(() => { $('none').textContent = '' }, 5000) }
+for (const what of ['hunt', 'hunter', 'giant']) $(what).onclick = () => {
+  const b = now && (worth(GOOD[what]) ?? worth(GOOD[what]))
+  if (b) follow(b.first); else said({ hunt: 'Nobody eats just now.', hunter: 'There is no hunter that swims yet.', giant: 'No body has more than three cells yet.' }[what])
+}
+$('paint').onclick = () => { families ^= 1; $('paint').ariaPressed = !!families; drawn = -1e9 }
+
+const RATES = { pause: 0, slow: 20, normal: 90, fast: 300, full: 100000 }
+let speed = 'normal', earlier = 'normal', easy = 0
+/// A new sea stands still for a moment and then begins slowly, or nobody would see that it began with one cell.
+function rise() { go('slow'); tell({ rate: 0 }); const mine = easy = {}; setTimeout(() => { if (easy == mine) tell({ rate: RATES.slow }) }, 2000) }
+function go(name) { easy = 0; if (name != 'pause') earlier = name; speed = name; asked = performance.now(); tell({ rate: RATES[name] }); for (const k in RATES) $(k).ariaPressed = k == name }
+for (const k in RATES) $(k).onclick = () => go(k)
+let picks = 0
+const fresh = () => { leave(); one = null; $('one').hidden = true; met.clear(); now = next = null; crumbs = []; picks++; era++; drawn = -1e9; $('age').textContent = 'A new sea'; canvas.focus({ preventScroll: true }) }
+$('again').onsubmit = e => { e.preventDefault(); const n = parseInt($('seed').value), seed = n > 0 ? n : 1 + Math.floor(Math.random() * 9999); $('seed').placeholder = seed; $('seed').value = n > 0 ? n : ''; fresh(); tell({ seed }); rise() }
+// Later ages come after the script, so that nobody has to wait for them. What they are called is what their files were.
+const arks = document.getElementsByClassName('ark')
+const loaded = new Promise(done => document.addEventListener('DOMContentLoaded', done))
+function offer() {
+  $('old').append(el('option', { value: 'first', textContent: 'The first cell' }))
+  ;[...arks].forEach(({ title }, k) => $('old').append(el('option', { value: k, textContent: title.replace(/-/g, ' ').replace(/\d{4,}/g, number).replace(/^./, c => c.toUpperCase()) })))
+}
+$('old').onchange = async ({ target }) => {
+  // It goes back to saying what it is for, so that one can go to the same age twice.
+  const n = ++picks, to = target.value; target.value = ''
+  try {
+    if (to == 'first') { fresh(); tell({ seed: SEED }); return rise() }
+    const bytes = await unpack(arks[to]); if (n == picks) { fresh(); tell({ ark: bytes }); go('normal') }
+  } catch (x) { console.error(x); sorry('This sea did not arrive whole. Reload the page to try again.') }
+}
+onkeydown = e => {
+  if (/INPUT|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return
+  const go_ = !e.target.closest?.('#panel') && { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key]
+  if (go_) along(...go_)
+  else if (e.key == '+' || e.key == '=') closer(1.25)
+  else if (e.key == '-') closer(1 / 1.25)
+  else if (e.key == ' ' && e.target.tagName != 'BUTTON') go(speed == 'pause' ? earlier : 'pause')
+  else if (e.key == 'Escape') leave()
+  else return
+  e.preventDefault()
+}
+
+// ---- Words and numbers
+
+/// What a body is called: by what it has. `way` as in tree.blood: how many leaves, up to 2, and a bit for each other thing.
+const has = (way, job) => job == LEAF ? (way & 3) > 0 : way >> job + 1 & 1
+function called(way) {
+  const [eats, green] = [has(way, MOUTH), has(way, LEAF)], what = [has(way, SPIKE) && 'spiked', has(way, SHELL) && 'shelled', has(way, TAIL) && !(eats && !green) && 'swimming'].filter(Boolean)
+  const is = eats && green ? 'green eater' : eats ? has(way, TAIL) ? 'hunter' : 'creeping mouth' : green ? (way & 3) > 1 ? 'leaf chain' : 'leaf' : 'drifter'
+  const all = [...what, is].join(' ') + (has(way, EYE) ? ' with eyes' : ''); return all[0].toUpperCase() + all.slice(1)
+}
+const share = JOBS.map(([name, use], k) => { const b = el('b'); $('jobs').append(icon(k), el('em', { textContent: name }), el('span', { textContent: use }), b); return b })
+const WAYS = [['Single leaves', '#23804a'], ['Leaf chains', '#62b33a'], ['Armed plants', '#8650db'], ['Swimming plants', '#3aa0d8'], ['Green eaters', '#b04a9a'], ['Creeping eaters', '#e44915'], ['Swimming hunters', '#c98f10']]
+const living = WAYS.map(([name, colour]) => { const d = el('span', { className: 'dot' }), b = el('b'); d.style.setProperty('--of', colour); $('key').append(d, el('em', { textContent: name }), el('span'), b); return b })
+/// The numbers of a moment, which are in the order of WAYS.
+const counts = i => [...now.story.subarray(i * MOMENT + 1, i * MOMENT + MOMENT)]
+const branch = k => { const [id, from, way, born, caught, gone, many, most] = now.tree.subarray(k * BRANCH, k * BRANCH + BRANCH); return { k, id, from, way, born, caught, gone, many, most } }
+
+const FIRSTS = [
+  ['A chain of leaves', LEAF, w => w == 2], ['A mouth', MOUTH, w => has(w, MOUTH)], ['A tail', TAIL, w => has(w, TAIL)],
+  ['A hunter that swims', MOUTH, w => has(w, MOUTH) && has(w, TAIL) && !has(w, LEAF)], ['A spike', SPIKE, w => has(w, SPIKE)], ['A shell', SHELL, w => has(w, SHELL)], ['An eye', EYE, w => has(w, EYE)],
+].map(([name, job, is]) => { const b = el('button', { className: 'first', disabled: true }), t = el('small'); b.append(icon(job), el('span', { textContent: name }), t); $('firsts').append(b); return { is, b, t } })
+
+let tree = [], drawn = -1e9
+onresize = () => { drawn = -1e9 }
+function report() {
+  if (performance.now() - drawn < 400 && !window.CLOCK) return
+  drawn = performance.now()
+  const n = [0, 0, 0, 0, 0, 0]; let all = 0
+  for (let i = 0; i < now.n; i++) if (lives(i)) { n[does(i)]++; all++ }
+  const many = bodies().size
+  $('age').replaceChildren(el('b', { textContent: `Tick ${number(now.tick)}` }), all ? `. ${number(all)} ${all == 1 ? 'cell lives' : 'cells live'}, in ${number(many)} ${many == 1 ? 'body' : 'bodies'}.` : '. Nothing lives any more.')
+  share.forEach((b, k) => { b.textContent = number(n[k]) })
+  const dead = now.eaten + now.starved + now.aged
+  $('deaths').textContent = dead ? `${number(now.born + now.grown)} cells were born so far. Of ${number(dead)} that died, ${number(now.eaten)} were eaten or killed, ${number(now.starved)} starved, and ${number(now.aged)} just died.` : 'Nobody has died yet.'
+  counts(now.story.length / MOMENT - 1).forEach((v, k) => { living[k].textContent = number(v) })
+  map(); firsts(); ways(); grow()
+}
+function firsts() {
+  const all = []; for (let k = 0; k < now.tree.length / BRANCH; k++) { const b = branch(k); if (b.id && b.caught) all.push(b) }
+  const wayOf = b => now.tree[branchOf(b.first) * BRANCH + 2], here = [...new Set([...bodies().values()].map(wayOf))]
+  for (const f of FIRSTS) {
+    const first = all.filter(b => f.is(b.way)).reduce((a, b) => !a || b.caught < a.caught ? b : a, null), alive = here.some(f.is)
+    f.t.textContent = first ? `tick ${number(first.born)}` : alive ? 'a few' : 'not yet'; f.b.disabled = !alive
+    f.b.onclick = () => { if (!now) return; const of = b => f.is(wayOf(b)) ? b.mass : 0, b = worth(of) ?? worth(of); if (b) follow(b.first) }
+  }
+}
+const paper = (id, tall) => { const c = $(id), w = c.clientWidth, s = Math.max(devicePixelRatio, 1); c.style.height = tall + 'px'; if (c.width != Math.round(w * s) || c.height != Math.round(tall * s)) { c.width = Math.round(w * s); c.height = Math.round(tall * s) } const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, tall); return [g, w] }
+function map() {
+  const w = $('map').clientWidth, tall = Math.round(w * now.h / now.w), [g] = paper('map', tall), k = w / now.w
+  for (let job = 0; job < 6; job++) { g.fillStyle = JOBS[job][2]; const s = job == LEAF ? 1.1 : 1.7; for (let i = 0; i < now.n; i++) if (does(i) == job && lives(i)) g.fillRect(now.at[i * CELL] * k - s / 2, now.at[i * CELL + 1] * k - s / 2, s, s) }
+  const [fw, fh] = free(), a = fw / camera.zoom * k, b = fh / camera.zoom * k; g.strokeStyle = '#eceae4'; g.lineWidth = 1.5
+  for (const d of [-w, 0, w]) g.strokeRect((camera.x % now.w + now.w) % now.w * k - a / 2 + d, camera.y * k - b / 2, a, b)
+}
+$('map').onclick = e => { if (!now) return; leave(); aim.auto = false; const k = now.w / $('map').clientWidth; aim.x = e.offsetX * k; aim.y = e.offsetY * k; drawn = -1e9 }
+/// Bodies over time by how they live, one on top of the other.
+function ways() {
+  const n = now.story.length / MOMENT, tall = 96, [g, w] = paper('ways', tall), at = i => now.story[i * MOMENT], x = i => at(i) / Math.max(1, now.tick) * w, all = [...Array(n).keys()].map(counts)
+  const most = Math.max(1, ...all.map(v => v.reduce((a, b) => a + b))), base = new Array(n).fill(0)
+  WAYS.forEach(([, colour], k) => {
+    g.fillStyle = colour; g.beginPath(); for (let i = 0; i < n; i++) g.lineTo(x(i), tall - base[i] / most * tall)
+    for (let i = 0; i < n; i++) base[i] += all[i][k]
+    for (let i = n - 1; i >= 0; i--) g.lineTo(x(i), tall - base[i] / most * tall); g.fill()
+    g.strokeStyle = '#0a0b0d'; g.lineWidth = 1; g.beginPath(); for (let i = 0; i < n; i++) g.lineTo(x(i), tall - base[i] / most * tall); g.stroke()
+  })
+  $('ways').onpointermove = e => { if (!now) return; let i = 0; while (i + 1 < n && x(i + 1) <= e.offsetX) i++; $('ways').title = `Tick ${number(at(i))}: ` + WAYS.map(([name], k) => `${name.toLowerCase()} ${number(all[i][k])}`).join(', ') }
+}
+/// The largest branches there ever were, with all those they came from.
+const STEP = 23
+function grow() {
+  const all = []; for (let k = 0; k < now.tree.length / BRANCH; k++) { const b = branch(k); if (b.id && b.caught) all.push(b) }
+  const show = new Set(), size = [...all].sort((a, b) => b.many - a.many || b.most - a.most)
+  for (const b of size.slice(0, 9).concat([...all].sort((a, b) => b.most - a.most).slice(0, 5))) for (let k = b.k; !show.has(k) && show.size < 16; k = branch(k).from - 1) { show.add(k); if (!branch(k).from) break }
+  // Each is drawn right below the one it came from, the latest first, so that lines do not cross.
+  const up = k => { let p = branch(k).from - 1; while (p >= 0 && !show.has(p)) p = branch(p).from - 1; return p }, inside = new Map(); for (const k of show) { const p = up(k); if (!inside.has(p)) inside.set(p, []); inside.get(p).push(k) }
+  tree = []; const walk = p => { for (const k of (inside.get(p) ?? []).sort((a, b) => branch(b).born - branch(a).born)) { tree.push({ ...branch(k), up: p }); walk(k) } }; walk(-1)
+  const [g, w] = paper('tree', tree.length * STEP + 20), end = w * .46, x = t => t / Math.max(1, now.tick) * (end - 6) + 3, line = new Map(tree.map((s, i) => [s.k, i * STEP + 12]))
+  g.lineCap = 'round'
+  for (const s of tree) if (s.up >= 0) { g.strokeStyle = '#ffffff3c'; g.lineWidth = 1; g.beginPath(); g.moveTo(x(s.born), line.get(s.up)); g.lineTo(x(s.born), line.get(s.k)); g.stroke() }
+  g.font = '13px system-ui, sans-serif'; g.textAlign = 'left'
+  for (const s of tree) {
+    const y = line.get(s.k), job = has(s.way, MOUTH) ? MOUTH : has(s.way, SPIKE) ? SPIKE : has(s.way, SHELL) ? SHELL : has(s.way, TAIL) ? TAIL : LEAF
+    g.strokeStyle = s.many ? families ? `rgb(${now.tints.subarray(s.k * 4, s.k * 4 + 3)})` : JOBS[job][2] : '#5d5f68'; g.lineWidth = within(Math.log2(s.most / 10) * .9, 1, 8); g.beginPath(); g.moveTo(x(s.born), y); g.lineTo(x(s.many ? now.tick : Math.max(s.gone, s.born + 1)), y); g.stroke()
+    g.fillStyle = s.many ? '#eceae4' : '#868892'; const name = called(s.way) + (s.many ? ` ${number(s.many)}` : ''); let text = name; while (g.measureText(text).width > w - end - 8 && text.length > 4) text = text.slice(0, -2) + '…'; g.fillText(text, end + 8, y + 4)
+  }
+  g.fillStyle = '#a3a5ad'; g.fillText('tick 0', 0, tree.length * STEP + 16); g.textAlign = 'right'; g.fillText('now', end, tree.length * STEP + 16)
+}
+$('tree').onclick = e => { const s = now && tree[Math.floor(e.offsetY / STEP)]; if (!s?.many) return; const of = b => branchOf(b.first) == s.k ? b.mass : 0, b = worth(of) ?? worth(of); if (b) follow(b.first) }
+
+/// What the sea says about who is followed. It may still be about the one before.
+const list = l => l.slice(0, -1).join(', ') + (l.length > 1 ? ' and ' : '') + l.at(-1)
+const TASTES = ['water rich in matter', 'light', 'food', 'whoever could eat it', 'its own kin']
+function about(told) {
+  if (!one || told?.[0] != one.cell || told[1] != one.id) return
+  $('one').hidden = false
+  if (told.length == 2) { const v = now.cells[one.cell * CELL + 3], known = now.cells[one.cell * CELL + 7] == one.id; one.cell = -1; one.at = null; $('life').textContent = known && v >> 16 & 255 ? 'It was eaten.' : 'It has died.'; $('mind').textContent = ''; return }
+  const [, , , age, cells, mass, kids, ate, at, ...want] = told, b = bodies().get(one.cell)
+  $('name').textContent = called(now.tree[at * BRANCH + 2])
+  if (b) $('parts').replaceChildren(...b.jobs.map((n, k) => [n, k]).filter(([n]) => n).map(([n, k]) => el('span', {}, icon(k), String(n))))
+  $('life').textContent = `${number(age)} ticks old, ${number(cells)} ${cells == 1 ? 'cell' : 'cells'}, weighs ${mass.toFixed(1)}. ${ate > .05 ? `It has eaten ${ate.toFixed(1)}. ` : ''}${kids ? `${number(kids)} ${kids == 1 ? 'child' : 'children'}. ` : ''}${b?.hurt > 6 ? 'Somebody hurts it right now.' : b?.fed > 6 ? 'It is eating right now.' : ''}`
+  const strong = want.map((v, i) => [v, TASTES[i]]).filter(([v]) => Math.abs(v) > .12).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))
+  const tells = b && (b.jobs[TAIL] || b.jobs[MOUTH]) ? strong.length ? `Its genes make it ${[strong.filter(s => s[0] > 0).map(s => s[1]), strong.filter(s => s[0] < 0).map(s => s[1])].map((l, k) => l.length ? `${k ? 'shun' : 'go for'} ${list(l)}` : '').filter(Boolean).join(', and ')}.` : 'It does not care where it goes.' : ''
+  $('mind').textContent = tells
+}
+
+// ---- Beginning
+
+const unpack = async from => { const text = from.textContent.trim(), raw = Uint8Array.from(atob(text), c => c.charCodeAt(0)); return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }
+worker.onmessage = ({ data }) => {
+  if (data.broken) { console.error(data.broken); return sorry(data.early ? 'This page needs WebAssembly with SIMD, which this browser does not offer or does not allow here.' : 'The sea has stopped with an error. Reload the page to begin again.') }
+  if (!data.all) return now && about(data.one)
+  if (data.era != era) return
+  data.got = performance.now()
+  if (now) next = data; else { adopt(data); tell({ shown: 1 }) }
+}
+worker.onerror = e => { console.error(e.message); sorry(now ? 'The sea has stopped with an error. Reload the page to begin again.' : 'This browser cannot open the sea.') }
+if (!gl) sorry('This page needs WebGL 2, which this browser does not offer.')
+else {
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); sorry('The graphics card has dropped the picture. If it does not come back, reload the page.') })
+  canvas.addEventListener('webglcontextrestored', () => { $('sorry').hidden = true; build(); if (now) adopt({ all: now.all, rate: 0, got: 0 }) })
+  build(); onerror = null
+  unpack($('wasm')).then(wasm => { tell({ wasm }); tell({ seed: SEED }); rise(); $('again')[0].disabled = false; requestAnimationFrame(frame); return loaded }).then(offer).catch(x => { console.error(x); sorry('This browser cannot open the sea.') })
+}
+</script>
+@MORE@
+</body>
+</html>

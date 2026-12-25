@@ -1,0 +1,8 @@
+/// A flat sea in which everything that lives comes from one cell.
+Package {
+    name: "luca"
+    entry: "luca.main"
+    src: "."
+    caps: [.Stdio, .Fs, .Env]
+    deps: [Dep { name: "sanguine", caps: [] }]
+}

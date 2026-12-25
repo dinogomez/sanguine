@@ -1,0 +1,9 @@
+/// A window on Luca for the browser: the sea as numbers and pointers for JavaScript. What it may reach is only what the
+/// program in luca needs; nothing in here uses any of it.
+Package {
+    name: "luca_window"
+    src: "."
+    caps: [.Stdio, .Fs, .Env]
+    ffi: Ffi { symbols: ["luca_*"] }
+    deps: [Dep { name: "sanguine", caps: [] }, Dep { name: "luca", caps: [.Stdio, .Fs, .Env] }]
+}
