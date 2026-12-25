@@ -1,23 +1,49 @@
 # Origin
 
-A small, plain test: do a few general rules turn one cell at a vent into a sea full of different lives? There are no kinds of
-cell here, only amounts of what a cell can do. Dots and tables only.
+Do a few general rules turn one cell at a vent into a world of many-celled bodies of different kinds? There are no kinds of cell
+here, only amounts of what a cell can do.
 
-## What counts as success
+## First round: single cells
 
-Written down and committed before the first run. Seas of seeds 1 to 12, each 100,000 ticks, from one cell. A sign counts as seen
-if nine of the twelve seas show it.
+Five signs of success were committed before the first run. The numbers of the world were searched for on seeds from 101 up, settled,
+and tried once on seeds 1 to 12, 100,000 ticks each. No sea died out.
 
-A *way of living* is: what most of a cell's energy came from (vent, light, the dead, the living), what most of its material came
-from (water, the dead, the living), whether it swims, and whether it is small, middling or large.
+| Sign | Seas of 12 (9 needed) |
+|---|---|
+| Waste is used again: a quarter of the dead is digested | 12 |
+| New ways of living still come late | **6, failed** |
+| Seas turn out differently | 9 |
+| Three ways of getting energy, in different places | 12 |
+| Light, the dead, the living and carnivorous plants each feed 1 % | 12 |
 
-1. **Waste is used again.** Cells digest at least a quarter of all that falls dead. In seas where nobody can digest, less lives.
-2. **New ways still come late.** At least one way of living first reaches 1 % of all living matter in the second half of the run, and
-   still has that much on average over the last tenth.
-3. **Seas turn out differently.** Two seas differ in their ways of living at least twice as much as one sea differs from itself
-   between the third quarter and the last.
-4. **One can see who does what.** At least three ways of getting energy have 5 % each, and in a picture they are in different places.
-5. **The chain.** Light, the dead and the living each come to feed 1 % of all living matter, and so do carnivorous plants: cells that
-   get most of their energy from light, and at least a quarter of their material from others that were alive.
+**The signs were too weak.** They looked at what a cell had eaten and not at what it was. Two seas in which everybody was replaced by
+copies of one single cell showed all four ways of feeding as well. Nearly all cells were the same generalist, who used what was
+near. Many of the rules above had not been taken away one by one when that was found, and those runs were stopped.
 
-Every rule is then taken away in turn. One whose absence changes none of these signs, nor how much lives, nor how, goes.
+## Second round: bodies
+
+Three rules are new:
+
+- **Half-hearted tools are worse than half as good.** What a cell can do grows faster than what it spends on it, so it pays to be good
+  at one thing, or to be joined to somebody who is.
+- **Daughters can stay joined.** The genes say how many do, and where. What is joined shares energy and material, and is as hard to
+  swallow as all of it together.
+- **A daughter that stays reads the next page of the genes.** At first all pages are the same. A body only comes to have different
+  cells if mistakes in one page pay.
+
+Nobody digests what is built like themselves.
+
+### What counts as success
+
+Written down before the first run of the second round. Seas of twelve seeds that were not used to search for numbers, 100,000 ticks
+each. All is measured over the last tenth, by genes and bodies and not by what somebody has eaten. A sign counts as seen if nine
+seas of twelve show it.
+
+1. **Bodies.** At least a quarter of all living matter is in bodies of three cells or more.
+2. **Different cells in one body.** At least a tenth of all living matter is in bodies in which two cells differ in at least a quarter
+   of their budget.
+3. **Different kinds.** At least three kinds with 5 % of all living matter each. Two bodies are of different kinds if a quarter of their
+   budgets differs, over the whole body.
+4. **Different lives.** Among the kinds with 5 % there are two that spend most of what feeds them on different food.
+5. **From one.** All of it comes from a single cell in every sea, and is gone when daughters cannot stay joined (sign 1 and 2) or when
+   half-hearted tools are half as good (sign 3 or 4 weaker in nine seas of twelve).
