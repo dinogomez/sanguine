@@ -4,9 +4,10 @@
 /// ball, and a nose is a pair of feelers. A first cell with muscle has a tail. Vents glow, and the shallows are lit by day.
 namespace soma
 
-/// What part of the pond a picture shows: its middle, how many pixels a unit is, and how large the picture is.
+/// What part of the pond a picture shows: its middle, how many pixels a unit is, and how large the picture is. If time runs so fast that
+/// days would only flicker, it is always `noon`.
 @derive(Copy)
-pub struct View { pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 28.0, pub wide: u64 = 1920, pub high: u64 = 1080 }
+pub struct View { pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 28.0, pub wide: u64 = 1920, pub high: u64 = 1080, pub noon: bool = false }
 
 /// A stretch of a body from a mother to a daughter, in pixels. A single cell is a stretch of no length.
 @derive(Copy)
@@ -37,7 +38,10 @@ pub fn Pond.picture(p: Pond, v: View) -> Vec<u8> needs { std.tasks.Tasks } {
     }
     let vents = [{ let (x, y) = q; let (sx, sy) = v.place(x, y, p); (sx, sy, p.law.round * v.zoom) } for q in p.vents]
     let out = Vec.filled(v.wide * v.high * 3, 0u8)
-    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] => paint(mut row, y, v, p.light(v.y + (y.to_f32() - 0.5 * v.high.to_f32()) / v.zoom), vents, skins, specks) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] =>
+        let at = v.y + (y.to_f32() - 0.5 * v.high.to_f32()) / v.zoom
+        paint(mut row, y, v, if v.noon { p.noon(at) } else { p.light(at) }, vents, skins, specks)
+    }
     out
 }
 

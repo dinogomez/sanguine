@@ -47,24 +47,26 @@ pub const STEER: u64 = 148
 pub const TUNE: u64 = 149
 /// How much of the room for food it keeps full before it grows or breeds.
 pub const SPARE: u64 = 150
-pub const GENES: u64 = 151
+/// How much it creeps about when it notices nothing.
+pub const ROAM: u64 = 151
+pub const GENES: u64 = 152
 
 /// A cell of the grown body: its kind, its mother (the first cell is its own), the angle at which it stands on her, which side of a mirrored
 /// pair it is on, how far it is behind in the swing, its radius, how far it swings, and how much of it is maker, mouth, foot and sense, of 1.
 @derive(Copy, Eq)
 pub struct Part { pub kind: u64 = 0, pub up: u64 = 0, pub way: f32 = 0.0, pub side: f32 = 1.0, pub lag: f32 = 0.0, pub r: f32 = 0.0, pub flex: f32 = 0.0, pub maker: f32 = 0.0, pub bite: f32 = 0.0, pub foot: f32 = 0.0, pub sense: f32 = 0.0, pub which: u64 = 0 }
 
-/// One cell that lives on warmth and holds on a little. It notices nothing. What it does not have yet would work at once if a mistake gave it:
+/// One cell that lives on warmth, a little on light, and holds on a little. It notices nothing. What it does not have yet would work at once if a mistake gave it:
 /// a mouth finds a use, a nose leads to food, and muscles swing.
-pub fn first() -> [u8; 151] {
-    let g = [0u8; 151]
+pub fn first() -> [u8; 152] {
+    let g = [0u8; 152]
     for k in 0..KINDS { for (at, v) in [(SIZE, 100u8), (LAG, 70u8), (PULL + PLANT, 255u8), (PULL + MEAT, 255u8), (PULL + TEETH, 128u8)] { g[k * ROW + at] = v } }
-    for (at, v) in [(MAKER, 178u8), (FOOT, 77u8), (BEAT, 170u8), (GUT, 128u8), (CHASE, 128u8), (FLEE, 128u8), (STEER, 255u8), (SPARE, 85u8)] { g[at] = v }
+    for (at, v) in [(MAKER, 178u8), (FOOT, 77u8), (BEAT, 170u8), (GUT, 128u8), (CHASE, 128u8), (FLEE, 128u8), (STEER, 255u8), (SPARE, 85u8), (TUNE, 50u8), (ROAM, 128u8)] { g[at] = v }
     g
 }
 
 /// A cell of kind `kind` with nothing said yet about where it is.
-fn part(g: [u8; 151], kind: u64) -> Part {
+fn part(g: [u8; 152], kind: u64) -> Part {
     let at = kind * ROW
     let of = [0.0f32; 5]
     for (k, gene) in [(0u64, FLEX), (1, MAKER), (2, BITE), (3, FOOT), (4, SENSE)] { of[k] = g[at + gene].to_f32() / 255.0 }
@@ -75,7 +77,7 @@ fn part(g: [u8; 151], kind: u64) -> Part {
 
 /// The grown body, mothers before their daughters. Any kind may bud any other, but along a line from the first cell outwards none comes again
 /// more often than `RUN` says, so every body is finished some time.
-pub fn plan(g: [u8; 151]) -> Vec<Part> {
+pub fn plan(g: [u8; 152]) -> Vec<Part> {
     let parts: Vec<Part> = [part(g, 0)]
     let i = 0u64
     while i < parts.len() {
@@ -104,17 +106,17 @@ pub fn plan(g: [u8; 151]) -> Vec<Part> {
 }
 
 /// How much of 1 a gut gets out of food: 0 is a maker, and 1 is other flesh.
-pub fn digest(g: [u8; 151], food: f32) -> f32 { 1.0 - (g[GUT].to_f32() / 255.0 - food).abs() }
+pub fn digest(g: [u8; 152], food: f32) -> f32 { 1.0 - (g[GUT].to_f32() / 255.0 - food).abs() }
 
 /// The radius of a cell of that kind: 0.35 to 1.4.
-pub fn size(g: [u8; 151], kind: u64) -> f32 { 0.35 * (g[kind * ROW + SIZE].to_f32() / 127.5).exp2() }
+pub fn size(g: [u8; 152], kind: u64) -> f32 { 0.35 * (g[kind * ROW + SIZE].to_f32() / 127.5).exp2() }
 /// From -2 to 2.
-pub fn pull(g: [u8; 151], kind: u64, what: u64) -> f32 { (g[kind * ROW + PULL + what].to_f32() - 128.0) / 64.0 }
+pub fn pull(g: [u8; 152], kind: u64, what: u64) -> f32 { (g[kind * ROW + PULL + what].to_f32() - 128.0) / 64.0 }
 
 /// Another kind of cell for one place in the body, just like the one that was there: a kind that is not in use becomes a copy of it, and
 /// one sort of daughters is of that kind from now on. The body is the same as before, and the two are free to become different. If the
 /// kind budded itself, only the later ones in the row change.
-fn copied(genes: [u8; 151], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 151] {
+fn copied(genes: [u8; 152], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 152] {
     let (g, free) = (genes, r.below(KINDS))
     for _ in 0..KINDS { if parts.any({ q => q.kind == free }) { free = (free + 1) % KINDS } }
     let up = parts[r.below(parts.len())].kind
@@ -133,7 +135,7 @@ fn copied(genes: [u8; 151], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 151] 
 }
 
 /// The same genes with one mistake in them, though some change nothing. At least half are in kinds that the body has.
-pub fn mistake(genes: [u8; 151], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 151] {
+pub fn mistake(genes: [u8; 152], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 152] {
     let (g, what) = (genes, r.below(20))
     if what < 2 { return copied(genes, parts, mut r) }
     let kind = if r.below(2) == 0 { parts[r.below(parts.len())].kind } else { r.below(KINDS) }

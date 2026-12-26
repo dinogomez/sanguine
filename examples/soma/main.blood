@@ -30,11 +30,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|limbs|makers|mouths|feet|senses|pulls|killers|harmless|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO[:EVERY].. > film, WHO one of all, first, swim, most, leaf, bite")
         return 2
     }
-    let p = pond(args[0].parse_u64() ?? 0, 40, 23, law)
+    let p = pond(args[0].parse_u64() ?? 0, 80, 46, law)
     if shots.len() > 0 { return provide { std.tasks.PoolTasks } { film(mut p, shots)? } }
     std.sys.Stdio.write_out(std.bytes.of_str(head()))?
     for _ in 0..ticks {
-        p.step()
+        provide { std.tasks.PoolTasks } { p.step_wide() }
         if p.tick % std.num.max(ticks / 20, 1) == 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.line()))? }
         if p.bodies.len() == 0 { break }
     }
@@ -64,10 +64,10 @@ fn gone(p: Pond) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("everybo
 /// Films one shot after another. When whom it follows dies, it goes to a child, or to whoever is closest.
 fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     for s in shots {
-        while p.tick < s.at && p.bodies.len() > 0 { p.step() }
+        while p.tick < s.at && p.bodies.len() > 0 { p.step_wide() }
         if p.bodies.len() == 0 { return gone(p) }
         let star = p.star(s.who)
-        let (v, started) = (View { zoom: s.zoom }, false)
+        let (v, started) = (View { zoom: s.zoom, noon: s.every > 40 }, false)
         for _ in 0..s.frames {
             let (found, near, far) = (p.bodies.len(), 0u64, 1.0e9f32)
             for i in 0..p.bodies.len() {
@@ -86,7 +86,7 @@ fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Ta
             v.y = around(v.y + ease * across(v.y, c.y, p.high), p.high)
             started = true
             std.sys.Stdio.write_out(p.picture(v))?
-            for _ in 0..s.every { p.step() }
+            for _ in 0..s.every { p.step_wide() }
         }
     }
     0

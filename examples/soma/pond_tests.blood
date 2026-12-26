@@ -2,20 +2,20 @@
 namespace soma
 
 /// One cell that has no tools, notices nothing, and is drawn to nothing.
-fn plain() -> [u8; 151] { let g = first(); g[MAKER] = 0; g[FOOT] = 0; g[STEER] = 128; for k in 0..KINDS { for c in 0..PULLS { g[k * ROW + PULL + c] = 128 } }; g }
+fn plain() -> [u8; 152] { let g = first(); g[MAKER] = 0; g[FOOT] = 0; g[STEER] = 128; g[ROAM] = 0; for k in 0..KINDS { for c in 0..PULLS { g[k * ROW + PULL + c] = 128 } }; g }
 
 /// Genes of a chain of cells, all of one kind but the first, whose joints swing.
-fn chain(run: u8, flex: u8, lag: u8, beat: u8) -> [u8; 151] {
+fn chain(run: u8, flex: u8, lag: u8, beat: u8) -> [u8; 152] {
     let g = plain()
     for (k, v) in [(BUDS, 1u8), (BUDS + 1, 128u8), (BUDS + 2, 100u8), (ROW + BUDS, 1u8), (ROW + BUDS + 1, 128u8), (ROW + BUDS + 2, 100u8), (ROW + RUN, run), (ROW + FLEX, flex), (ROW + LAG, lag), (BEAT, beat)] { g[k] = v }
     g
 }
 
 /// One with a nose, or an eye, that is drawn to one sort of thing, and to nothing else. It has a foot to go there.
-fn drawn(which: u64, what: u64, how: u8) -> [u8; 151] { let g = plain(); for (k, v) in [(SENSE, 100u8), (FOOT, 150u8), (WHICH, which.to_u8()), (PULL + what, how)] { g[k] = v }; g }
+fn drawn(which: u64, what: u64, how: u8) -> [u8; 152] { let g = plain(); for (k, v) in [(SENSE, 100u8), (FOOT, 150u8), (WHICH, which.to_u8()), (PULL + what, how)] { g[k] = v }; g }
 
 /// A pond without food, vents or accidents, in still water at noon, with one body in it that is grown and full.
-fn alone(g: [u8; 151], law: Law) -> Pond {
+fn alone(g: [u8; 152], law: Law) -> Pond {
     let l = law
     l.harm = 0.0
     l.rich = 0.1
@@ -31,7 +31,7 @@ fn alone(g: [u8; 151], law: Law) -> Pond {
 }
 
 /// Puts a grown and well fed body there, stretched out to the right.
-fn Pond.puts(mut p: Pond, g: [u8; 151], x: f32, y: f32) {
+fn Pond.puts(mut p: Pond, g: [u8; 152], x: f32, y: f32) {
     p.ids += 1
     let b = body(g, p.ids, 0)
     for q in b.parts {
@@ -44,7 +44,7 @@ fn Pond.puts(mut p: Pond, g: [u8; 151], x: f32, y: f32) {
 }
 
 /// How far a body goes when it is alone.
-fn far(g: [u8; 151], law: Law, ticks: u64) -> f32 { let p = alone(g, law); p.goes(ticks) }
+fn far(g: [u8; 152], law: Law, ticks: u64) -> f32 { let p = alone(g, law); p.goes(ticks) }
 
 /// How far the first body goes in so many ticks, without ever breeding.
 fn Pond.goes(mut p: Pond, ticks: u64) -> f32 {
@@ -85,7 +85,7 @@ test "a daughter smells almost like her mother" {
     }
 }
 
-test "matter stays the same, joints hold, and the same seed gives the same pond" {
+test "matter stays the same, joints hold, and the same seed gives the same pond, on one core and on many" {
     let (p, q) = (pond(5, 8, 8, Law {}), pond(5, 8, 8, Law {}))
     let much = p.matter()
     p.law.err = 0.8
@@ -97,7 +97,7 @@ test "matter stays the same, joints hold, and the same seed gives the same pond"
     for i in 1..p.bodies.len() { p.bodies[i].store = 9000; q.bodies[i].store = 9000 }
     much = p.matter()
     for _ in 0..1500 { p.step(); assert p.matter() == much; if p.tick % 100 == 0 { assert p.whole() } }
-    for _ in 0..1500 { q.step() }
+    provide { std.tasks.PoolTasks } { for _ in 0..1500 { q.step_wide() } }
     let fed = [0i64; 5]
     for b in p.bodies { for k in 0u64..5 { fed[k] += b.fed[k] } }
     assert p.ids > 80 && p.deaths > 10
@@ -138,6 +138,8 @@ test "whatever evolves, nobody goes anywhere without pushing on the water" {
     for n in 0..60 {
         let g = plain()
         for _ in 0..60 { g = mistake(g, plan(g), mut r) }
+        // Feet may push on the ground, so nobody creeps here.
+        g[ROAM] = 0
         // One half has no muscles. The other half has, in water that resists the same in all directions.
         if n % 2 == 0 { for k in 0..KINDS { g[k * ROW + FLEX] = 0 } }
         let p = alone(g, if n % 2 == 0 { Law {} } else { Law { slip: 1.0 } })
@@ -301,7 +303,7 @@ test "a maker lives on what is dissolved, by the light of day or at a vent, as i
     }
 }
 
-test "in between warmth and light a maker is poor at both, and a day brings as much light as if it never got dark" {
+test "in between warmth and light a maker does half of each, and a day brings as much light as if it never got dark" {
     let g = plain()
     g[MAKER] = 255
     let got = [0i64; 3]
@@ -317,7 +319,7 @@ test "in between warmth and light a maker is poor at both, and a day brings as m
             if day == 0.0 { got[k] = all } else { assert (got[k] - all).abs() < got[k] / 50 + 1600 }
         }
     }
-    assert got[0] > 10000 && (got[0] - got[2]).abs() < 900 && got[1] < got[0] * 8 / 10
+    assert got[0] > 10000 && (got[0] - got[2]).abs() < 900 && (got[0] + got[2] - 2 * got[1]).abs() < 1800
 }
 
 test "all makers at a vent together get no more than it gives" {
@@ -335,6 +337,19 @@ test "all makers at a vent together get no more than it gives" {
         let all = 0i64
         for b in p.bodies { all += b.fed[WARMTH] }
         if n > 0 { assert all <= 200 && all > 170 } else { assert all > 300 }
+    }
+}
+
+test "a body that notices nothing goes about by chance, if it has a foot" {
+    for (roam, foot) in [(200u8, 200u8), (0, 200), (200, 0)] {
+        let g = plain()
+        g[ROAM] = roam
+        g[FOOT] = foot
+        let p = alone(g, Law {})
+        // Within 200 ticks it goes straight on, in 4,000 it does not get twenty times as far.
+        let straight = p.goes(200)
+        let far = p.goes(3800)
+        if roam > 0 && foot > 0 { assert straight > 0.5 && far < 12.0 * straight } else { assert straight + far == 0.0 }
     }
 }
 
@@ -611,7 +626,7 @@ test "a bitten body heals, and one that is nearly gone dies" {
 test "all tools share a cell, and room without a tool stores more" {
     let r = sanguine.random(3, 0, 0)
     for _ in 0..500 {
-        let g = [0u8; 151]
+        let g = [0u8; 152]
         for k in 0..GENES { g[k] = r.below(256).to_u8() }
         for q in plan(g) { assert (q.flex / 0.8).pow(2.0) + q.maker + q.bite + q.foot + q.sense < 1.0001 }
     }
@@ -688,7 +703,7 @@ test "every genome is a body with an end" {
     let r = sanguine.random(7, 0, 0)
     let most = 0u64
     for _ in 0..3000 {
-        let g = [0u8; 151]
+        let g = [0u8; 152]
         for k in 0..GENES { g[k] = r.below(256).to_u8() }
         let parts = plan(g)
         most = std.num.max(most, parts.len())
@@ -790,7 +805,7 @@ test "words that make no sense are refused" {
     for w in ["", "1:2:3", "1:0:40:swim", "1:5:2:swim", "1:5:nan:swim", "1:5:40:nobody", "a:5:40:swim", "1:5:40:swim:0", "1:5:40:swim:1:1", "1:5:3:swim", "9999999999:5:40:swim"] { assert shot(w) is .None }
     assert !(shot("1:5:40:swim") is .None) && !(shot("1:5:7:all:50") is .None)
     let l = Law {}
-    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "é", "", "err=1", "vents=0", "skill=0", "rich=0", "slip=0.5", "round=50"] { assert !l.set(w) }
+    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "é", "", "err=1", "vents=2", "skill=0", "rich=0", "slip=0.5", "round=50"] { assert !l.set(w) }
     assert l.set("flow=0.5") && l.flow == 0.5
 }
 

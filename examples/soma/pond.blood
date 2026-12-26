@@ -2,22 +2,24 @@
 /// and these are all the rules:
 ///
 ///  1. There is one stuff, and always the same amount of it: flesh, stored food, remains, or dissolved.
-///  2. One half of the pond is shallow and bright, the other deep and dark. There are a few vents, anywhere. Each gives only so much warmth,
+///  2. One half of the pond is shallow and bright, the other deep and dark. There are vents in both. Each gives only so much warmth,
 ///     shared by the makers close by, day and night. Now and then one goes out, and another opens. Light comes and goes with the day.
 ///  3. Living uses food up, and moving more so. What is used up dissolves. Whoever has nothing left dies, and so does who has lost four
 ///     fifths of its flesh, and some by accident. The dead fall apart into specks, which slowly dissolve. A cell that touches one has it,
 ///     unless its body is full.
 ///  4. All cells are alike. Each has a size, and shares out its room between muscle, maker, mouth, foot and sense organ. Half a tool does less than
 ///     half the work, but the first bit of a sense organ counts most. Every cell can store food, and room that no tool uses stores more.
-///  5. A maker makes food of what is dissolved, the faster the more there is, by warmth or by light. One gene tunes it, and in between it
-///     is poor at both.
+///  5. A maker makes food of what is dissolved, the faster the more there is, by warmth or by light. One gene tunes it: what it gains
+///     by the one it loses by the other.
 ///  6. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
 ///     scent is handed down, and every mistake changes a mark. It takes one bite in a tick, from the closest that has something to give.
 ///     The stalk of a maker is too tough to bite, so a grazed plant is not dead, and grows again. A gut digests best what it is made for:
 ///     makers or other flesh. The rest dissolves. What the bitten one had stored comes along, and needs no digesting.
 ///  7. A muscle swings its joint. This is thick water, like mud: it resists a cell of a body more across than along, so a body that bends in
 ///     the right way swims. If the first cell has muscle it swings a tail, which pushes a small body well and a large one hardly.
-///  8. The current carries everything along, but a foot holds the floor against it, and creeps to where the body wants.
+///  8. The current carries everything along, but a foot holds the floor against it, and creeps to where the body wants, or about
+///     by chance if it notices nothing.
+///     Holding on takes strength, so a hungry body lets go, and may come to a better place.
 ///  9. A plain cell notices nothing. A nose smells what is close, and an eye sees twice as far, but only what stands in light. The body heeds
 ///     only the one thing that its organs notice most, and not kin. Its genes say what draws it and what drives it away, how it leans
 ///     to that side, and how much faster its joints swing then.
@@ -43,8 +45,8 @@ pub const SPECK: i64 = 3000
 pub struct Law {
     /// How much matter there is, for each square of the pond.
     pub rich: f32 = 0.07,
-    /// How many vents there are, how far their warmth reaches, how much food all makers at one can make in a tick, and how often one goes out.
-    pub vents: f32 = 15.0, pub round: f32 = 9.0, pub heat: f32 = 0.5, pub dry: f32 = 0.00001,
+    /// How many vents there are for each square of the pond, how far their warmth reaches, how much food all makers at one can make in a tick, and how often one goes out.
+    pub vents: f32 = 0.0009, pub round: f32 = 9.0, pub heat: f32 = 0.2, pub dry: f32 = 0.00001,
     /// How much of the remains dissolves in a tick.
     pub rot: f32 = 0.001,
     /// How many ticks a day has, one half of them dark. With 0 the light is always the same, as much as in a day on average.
@@ -57,7 +59,7 @@ pub struct Law {
     pub beat: f32 = 0.3, pub toil: f32 = 0.002, pub crawl: f32 = 0.004,
     /// How fast a body that is all foot creeps, and how fast a current it can hold against.
     pub creep: f32 = 0.02, pub grip: f32 = 1.0,
-    /// With how much of its store used up its feet begin to let go: at 1.5 with a third.
+    /// A body holds with all its strength until its store is down to one part in this many, so at 1.5 to two thirds. Then it lets go little by little.
     pub cling: f32 = 1.5,
     /// How strongly a cell of radius 1 can pull at others of its body, and push with a tail, how much joints give way,
     /// and how many times harder it is to go across than along.
@@ -85,9 +87,9 @@ pub struct Cell {
 /// `cells` are those that have grown so far, in the order of `parts`. While a daughter grows on it she is the last one.
 @derive(std.Default)
 pub struct Body {
-    pub genes: [u8; 151] = [0u8; 151], pub parts: Vec<Part> = [], pub cells: Vec<Cell> = [],
+    pub genes: [u8; 152] = [0u8; 152], pub parts: Vec<Part> = [], pub cells: Vec<Cell> = [],
     /// What the daughter will have, once she grows.
-    pub child: [u8; 151] = [0u8; 151], pub budding: bool = false,
+    pub child: [u8; 152] = [0u8; 152], pub budding: bool = false,
     /// Its scent, by which kin know each other, and that of the daughter.
     pub scent: [u8; 16] = [0u8; 16], pub hers: [u8; 16] = [0u8; 16],
     /// Food that is not used yet, which way the first cell faces, how far the swing is, and when and from whom it was born.
@@ -128,6 +130,11 @@ pub struct Speck { pub x: f32 = 0.0, pub y: f32 = 0.0, pub kind: u64 = 0 }
 @derive(Copy)
 priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0, least: i64 = 0 }
 
+/// What a body does in a tick, apart from what others do at the same time: the specks it touches, whom it bites, how much its makers ask of
+/// each vent, and how much more is dissolved than before.
+@derive(std.Default)
+priv struct Turn { who: u32 = 0, body: Body = Body {}, near: Vec<u32> = [], bites: Vec<Bite> = [], asked: Vec<f32> = [], lost: i64 = 0 }
+
 pub struct Pond {
     pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {}, pub wide: f32 = 0.0, pub high: f32 = 0.0,
     pub bodies: Vec<Body> = [], pub specks: Vec<Speck> = [], pub loose: i64 = 0, pub all: i64 = 1, pub vents: Vec<(f32, f32)> = [], pub ids: u64 = 0,
@@ -140,16 +147,16 @@ pub struct Pond {
     priv share: Vec<f32> = [], priv field: Vec<(f32, f32)> = [],
 }
 
-/// A pond with one cell at the vent in the darkest place, and all other matter dissolved. Its sides are multiples of `SIGHT`, and at least three of them.
+/// A pond with one cell at a vent where the bright half begins, and all other matter dissolved. Its sides are multiples of `SIGHT`, and at least three of them.
 pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
     let p = Pond { seed: seed, law: law, wide: wide.to_f32() * SIGHT, high: high.to_f32() * SIGHT, ids: 1 }
     let r = sanguine.random(seed, 0, 1)
-    p.vents = [p.somewhere(mut r) for _ in 0..law.vents.to_u64()]
-    // The first is the one in the darkest place.
+    p.vents = [p.somewhere(mut r) for _ in 0..std.num.max((law.vents * p.wide * p.high).to_u64(), 1)]
+    // From the brightest place to the darkest. Life begins between them. At the darkest vent it hardly ever finds the light.
     let half = 0.5 * p.high
-    p.vents.sort_by_key { v => ((v.1 - half).abs() * 1000.0).to_i64() }
+    p.vents.sort_by_key { v => ((half - v.1).abs() * -1000.0).to_i64() }
     p.share = [1.0f32 for _ in p.vents]
-    let (x, y) = p.vents[0]
+    let (x, y) = p.vents[p.vents.len() / 2]
     let b = body(first(), 1, 8000)
     b.cells.push(Cell { x: x, y: y, mass: heavy(0.2) })
     p.all = (law.rich * p.wide * p.high * UNIT).to_i64()
@@ -161,14 +168,14 @@ pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
 fn Pond.somewhere(p: Pond, mut r: std.rand.Rng) -> (f32, f32) { (r.unit_f32() * p.wide, r.unit_f32() * p.high) }
 
 /// A new body without any cells yet.
-pub fn body(g: [u8; 151], id: u64, store: i64) -> Body {
+pub fn body(g: [u8; 152], id: u64, store: i64) -> Body {
     let b = Body { id: id, store: store }
     b.becomes(g)
     b
 }
 
 /// Gives it these genes, and the plan that goes with them.
-pub fn Body.becomes(mut b: Body, g: [u8; 151]) {
+pub fn Body.becomes(mut b: Body, g: [u8; 152]) {
     let (leaf, all) = (0.0f32, 0.0f32)
     b.genes = g
     b.parts = plan(g)
@@ -200,15 +207,16 @@ fn around(x: f32, w: f32) -> f32 { if x < 0.0 { (x + w).min(w * 0.999999) } else
 @inline
 fn wrap(x: f32, w: f32) -> f32 { let y = x - w * (x / w).floor(); if y >= 0.0 && y < w { y } else { 0.0 } }
 
-pub fn Pond.step(mut p: Pond) {
+pub fn Pond.step(mut p: Pond) { p.sort(); p.moves(); p.passes() }
+/// The same on all cores, to the last bit.
+pub fn Pond.step_wide(mut p: Pond) needs { std.tasks.Tasks } { p.sort(); p.moves_wide(); p.passes() }
+fn Pond.passes(mut p: Pond) {
     let r = sanguine.random(p.seed, p.tick, 0)
-    p.sort()
-    p.moves()
     p.lives(mut r)
     for i in 0..p.vents.len() { if r.unit_f32() < p.law.dry { p.vents[i] = p.somewhere(mut r) } }
     p.drifts(mut r)
     p.tick += 1
-    p.flows()
+    if p.tick % 20 == 0 { p.flows() }
 }
 
 /// Puts everything in order of where it is.
@@ -235,18 +243,34 @@ fn Pond.sort(mut p: Pond) {
 fn Pond.bin(p: Pond, x: f32, y: f32) -> u64 { let w = (p.wide / SIGHT).to_u64(); std.num.min((y / SIGHT).to_u64(), (p.high / SIGHT).to_u64() - 1) * w + std.num.min((x / SIGHT).to_u64(), w - 1) }
 
 /// Everybody feels what is around, bends, moves and eats what it touches.
-fn Pond.moves(mut p: Pond) {
-    let (taken, bites, asked) = ([false for _ in 0..p.specks.len()], Vec<Bite>.new(), [0.0f32 for _ in p.vents])
+fn Pond.moves(mut p: Pond) { let turns = p.turns(); for t in mut turns { p.feels(mut t) }; p.ends(move turns) }
+fn Pond.moves_wide(mut p: Pond) needs { std.tasks.Tasks } {
+    let turns = p.turns()
+    std.tasks.par_for_chunks_mut(mut turns.view_of_mut(), 8) { _: u64, mut part: [Turn] => for t in mut part { p.feels(mut t) } }
+    p.ends(move turns)
+}
+fn Pond.turns(mut p: Pond) -> Vec<Turn> {
     let bodies = std.mem.take(mut p.bodies)
-    for b in 0..bodies.len() {
-        let body = std.mem.take(mut bodies[b])
-        p.loose += p.feels(mut body, b.to_u32(), mut taken, mut bites, mut asked)
-        bodies[b] = move body
+    [Turn { who: b.to_u32(), body: std.mem.take(mut bodies[b]), asked: [0.0f32 for _ in p.vents] } for b in 0..bodies.len()]
+}
+/// What several bodies want of the same thing is settled here, in their order.
+fn Pond.ends(mut p: Pond, move turns: Vec<Turn>) {
+    let (taken, asked) = ([false for _ in 0..p.specks.len()], [0.0f32 for _ in p.vents])
+    for t in mut turns {
+        p.loose += t.lost
+        for v in 0..asked.len() { asked[v] += t.asked[v] }
+        let room = t.body.room(p.law)
+        for s in t.near {
+            let k = s.to_u64()
+            if taken[k] || t.body.store >= room { continue }
+            taken[k] = true
+            p.loose += t.body.eats(SPECK, p.specks[k].kind.to_f32(), p.law.keep, REMAINS)
+        }
+        p.bodies.push(std.mem.take(mut t.body))
     }
-    p.bodies = move bodies
     // Each vent shares out what it has by what was asked of it in the tick before.
     p.share = [(p.law.heat / a.max(p.law.heat).max(0.000001)) for a in asked]
-    for b in bites { p.bitten(b) }
+    for t in turns { for b in t.bites { p.bitten(b) } }
     let left: Vec<Speck> = []
     for i in 0..taken.len() { if !taken[i] { left.push(p.specks[i]) } }
     p.specks = move left
@@ -283,19 +307,28 @@ fn Pond.bitten(mut p: Pond, b: Bite) {
 /// Do they smell alike?
 fn Law.kindred(l: Law, a: [u8; 16], b: [u8; 16]) -> bool { let far = 0.0f32; for k in 0u64..16 { if a[k] != b[k] { far += 1.0 } }; far < l.kin }
 
-/// How bright it is there now, from 0 to 1.
+/// How bright it is there at noon, from 0 to 1.
+pub fn Pond.noon(p: Pond, y: f32) -> f32 { let l = 0.5 + 0.5 * (6.2831853 * y / p.high).cos(); l * l }
+/// And now.
 pub fn Pond.light(p: Pond, y: f32) -> f32 {
-    let l = 0.5 + 0.5 * (6.2831853 * y / p.high).cos()
-    l * l * if p.law.day > 0.0 { (6.2831853 * (p.tick.to_f64() / p.law.day.to_f64()).fract().to_f32()).sin().max(0.0) } else { 1.0 }
+    p.noon(y) * if p.law.day > 0.0 { (6.2831853 * (p.tick.to_f64() / p.law.day.to_f64()).fract().to_f32()).sin().max(0.0) } else { 1.0 }
 }
 
 /// What pushes each cell of a body. It eats specks that it touches, while there is room, bites, and makes food. Says how much more is
 /// dissolved than before.
-fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: Vec<Bite>, mut asked: Vec<f32>) -> i64 {
-    let (l, n, cost, lost) = (p.law, b.cells.len(), 0.0f32, 0i64)
+fn Pond.feels(p: Pond, mut t: Turn) {
+    let b = std.mem.take(mut t.body)
+    let (l, n, cost, who) = (p.law, b.cells.len(), 0.0f32, t.who)
     let force = [(0.0f32, 0.0f32) for _ in 0..n]
     let (ax, ay) = p.scans(mut b)
     let want = (ax * ax + ay * ay).sqrt()
+    // Where its feet go. If it notices nothing it goes straight on for a while, and then takes another way by chance.
+    let (gx, gy) = if want > 0.0 { (ax, ay) } else {
+        let r = sanguine.random(p.seed, b.id, 2 + p.tick / 200)
+        let (turn, much) = (6.2831853 * r.unit_f32(), b.genes[ROAM].to_f32() / 128.0)
+        (much * turn.cos(), much * turn.sin())
+    }
+    let go = (gx * gx + gy * gy).sqrt()
     b.lean += 0.1 * ((b.hx * ay - b.hy * ax) / (1.0 + want) - b.lean)
     let (w, h, room, firm, hard) = ((p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), b.room(l), 0.0f32, 0.0f32)
     for i in 0..n {
@@ -313,10 +346,7 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
                 let d2 = dx * dx + dy * dy
                 if d2 >= (touch + 0.35) * (touch + 0.35) || d2 < 0.0000001 { continue }
                 if s.what < ALIVE {
-                    if !taken[s.who.to_u64()] && b.store < room {
-                        taken[s.who.to_u64()] = true
-                        lost += b.eats(SPECK, s.what.to_f32(), l.keep, REMAINS)
-                    }
+                    if b.store < room { t.near.push(s.who) }
                     continue
                 }
                 let d = d2.sqrt()
@@ -332,7 +362,7 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
                 }
             }
         } }
-        if prey.much > 0 { bites.push(prey) }
+        if prey.much > 0 { t.bites.push(prey) }
         // What draws it in its own body, and is pulled just as hard. A cell only has so much strength, however much there is around.
         if n > 1 && i < b.parts.len() {
             let (pulls, own, sx, sy) = (b.pulls(part.kind), Vec<(u64, f32, f32)>.new(), 0.0f32, 0.0f32)
@@ -360,9 +390,9 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
         firm += foot * r
         // A mother holds the daughter that grows on her as well as herself.
         if i < b.parts.len() { hard += r }
-        let creep = l.creep * foot / (1.0 + want)
-        cost += l.crawl * creep * want
-        push(mut force, i, px + creep * ax, py + creep * ay)
+        let creep = l.creep * foot / (1.0 + go)
+        cost += l.crawl * creep * go
+        push(mut force, i, px + creep * gx, py + creep * gy)
     }
     cost += b.swims(l, p.wide, p.high, mut force)
     // The water takes it along, as far as its feet do not hold.
@@ -375,7 +405,7 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
     b.ox += slide * vx
     b.oy += slide * vy
     let tune = b.genes[TUNE].to_f32() / 255.0
-    let wet = p.loose.to_f32() / p.all.to_f32()
+    let wet = p.loose.to_f32().max(0.0) / p.all.to_f32()
     let (warm, sun) = (0.0f32, 0.0f32)
     for i in 0..n {
         let (c, q) = (b.cells[i], b.part(i))
@@ -384,12 +414,12 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
         if q.maker == 0.0 || b.store >= room { continue }
         let makes = l.sun * m * wet * q.maker.pow(l.skill)
         // A day brings as much light as if it were always the same.
-        sun += makes * tune.pow(l.skill) * p.light(c.y) * if l.day > 0.0 { 3.1415927 } else { 1.0 }
+        sun += makes * tune * p.light(c.y) * if l.day > 0.0 { 3.1415927 } else { 1.0 }
         for v in 0..p.vents.len() {
             let (dx, dy) = (across(c.x, p.vents[v].0, p.wide), across(c.y, p.vents[v].1, p.high))
             if dx * dx + dy * dy < l.round * l.round {
-                let much = makes * (1.0 - tune).pow(l.skill)
-                asked[v] += much
+                let much = makes * (1.0 - tune)
+                t.asked[v] += much
                 warm += much * p.share[v]
                 break
             }
@@ -397,11 +427,11 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
     }
     let used = (cost * UNIT).to_i64() + 1
     let (hot, lit) = ((warm * UNIT).to_i64(), (sun * UNIT).to_i64())
-    if hot + lit > p.loose { hot = 0; lit = 0 }
     b.store += hot + lit - used
     b.fed[WARMTH] += hot
     b.fed[LIGHT] += lit
-    lost + used - hot - lit
+    t.lost = used - hot - lit
+    t.body = move b
 }
 
 /// How strongly a cell of that kind is drawn to each sort of thing.
@@ -471,7 +501,7 @@ fn Pond.scans(p: Pond, mut b: Body) -> (f32, f32) {
 }
 
 /// How fast its joints swing: 0.25 to 2.
-fn rate(g: [u8; 151]) -> f32 { 0.25 * (g[BEAT].to_f32() / 85.0).exp2() }
+fn rate(g: [u8; 152]) -> f32 { 0.25 * (g[BEAT].to_f32() / 85.0).exp2() }
 
 @inline
 fn unit(x: f32, y: f32) -> (f32, f32) { let d = (x * x + y * y).sqrt(); if d > 0.00001 { (x / d, y / d) } else { (1.0, 0.0) } }
