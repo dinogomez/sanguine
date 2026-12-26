@@ -96,6 +96,35 @@ test "nobody swims if water resists the same in all directions" {
     assert far(chain(128, 230, 60, 150), Law { slip: 1.0 }, 1000) < 1.0
 }
 
+/// Where a body is, all in all, seen from where it was: each cell counts as much as it is hard to move.
+fn Pond.middle(p: Pond, from: (f32, f32)) -> (f32, f32) {
+    let (x, y, m, (fx, fy)) = (0.0f32, 0.0f32, 0.0f32, from)
+    for c in p.bodies[0].cells { let r = c.r().max(0.2); x += r * across(fx, c.x, p.wide); y += r * across(fy, c.y, p.high); m += r }
+    (x / m, y / m)
+}
+
+test "whatever evolves, nobody goes anywhere without pushing on the water" {
+    let r = sanguine.random(11, 0, 0)
+    let large = 0u64
+    for n in 0..60 {
+        let g = first()
+        for _ in 0..60 { g = mistake(g, plan(g), mut r) }
+        // One half has no muscles. The other half has, in water that resists the same in all directions.
+        if n % 2 == 0 { for k in 0..KINDS { g[k * ROW + FLEX] = 0 } }
+        let p = alone(g, if n % 2 == 0 { Law {} } else { Law { slip: 1.0 } })
+        if p.bodies[0].cells.len() > 8 { large += 1 }
+        // Folding up to where it rests may take a while.
+        if n % 2 == 0 { p.goes(1500) }
+        let c = p.bodies[0].cells[0]
+        let (sx, sy) = p.middle((c.x, c.y))
+        p.goes(500)
+        let (ex, ey) = p.middle((c.x, c.y))
+        let far = ((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)).sqrt()
+        if far > 0.3 { assert "$n: ${plan(g).len()} cells went $far" == "" }
+    }
+    assert large > 8
+}
+
 test "a cell goes to what draws it, and from what drives it away, as fast in every direction" {
     for (how, sign) in [(255u8, 1.0f32), (0u8, -1.0f32)] {
         let went = 0.0f32

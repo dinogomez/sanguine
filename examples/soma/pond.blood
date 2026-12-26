@@ -227,8 +227,10 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
     // Where each cell is from the first one, before.
     let old = [(across(b.cells[0].x, c.x, wide), across(b.cells[0].y, c.y, high)) for c in b.cells]
     let was = [(c.ux, c.uy) for c in b.cells]
-    // What turns each joint: all that pulls on the cells beyond it.
+    // What turns each joint: all that pulls on the cells beyond it. The harder those are to swing round, the less it gives way. Otherwise
+    // long bodies would shake for ever.
     let load = [(0.0f32, 0.0f32, 0.0f32) for _ in 0..n]
+    let heft = [(0.0f32, 0.0f32, 0.0f32, 0.0f32) for _ in 0..n]
     for back in 1..n {
         let i = n - back
         let ((fx, fy), (x, y), (sx, sy, st)) = (force[i], old[i], load[i])
@@ -237,7 +239,12 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
         let ((ux, uy), (lx, ly, lt)) = (old[part.up], load[part.up])
         load[part.up] = (lx + gx, ly + gy, lt + t)
         let c = b.cells[i]
-        c.bent = (0.97 * c.bent + l.soft * (t - ux * gy + uy * gx) / (r * r).max(0.1)).clamp(-1.2, 1.2)
+        let (m, mx, my, mm) = heft[i]
+        let (hm, hx, hy, hh) = (m + r, mx + r * x, my + r * y, mm + r * (x * x + y * y + r * r))
+        let (um, uhx, uhy, uhh) = heft[part.up]
+        heft[part.up] = (um + hm, uhx + hx, uhy + hy, uhh + hh)
+        let hard = hh - 2.0 * (ux * hx + uy * hy) + (ux * ux + uy * uy) * hm
+        c.bent = (0.97 * c.bent + (l.soft * (t - ux * gy + uy * gx) / hard.max(0.05)).clamp(-0.1, 0.1)).clamp(-1.2, 1.2)
         b.cells[i] = c
     }
     // Where each is after bending, if the first one stayed as it is.
@@ -260,7 +267,8 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
     let (vx, vy, w, cost) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
     // A cell on its own is round, and has no across and along.
     let slip = if n == 1 { 1.0 } else { l.slip }
-    for pass in 0..5 {
+    let done = false
+    for _ in 0..40 {
         let (co, si) = (w.cos(), w.sin())
         let (a, d, f, g, h, k) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
         let (fx, fy, ft) = (0.0f32, 0.0f32, 0.0f32)
@@ -287,11 +295,16 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
             h += ty
             k += mx * ty - my * tx + 1.3 * r * r * r
         }
-        if pass == 4 { break }
+        if fx.abs() + fy.abs() + ft.abs() < 0.0002 * a { done = true; break }
         let det = a * (f * k - h * h) - d * (d * k - h * g) + g * (d * h - f * g)
         vx += ((fx * (f * k - h * h) - d * (fy * k - h * ft) + g * (fy * h - f * ft)) / det).clamp(-1.0, 1.0)
         vy += ((a * (fy * k - h * ft) - fx * (d * k - h * g) + g * (d * ft - fy * g)) / det).clamp(-1.0, 1.0)
         w += ((a * (f * ft - fy * h) - d * (d * ft - fy * g) + fx * (d * h - f * g)) / det).clamp(-0.5, 0.5)
+    }
+    if !done {
+        // A stroke too violent for that does not happen.
+        for i in 0..n { let (c, (ux, uy)) = (b.cells[i], was[i]); c.ux = ux; c.uy = uy; b.cells[i] = c }
+        return 0.0
     }
     let (cx, cy, co, si) = (b.cells[0].x + vx, b.cells[0].y + vy, w.cos(), w.sin())
     for i in 0..n {
