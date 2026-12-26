@@ -1,0 +1,220 @@
+/// What stays true whatever evolves, and what each rule does to one or two bodies.
+namespace soma
+
+/// Genes of a chain of cells, all of one kind but the first, whose joints swing.
+fn chain(run: u8, flex: u8, lag: u8, beat: u8) -> [u8; 103] {
+    let g = first()
+    for (k, v) in [(BUDS, 1u8), (BUDS + 1, 128u8), (BUDS + 2, 100u8), (ROW + BUDS, 1u8), (ROW + BUDS + 1, 128u8), (ROW + BUDS + 2, 100u8), (ROW + RUN, run), (ROW + FLEX, flex), (ROW + LAG, lag), (BEAT, beat)] { g[k] = v }
+    g
+}
+
+/// The same number for all pulls to one look.
+fn drawn(look: u64, how: u8) -> [u8; 103] { let g = first(); g[PULL] = 128; g[PULL + look] = how; g }
+
+/// A pond without food or accidents, with one body in it that is grown and full.
+fn alone(g: [u8; 103], law: Law) -> Pond {
+    let l = law
+    l.harm = 0.0
+    l.rich = 0.1
+    let p = pond(1, 8, 8, l)
+    p.specks = []
+    p.loose = 0
+    p.bodies = []
+    p.puts(g, 20.0, 24.0)
+    p
+}
+
+/// Puts a grown and well fed body there, stretched out to the right.
+fn Pond.puts(mut p: Pond, g: [u8; 103], x: f32, y: f32) {
+    p.ids += 1
+    let b = Body { genes: g, parts: plan(g), id: p.ids }
+    for q in b.parts {
+        let from = if b.cells.len() == 0 { x } else { b.cells[q.up].x + 0.9 * (b.cells[q.up].r() + q.r) }
+        b.cells.push(Cell { x: from, y: y, mass: heavy(q.r) })
+    }
+    b.store = 100000000
+    b.budding = false
+    p.bodies.push(move b)
+}
+
+/// How far a body goes when it is alone.
+fn far(g: [u8; 103], law: Law, ticks: u64) -> f32 { let p = alone(g, law); p.goes(ticks) }
+
+/// How far the first body goes in so many ticks, without ever breeding.
+fn Pond.goes(mut p: Pond, ticks: u64) -> f32 {
+    let (x, y) = (p.bodies[0].cells[0].x, p.bodies[0].cells[0].y)
+    for _ in 0..ticks { p.sort(); p.moves(); p.tick += 1 }
+    let c = p.bodies[0].cells[0]
+    let (dx, dy) = (across(x, c.x, p.wide), across(y, c.y, p.high))
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Joints hold: every cell is where its mother's joint has it.
+fn Pond.whole(p: Pond) -> bool {
+    for b in p.bodies { for i in 1..b.cells.len() {
+        let (c, up) = (b.cells[i], b.cells[b.part(i).up])
+        let (dx, dy) = (across(up.x, c.x, p.wide), across(up.y, c.y, p.high))
+        // One that was only just begun is still inside of its mother, and the others have grown a little since they were put there.
+        if c.x == up.x && c.y == up.y { continue }
+        if ((dx * dx + dy * dy).sqrt() - 0.9 * (c.r() + up.r())).abs() > 0.2 { return false }
+        if !(c.x >= 0.0 && c.x < p.wide && c.y >= 0.0 && c.y < p.high) { return false }
+    } }
+    true
+}
+
+test "matter stays the same, joints hold, and the same seed gives the same pond" {
+    let (p, q) = (pond(5, 8, 8, Law {}), pond(5, 8, 8, Law {}))
+    let much = p.matter()
+    p.law.err = 0.8
+    q.law.err = 0.8
+    for k in 0..60 { let g = chain((k * 4).to_u8(), 200, 60, 200); p.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()); q.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()) }
+    for i in 1..p.bodies.len() { p.bodies[i].store = 9000; q.bodies[i].store = 9000 }
+    much = p.matter()
+    for _ in 0..1500 { p.step(); assert p.matter() == much; if p.tick % 100 == 0 { assert p.whole() } }
+    for _ in 0..1500 { q.step() }
+    assert p.ids > 80 && p.deaths > 10
+    assert p.line() == q.line()
+    for i in 0..p.bodies.len() { assert p.bodies[i].cells[0].x == q.bodies[i].cells[0].x }
+}
+
+test "a chain whose joints swing one after another swims, and swims well" {
+    assert far(chain(128, 230, 60, 150), Law {}, 1000) > 5.0
+    assert far(chain(128, 0, 60, 150), Law {}, 1000) < 0.01
+}
+
+test "what goes the same way back gets nowhere" {
+    // One joint only, and many that all swing together. In thick water such a stroke undoes itself.
+    let one = chain(0, 230, 60, 150)
+    one[ROW + BUDS + 2] = 0
+    assert plan(one).len() == 2
+    assert far(one, Law {}, 1000) < 0.5
+    assert far(chain(128, 230, 0, 150), Law {}, 1000) < 1.5
+}
+
+test "nobody swims if water resists the same in all directions" {
+    // Its first cell still moves a little, as the straight body bends.
+    assert far(chain(128, 230, 60, 150), Law { slip: 1.0 }, 1000) < 1.0
+}
+
+test "a cell goes to what draws it, and from what drives it away" {
+    for (how, sign) in [(255u8, 1.0f32), (0u8, -1.0f32)] {
+        let p = alone(drawn(0, how), Law { flow: 0.0 })
+        p.specks = [(23.0, 24.0)]
+        for _ in 0..100 { p.sort(); p.moves() }
+        assert sign * (p.bodies[0].cells[0].x - 20.0) > 0.1
+        assert (p.bodies[0].cells[0].y - 24.0).abs() < 0.001
+    }
+}
+
+test "one that is drawn and one that is driven away make a chase" {
+    let (cat, mouse) = (drawn(2, 255), drawn(1, 0))
+    mouse[LOOK] = 1
+    let p = alone(cat, Law {})
+    p.puts(mouse, 23.0, 24.0)
+    for _ in 0..400 { p.sort(); p.moves() }
+    let (a, b) = (p.bodies[0].cells[0].x, p.bodies[1].cells[0].x)
+    assert a > 21.0 && b > 24.0 && b > a
+}
+
+test "bodies that overlap push each other apart, and cells that are joined do not" {
+    let p = alone(drawn(0, 128), Law {})
+    p.puts(drawn(0, 128), 20.3, 24.0)
+    for _ in 0..200 { p.sort(); p.moves() }
+    let d = across(p.bodies[0].cells[0].x, p.bodies[1].cells[0].x, p.wide)
+    assert d > 1.1 && d < 1.3
+    assert far(chain(0, 0, 0, 0), Law {}, 200) < 0.001
+}
+
+test "it makes no difference where in the pond something happens" {
+    // The boxes that things are sorted into must not show, nor the edges.
+    let r = sanguine.random(3, 0, 0)
+    let first_way = 0.0f32
+    for n in 0..30 {
+        let (ox, oy) = if n == 0 { (0.0f32, 0.0f32) } else { (r.unit_f32() * 48.0, r.unit_f32() * 48.0) }
+        let g = chain(64, 200, 60, 150)
+        for k in 0..KINDS { g[k * ROW + PULL] = 220; g[k * ROW + PULL + 1] = 60 }
+        let p = alone(g, Law { flow: 0.0, hold: 0.0 })
+        for i in 0..p.bodies[0].cells.len() { p.bodies[0].cells[i].x = around(p.bodies[0].cells[i].x + ox, p.wide); p.bodies[0].cells[i].y = around(p.bodies[0].cells[i].y + oy, p.high) }
+        for (x, y) in [(23.0f32, 29.0f32), (18.0, 21.0), (25.5, 19.5), (15.2, 26.0)] { p.specks.push((around(x + ox, p.wide), around(y + oy, p.high))) }
+        let far = p.goes(100)
+        if n == 0 { first_way = far } else { assert (far - first_way).abs() < 0.02 }
+    }
+    assert first_way > 0.5
+}
+
+test "a cell grows into the body that its genes say, and has a child just like it" {
+    let g = chain(64, 100, 60, 100)
+    let p = alone(g, Law { err: 0.0 })
+    p.bodies[0].cells.truncate(1)
+    p.bodies[0].store = 20000
+    p.loose = 3000000
+    p.law.well = 0.01
+    for _ in 0..1500 { p.step() }
+    assert p.bodies[0].cells.len() >= p.bodies[0].parts.len() && p.bodies[0].parts.len() == 4
+    assert p.bodies.len() > 1
+    for b in p.bodies { assert b.genes == g }
+}
+
+test "whoever has nothing left falls apart into specks" {
+    let p = alone(chain(128, 0, 0, 0), Law {})
+    p.bodies[0].store = 0
+    let much = p.matter()
+    p.law.well = 0.0
+    p.step()
+    assert p.bodies.len() == 0 && p.specks.len() > 3 && p.matter() == much
+}
+
+test "every genome is a body with an end" {
+    let r = sanguine.random(7, 0, 0)
+    let most = 0u64
+    for _ in 0..3000 {
+        let g = [0u8; 103]
+        for k in 0..GENES { g[k] = r.below(256).to_u8() }
+        let parts = plan(g)
+        most = std.num.max(most, parts.len())
+        assert parts.len() <= MOST
+        for i in 1..parts.len() { assert parts[i].up < i; assert parts[i].kind >= parts[parts[i].up].kind }
+        // Mistakes leave it one.
+        assert plan(mistake(g, parts, mut r)).len() <= MOST
+    }
+    assert most > 30
+}
+
+test "a pair of daughters is mirrored" {
+    let g = chain(0, 0, 0, 0)
+    g[BUDS + 1] = 200
+    g[BUDS + 2] = 255
+    let p = plan(g)
+    assert p[1].up == 0 && p[2].up == 0 && p[1].way > 0.5 && p[1].way == 0.0 - p[2].way && p[1].side == 0.0 - p[2].side
+}
+
+test "a picture is the same on one thread and on many, and shows the body where it is" {
+    let p = alone(chain(64, 200, 60, 100), Law {})
+    let v = View { x: 20.0, y: 24.0, zoom: 20.0, wide: 200, high: 100 }
+    let one = provide { std.tasks.Tasks.Deterministic } { p.picture(v) }
+    let many = provide { std.tasks.PoolTasks } { p.picture(v) }
+    assert one == many && one.len() == 200 * 100 * 3
+    // On its rim, 0.6 to the left of its middle, it is far brighter than the water.
+    let (rim, water) = ((50u64 * 200 + 89) * 3, (50u64 * 200 + 20) * 3)
+    assert one[rim + 1].to_u32() > one[water + 1].to_u32() + 50
+}
+
+test "a body over the edge of the pond is drawn in one piece" {
+    let p = alone(chain(64, 0, 0, 0), Law {})
+    let v = View { x: 20.0, y: 24.0, zoom: 20.0, wide: 200, high: 100 }
+    let here = provide { std.tasks.Tasks.Deterministic } { p.picture(v) }
+    for i in 0..p.bodies[0].cells.len() { p.bodies[0].cells[i].x = around(p.bodies[0].cells[i].x + 27.0, p.wide) }
+    v.x = 47.0
+    let there = provide { std.tasks.Tasks.Deterministic } { p.picture(v) }
+    let off = 0u32
+    for i in 0..here.len() { off = std.num.max(off, (here[i].to_i32() - there[i].to_i32()).abs().to_u32()) }
+    assert off < 6
+}
+
+test "words that make no sense are refused" {
+    for w in ["", "1:2:3", "1:0:40:swim", "1:5:2:swim", "1:5:nan:swim", "1:5:40:nobody", "a:5:40:swim", "1:5:40:swim:1"] { assert shot(w) is .None }
+    assert !(shot("1:5:40:swim") is .None)
+    let l = Law {}
+    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "err=1", "springs=0", "slip=0.5", "round=50"] { assert !l.set(w) }
+    assert l.set("flow=0.5") && l.flow == 0.5
+}

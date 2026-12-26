@@ -1,0 +1,68 @@
+/// What there is to see: a line of numbers, and pictures.
+namespace soma
+
+/// For a table: the tick, bodies, specks, how many cells a grown body has (mean and most), how many of 100 bodies bend, how far a body goes in
+/// 100 ticks (mean, and the best tenth), how strongly first cells are drawn to food and to each other look, and bodies that ever lived.
+pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,food,looks,ids\n" }
+pub fn Pond.line(p: Pond) -> str {
+    let (n, parts, most, bend, went, food, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, 0.0f32, Vec<f32>.new())
+    let looks = [0u64; 6]
+    for b in p.bodies {
+        parts += b.parts.len().to_f32()
+        most = std.num.max(most, b.parts.len())
+        for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
+        went += b.went
+        far.push(b.went)
+        food += pull(b.genes, 0, 0)
+        looks[look(b.genes, 0)] += 1
+    }
+    let most_seen = 0u64
+    for k in looks { most_seen = std.num.max(most_seen, k) }
+    far.sort_by_key { v => 0 - (v * 1000.0).to_i64() }
+    let fast = if far.len() > 0 { far[far.len() / 10] } else { 0.0 }
+    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${food / n},${100.0 * most_seen.to_f32() / n},${p.ids}\n"
+}
+
+/// Sets a number of the world from `name=number`. No if there is none of that name, or if the pond could not work with it: copies that always
+/// have one more mistake are never done, and what jumps farther than the pond is wide is lost.
+pub fn Law.set(mut l: Law, word: str) -> bool {
+    let at = word.find("=") ?? 0
+    let v = std.num.parse_f32(word[std.num.min(at + 1, word.len())..]) ?? -1.0
+    let name = word[0..at]
+    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else { (0.0f32, 1.0f32) }
+    if !(v >= least && v <= most) { return false }
+    match name {
+        "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
+        "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
+        "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
+        "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
+        _ => { return false }
+    }
+    true
+}
+
+/// Is something of use? Half of all bodies, by lot, lose it: their `muscles`, what they are drawn to and driven from (`pulls`), or `nothing`, to
+/// see what chance does. Copies have no mistakes from then on. Says how many of each half there were, and are after so many ticks:
+/// first those who kept it.
+pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
+    let (r, before) = (sanguine.random(p.seed, p.tick, 2), p.bodies.len())
+    p.law.err = 0.0
+    for i in 0..before {
+        let lame = r.below(2) == 0
+        p.bodies[i].mark = lame
+        if !lame { continue }
+        let (g, c) = (p.bodies[i].genes, p.bodies[i].child)
+        for k in 0..KINDS {
+            if what == "muscles" { g[k * ROW + FLEX] = 0; c[k * ROW + FLEX] = 0 }
+            if what == "pulls" { for l in 0..LOOKS { g[k * ROW + PULL + l] = 128; c[k * ROW + PULL + l] = 128 } }
+        }
+        p.bodies[i].genes = g
+        p.bodies[i].child = c
+        p.bodies[i].parts = plan(g)
+    }
+    let out = "$what,${p.marked(false)},${p.marked(true)}"
+    for _ in 0..ticks { p.step() }
+    out.push(",${p.marked(false)},${p.marked(true)}\n")
+    out
+}
+fn Pond.marked(p: Pond, mark: bool) -> u64 { let n = 0u64; for b in p.bodies { if b.mark == mark { n += 1 } }; n }

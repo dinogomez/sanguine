@@ -1,0 +1,8 @@
+/// Bodies that grow from one cell, held together by joints and moved by what their cells are drawn to.
+Package {
+    name: "soma"
+    entry: "soma.main"
+    src: "."
+    caps: [.Stdio, .Fs, .Env, .Scheduler]
+    deps: [Dep { name: "sanguine", caps: [] }]
+}

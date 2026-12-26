@@ -1,0 +1,67 @@
+/// soma SEED TICKS [NAME=NUMBER..]: runs a pond from one cell and prints a table. NAME is one of `Law`.
+/// With `without=muscles`, `without=pulls` or `without=nothing` half of the bodies then lose that, and it tells who is left 4,000 ticks later.
+/// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO..: films it, one shot after another, two ticks to a picture. See `Shot`. The film is raw RGB
+/// pictures of 1920 by 1080, for a pipe into ffmpeg.
+///
+///     soma 3 50000
+///     soma 3 50000 without=muscles
+///     soma 3 0:600:60:first 30000:900:44:swim | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p soma.mp4
+namespace soma
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let (law, ticks, shots, without) = (Law {}, 0u64, Vec<Shot>.new(), "")
+    let good = args.len() > 1
+    for i in 1..args.len() {
+        let a = args[i]
+        if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + 2 * shots[shots.len() - 1].frames); shots.push(move s); continue }
+        if i == 1 && (a.parse_u64() ?? 0) > 0 { ticks = a.parse_u64() ?? 0; continue }
+        if a == "without=muscles" || a == "without=pulls" || a == "without=nothing" { without = a[8..].clone(); continue }
+        good = good && law.set(a)
+    }
+    if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) {
+        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|pulls|nothing], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO.. > film, WHO one of first, swim, most")
+        return 2
+    }
+    let p = pond(args[0].parse_u64() ?? 0, 40, 23, law)
+    if shots.len() > 0 { return provide { std.tasks.PoolTasks } { film(mut p, shots)? } }
+    std.sys.Stdio.write_out(std.bytes.of_str(head()))?
+    for _ in 0..ticks {
+        p.step()
+        if p.tick % std.num.max(ticks / 20, 1) == 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.line()))? }
+        if p.bodies.len() == 0 { break }
+    }
+    if without.len() > 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.halves(without, 4000)))? }
+    0
+}
+
+/// Films one shot after another. When whom it follows dies, it goes to a child, or to whoever is closest.
+fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    for s in shots {
+        while p.tick < s.at { p.step() }
+        if p.bodies.len() == 0 { return 1 }
+        let star = p.star(s.who)
+        let (v, started) = (View { zoom: s.zoom }, false)
+        for _ in 0..s.frames {
+            let (found, near, far) = (p.bodies.len(), 0u64, 1.0e9f32)
+            for i in 0..p.bodies.len() {
+                let (c, id, mother) = (p.bodies[i].cells[0], p.bodies[i].id, p.bodies[i].mother)
+                if id == star { found = i }
+                let (dx, dy) = (across(v.x, c.x, p.wide), across(v.y, c.y, p.high))
+                let d = dx * dx + dy * dy - if mother == star { 1000.0f32 } else { 0.0 }
+                if d < far { far = d; near = i }
+            }
+            if p.bodies.len() == 0 { return 1 }
+            if found == p.bodies.len() { found = near; star = p.bodies[near].id }
+            let c = p.bodies[found].cells[p.bodies[found].cells.len() / 2]
+            let ease = if started { 0.04 } else { 1.0 }
+            v.x = around(v.x + ease * across(v.x, c.x, p.wide), p.wide)
+            v.y = around(v.y + ease * across(v.y, c.y, p.high), p.high)
+            started = true
+            std.sys.Stdio.write_out(p.picture(v))?
+            p.step()
+            p.step()
+        }
+    }
+    0
+}

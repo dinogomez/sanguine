@@ -1,0 +1,182 @@
+/// Pictures of bodies as one would see them through a microscope: each has one smooth skin around all its cells, and what is inside shines
+/// through. Cells have the colour of what they look like to others, and joints that swing have red fibres.
+namespace soma
+
+/// What part of the pond a picture shows: its middle, how many pixels a unit is, and how large the picture is.
+@derive(Copy)
+pub struct View { pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 28.0, pub wide: u64 = 1920, pub high: u64 = 1080 }
+
+/// A stretch of a body from a mother to a daughter, in pixels. A single cell is a stretch of no length.
+@derive(Copy)
+priv struct Bone { ax: f32 = 0.0, ay: f32 = 0.0, bx: f32 = 0.0, by: f32 = 0.0, ra: f32 = 0.0, rb: f32 = 0.0, a: [f32; 3] = [0.0f32; 3], b: [f32; 3] = [0.0f32; 3], flex: f32 = 0.0 }
+priv struct Skin { bones: Vec<Bone>, left: f32, right: f32, top: f32, low: f32 }
+
+const TINTS: [[f32; 3]; 6] = [[1.0, 0.82, 0.45], [0.25, 0.85, 0.80], [1.0, 0.66, 0.25], [0.62, 0.48, 1.0], [0.55, 0.88, 0.32], [1.0, 0.42, 0.62]]
+
+/// The picture, three bytes to a pixel. It may be worked on by many threads, and is the same for any number of them.
+pub fn Pond.picture(p: Pond, v: View) -> Vec<u8> needs { std.tasks.Tasks } {
+    let skins: Vec<Skin> = []
+    for b in p.bodies { if p.skin(b, v) is .Some(s) { skins.push(move s) } }
+    let specks: Vec<(f32, f32)> = []
+    for (x, y) in p.specks {
+        let (sx, sy) = v.place(x, y, p)
+        if sx > -20.0 && sy > -20.0 && sx < v.wide.to_f32() + 20.0 && sy < v.high.to_f32() + 20.0 { specks.push((sx, sy)) }
+    }
+    let out = Vec.filled(v.wide * v.high * 3, 0u8)
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] => paint(mut row, y, v, skins, specks) }
+    out
+}
+
+/// Where in the picture a place of the pond is.
+fn View.place(v: View, x: f32, y: f32, p: Pond) -> (f32, f32) {
+    (0.5 * v.wide.to_f32() + v.zoom * across(v.x, x, p.wide), 0.5 * v.high.to_f32() + v.zoom * across(v.y, y, p.high))
+}
+
+fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
+    let s = Skin { bones: [], left: 1.0e9, right: -1.0e9, top: 1.0e9, low: -1.0e9 }
+    let (x0, y0) = v.place(b.cells[0].x, b.cells[0].y, p)
+    for i in 0..b.cells.len() {
+        let part = b.part(i)
+        let (c, up) = (b.cells[i], b.cells[part.up])
+        // From the first cell on, so that a body at the edge of the pond is not torn.
+        let (cx, cy) = (x0 + v.zoom * across(b.cells[0].x, c.x, p.wide), y0 + v.zoom * across(b.cells[0].y, c.y, p.high))
+        let (ux, uy) = (x0 + v.zoom * across(b.cells[0].x, up.x, p.wide), y0 + v.zoom * across(b.cells[0].y, up.y, p.high))
+        let r = c.r() * v.zoom
+        s.left = s.left.min(cx - r)
+        s.right = s.right.max(cx + r)
+        s.top = s.top.min(cy - r)
+        s.low = s.low.max(cy + r)
+        if i > 0 || b.cells.len() == 1 {
+            s.bones.push(Bone { ax: ux, ay: uy, bx: cx, by: cy, ra: up.r() * v.zoom, rb: r, a: b.tint(part.up), b: b.tint(i), flex: part.flex })
+        }
+    }
+    let more = 0.6 * v.zoom
+    if s.right + more < 0.0 || s.low + more < 0.0 || s.left - more > v.wide.to_f32() || s.top - more > v.high.to_f32() { return .None }
+    .Some(move s)
+}
+
+fn Body.tint(b: Body, i: u64) -> [f32; 3] { TINTS[if i < b.parts.len() { look(b.genes, b.parts[i].kind) } else { look(b.child, 0) }] }
+
+/// One row of the picture.
+fn paint(mut row: [u8], y: u64, v: View, skins: Vec<Skin>, specks: Vec<(f32, f32)>) {
+    let (py, z) = (y.to_f32() + 0.5, v.zoom)
+    let light = [[0.0f32; 3] for _ in 0..v.wide]
+    let down = py / v.high.to_f32()
+    for x in 0..v.wide {
+        let side = (x.to_f32() / v.wide.to_f32() - 0.5).abs()
+        let dim = 1.0 - 0.9 * side * side - 0.25 * (down - 0.4) * (down - 0.4)
+        light[x] = [0.018 * dim, 0.055 * dim * (1.2 - 0.4 * down), 0.095 * dim * (1.25 - 0.5 * down)]
+    }
+    let r = 0.2 * z
+    for (sx, sy) in specks {
+        let dy = py - sy
+        if dy.abs() > 2.2 * r { continue }
+        for x in (sx - 2.2 * r).max(0.0).to_u64()..std.num.min((sx + 2.2 * r).max(0.0).to_u64() + 1, v.wide) {
+            let dx = x.to_f32() + 0.5 - sx
+            let d = (dx * dx + dy * dy).sqrt() / r
+            let (glow, core) = ((1.0 - d / 2.2).max(0.0), ((1.0 - d) * r * 0.5).clamp(0.0, 1.0))
+            for k in 0u64..3 { light[x][k] += TINTS[0][k] * (0.10 * glow * glow + 0.42 * core) }
+        }
+    }
+    for s in skins {
+        let more = 0.6 * z
+        if py < s.top - more || py > s.low + more { continue }
+        for x in (s.left - more).max(0.0).to_u64()..std.num.min((s.right + more).max(0.0).to_u64() + 1, v.wide) {
+            light[x] = s.over(light[x], x.to_f32() + 0.5, py, z)
+        }
+    }
+    for x in 0..v.wide { for k in 0u64..3 { row[3 * x + k] = (light[x][k].clamp(0.0, 1.0).sqrt() * 255.0).to_u8() } }
+}
+
+/// What one sees where a body lies over `under`.
+@inline(never)
+fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
+    // Every stretch counts the more the closer it is, so that skins and colours flow into each other.
+    let (sum, thick, nx, ny, fibre, core) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let rgb = [0.0f32; 3]
+    let sharp = 7.0 / z
+    for b in s.bones {
+        let (dx, dy, lx, ly) = (x - b.ax, y - b.ay, b.bx - b.ax, b.by - b.ay)
+        let long = lx * lx + ly * ly
+        let t = if long > 0.01 { ((dx * lx + dy * ly) / long).clamp(0.0, 1.0) } else { 0.0 }
+        let (qx, qy, r) = (dx - t * lx, dy - t * ly, b.ra + t * (b.rb - b.ra))
+        let far = (qx * qx + qy * qy).sqrt()
+        let d = far - r
+        if d > 0.8 * z { continue }
+        let w = (0.0 - sharp * d).min(40.0).exp()
+        sum += w
+        thick += w * r
+        nx += w * qx / r
+        ny += w * qy / r
+        for k in 0u64..3 { rgb[k] += w * (b.a[k] + t * (b.b[k] - b.a[k])) }
+        // Fibres run along the joint, in the middle of the body, and are strongest halfway.
+        if b.flex > 0.03 {
+            let over = far / (0.62 * r).max(0.5)
+            let bands = 0.65 + 0.35 * (t * long.sqrt() / z * 26.0).sin()
+            fibre += w * (1.0 - over * over).max(0.0) * bands * (0.35 + b.flex) * (4.0 * t * (1.0 - t)).max(0.0)
+        }
+        // The nucleus of the daughter, and that of the first cell.
+        let (ex, ey) = (x - b.bx, y - b.by)
+        core = core.max(((0.36 * b.rb - (ex * ex + ey * ey).sqrt()) * 0.35 + 0.5).clamp(0.0, 1.0))
+        core = core.max(((0.36 * b.ra - (dx * dx + dy * dy).sqrt()) * 0.35 + 0.5).clamp(0.0, 1.0))
+    }
+    if sum <= 0.0 { return under }
+    let d = 0.0 - sum.ln() / sharp
+    for k in 0u64..3 { rgb[k] /= sum }
+    let out = under
+    if d > 0.5 {
+        let glow = (1.0 - d / (0.55 * z)).max(0.0)
+        for k in 0u64..3 { out[k] += 0.05 * glow * glow * rgb[k] }
+        return out
+    }
+    // How deep below the skin, from 0 to 1, and how much light falls on it from the upper left.
+    let deep = (0.0 - d / (thick / sum)).clamp(0.0, 1.0)
+    let lit = 0.5 - 0.5 * (0.6 * nx + 0.8 * ny) / sum
+    let (rim, edge) = ((1.0 - deep) * (1.0 - deep), (1.0 - (d / z / 0.09 + 0.9).abs()).max(0.0))
+    let f = (fibre / sum).min(1.0)
+    let cover = (0.5 - d).clamp(0.0, 1.0)
+    let red = [0.95f32, 0.16, 0.13]
+    for k in 0u64..3 {
+        let flesh = rgb[k] * (0.13 + 0.30 * rim + 0.34 * lit * lit) + 0.02
+        let with = flesh * (1.0 - 0.75 * f) + red[k] * 0.62 * f
+        let seen = with * (1.0 - 0.45 * core) + 0.25 * core * (0.4 + 0.6 * rgb[k]) + edge * (0.25 + 0.45 * rgb[k])
+        let shine = 0.22 * ((lit - 0.80) * 6.0).clamp(0.0, 1.0) * rim
+        out[k] = under[k] * (1.0 - 0.93 * cover) + cover * (seen + shine)
+    }
+    out
+}
+
+/// One shot of a film: from which tick on, how many pictures, how many pixels to a unit, and whom it follows: `first` is the oldest body,
+/// `swim` the one that went farthest lately, and `most` one of the commonest build.
+pub struct Shot { pub at: u64 = 0, pub frames: u64 = 0, pub zoom: f32 = 0.0, pub who: str = "" }
+
+/// Reads `AT:FRAMES:ZOOM:WHO`.
+pub fn shot(word: str) -> Option<Shot> {
+    let p = [w.clone() for w in word.split(":")]
+    if p.len() != 4 { return .None }
+    let (at, frames): (Option<u64>, Option<u64>) = (try p[0].parse_u64(), try p[1].parse_u64())
+    let .Some(from) = at else { return .None }
+    let s = Shot { at: from, frames: frames ?? 0, zoom: std.num.parse_f32(p[2]) ?? 0.0, who: p[3].clone() }
+    if s.frames == 0 || s.frames > 100000 || !(s.zoom >= 4.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most") { return .None }
+    .Some(move s)
+}
+
+/// What a body is built like: the kinds of its cells and whom they grow on.
+fn Body.build(b: Body) -> str {
+    let s = ""
+    for q in b.parts { s.push("${q.kind}.${q.up} ") }
+    s
+}
+
+/// Whom the camera follows.
+pub fn Pond.star(p: Pond, who: str) -> u64 {
+    let (best, much) = (0u64, -1.0f32)
+    let builds = [b.build() for b in p.bodies]
+    for i in 0..p.bodies.len() {
+        let b = p.bodies[i]
+        if b.cells.len() < b.parts.len() { continue }
+        let v = if who == "first" { 0.0f32 - b.born.to_f32() } else if who == "swim" { if b.parts.len() > 2 { b.went } else { -1.0 } } else { let n = 0.0f32; if b.parts.len() > 2 { for k in builds { if k == builds[i] { n += 1.0 } } }; n }
+        if v > much || i == 0 { much = v; best = i }
+    }
+    p.bodies[best].id
+}
