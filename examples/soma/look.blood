@@ -47,7 +47,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     if !(v >= least && v <= most) { return false }
     match name {
         "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
-        "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
+        "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "beat" => { l.beat = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
         "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
         "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         _ => { return false }
@@ -55,15 +55,18 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     true
 }
 
-/// What can be taken away, to see if it is of use. With `nothing` one sees what chance does.
-pub const WITHOUT: [str; 5] = ["muscles", "leaves", "mouths", "pulls", "nothing"]
+/// What can be taken away, to see if it is of use: an organ, all that draws or drives (`pulls`), or only that it notices strangers with
+/// mouths, strangers without, or kin. With `nothing` one sees what chance does.
+pub const WITHOUT: [str; 9] = ["muscles", "leaves", "mouths", "senses", "pulls", "killers", "harmless", "kin", "nothing"]
 
-/// Is something of use? Of all bodies that have it, half, drawn by lot, lose it: `muscles`, `leaves`, `mouths`, or what they are drawn to and
-/// driven from (`pulls`). If it had too little room in its cells, what it keeps gets the room of what it lost. Copies have no mistakes from then on. Says how many of each half there were, first those who kept it, and how
-/// many there are after so many ticks.
-pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
-    let r = sanguine.random(p.seed, p.tick, 2)
+/// Is something of use? Of all bodies that have it, half, drawn by lot, lose it, and so do their children. Copies have no mistakes from
+/// then on. If a body had too little room in its cells, what it keeps gets the room of what it lost. Says how many of each half there
+/// were, first those who kept it, and how many there are after so many ticks. Of those who do not notice others, only the ones without
+/// a mouth take part, and for `harmless` only the ones with one.
+pub fn Pond.halves(mut p: Pond, what: str, ticks: u64, lot: u64) -> (u64, u64, u64, u64) {
+    let r = sanguine.random(p.seed, p.tick, 2 + lot)
     p.law.err = 0.0
+    p.unseen = if what == "killers" { KILLERS } else if what == "harmless" { HARMLESS } else if what == "kin" { KIN } else { 0 }
     for i in 0..p.bodies.len() {
         let g = p.bodies[i].genes
         for q in p.bodies[i].parts {
@@ -71,19 +74,74 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
             if what == "muscles" { g[row + FLEX] = 0 }
             if what == "leaves" { g[row + LEAF] = 0 }
             if what == "mouths" { g[row + BITE] = 0 }
-            if what == "pulls" { for l in 0..LOOKS { g[row + PULL + l] = 128 } }
+            if what == "senses" { g[row + SENSE] = 0 }
+            if what == "pulls" { for l in 0..PULLS { g[row + PULL + l] = 128 } }
         }
         let has = what == "nothing" || g != p.bodies[i].genes
         // The first cell has no joint, whatever its genes say.
         if what == "muscles" { let bends = false; for q in p.bodies[i].parts { if q.flex > 0.0 { bends = true } }; has = bends }
+        if p.unseen != 0 { has = (p.bodies[i].teeth() >= 0.2) == (what == "harmless") }
         let lame = has && r.below(2) == 0
         p.bodies[i].mark = if lame { 2 } else if has { 1 } else { 0 }
         if lame { p.bodies[i].becomes(g) }
         p.bodies[i].child = p.bodies[i].genes
     }
-    let out = "$what,${p.marked(1)},${p.marked(2)}"
+    let (a, b) = (p.marked(1), p.marked(2))
     for _ in 0..ticks { p.step() }
-    out.push(",${p.marked(1)},${p.marked(2)}\n")
-    out
+    (a, b, p.marked(1), p.marked(2))
 }
 fn Pond.marked(p: Pond, mark: u8) -> u64 { let n = 0u64; for b in p.bodies { if b.mark == mark { n += 1 } }; n }
+
+/// The same with eight lots, each in its own copy of the pond. For each: how many times better those did who kept it. Then in how many
+/// lots they did better, and the middle of all.
+pub fn Pond.lots(p: Pond, what: str, ticks: u64) -> str {
+    let (all, wins, out) = (Vec<f32>.new(), 0u64, "$what")
+    for lot in 0u64..8 {
+        let q = p.clone()
+        let (a, b, c, d) = q.halves(what, ticks, lot)
+        let much = ((c.to_f32() + 0.5) / (a.to_f32() + 0.5)) / ((d.to_f32() + 0.5) / (b.to_f32() + 0.5))
+        if much > 1.0 { wins += 1 }
+        all.push(much)
+        out.push(",$a>$c $b>$d")
+    }
+    all.sort_by_key { v => (v * 1000.0).to_i64() }
+    out.push(",wins $wins of 8,times ${(all[3] * all[4]).sqrt()}\n")
+    out
+}
+
+/// Does noticing others change where bodies go? In copies of the pond everybody fails to notice killers, harmless strangers or kin for 100
+/// ticks. For each body that had one of them 3 to 15 away, this compares how much farther that one is then than if it is noticed, as a
+/// share of the way it went. Above 0 noticing brings them closer, below it keeps them apart. A line for bodies without mouths, and one for those with.
+pub fn Pond.heeds(p: Pond) -> [[(f32, f32); 3]; 2] {
+    let sums = [[(0.0f32, 0.0f32); 3]; 2]
+    let plain = p.clone()
+    for _ in 0..100 { plain.step() }
+    for class in 1u64..4 {
+        let q = p.clone()
+        q.unseen = class
+        q.everyone = true
+        for _ in 0..100 { q.step() }
+        for b in p.bodies {
+            let (near, other) = (15.0f32, 0u64)
+            for o in p.bodies {
+                if o.id == b.id || p.law.sort_of(b.scent, Told { scent: o.scent, bite: o.teeth() }) != class { continue }
+                let d = p.gap(b, o)
+                if d < near { near = d; other = o.id }
+            }
+            if other == 0 || near < 3.0 { continue }
+            if plain.pair(b.id, other) is .Some((d, x, y)) { if q.pair(b.id, other) is .Some((e, _, _)) {
+                let (dx, dy) = (across(b.cells[0].x, x, p.wide), across(b.cells[0].y, y, p.high))
+                let k = if b.teeth() >= 0.2 { 1u64 } else { 0u64 }
+                let (much, way) = sums[k][class - 1]
+                sums[k][class - 1] = (much + e - d, way + (dx * dx + dy * dy).sqrt())
+            } }
+        }
+    }
+    sums
+}
+fn Pond.gap(p: Pond, a: Body, b: Body) -> f32 { let (dx, dy) = (across(a.cells[0].x, b.cells[0].x, p.wide), across(a.cells[0].y, b.cells[0].y, p.high)); (dx * dx + dy * dy).sqrt() }
+/// How far two bodies are from each other, and where the first is, if both live.
+fn Pond.pair(p: Pond, a: u64, b: u64) -> Option<(f32, f32, f32)> {
+    for x in p.bodies { if x.id == a { for y in p.bodies { if y.id == b { return .Some((p.gap(x, y), x.cells[0].x, x.cells[0].y)) } } } }
+    .None
+}
