@@ -1,83 +1,83 @@
 # Soma
 
-A small pond for a close look. It begins with one cell in dark water. Cells can stay joined, joints can swing, and a cell can be partly
-leaf, partly mouth and partly nose or eye. Nobody is labelled a plant or an animal: what a body lives on is counted from what it ate. The name is Greek for
-body. Moving, food and senses are in. Weapons and shells are not.
+A pond seen from above. It begins with one cell at a warm vent in dark water, and nothing in it is labelled a plant, a grazer or a hunter: what a body
+lives on is counted from what it ate. The name is Greek for body.
 
 ```bash
 blood build --release examples/soma -o out/soma
-out/soma 408 200000                                     # pond 408: a table
-out/soma 408 200000 without=leaves without=nothing      # and then half of the bodies that have leaves lose them
-out/soma 408 160000:300:30:leaf 199000:240:12:most | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
+out/soma 601 100000                                     # pond 601: a table, 6 minutes on 4 cores
+out/soma 601 100000 without=limbs without=nothing       # and then half of the bodies that have limbs lose them
+out/soma 601 1000:240:4:all:100 25000:240:16:bite:2 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
 ```
 
-The rules stand at the top of [`pond.blood`](pond.blood), and what is inherited in [`genes.blood`](genes.blood).
+The ten rules stand at the top of [`pond.blood`](pond.blood), and what is inherited in [`genes.blood`](genes.blood).
 
-## What evolves, and what is given
+## What is given, and what evolves
 
-Given:
+Given is the first cell, what each part of a cell can do, and what water, warmth and light do.
 
-- What a joint, a leaf, a mouth, a gut and each sense organ can do, and what the water does. The first cell has a beat and a delay from cell
-  to cell, but no joint, leaf, mouth or organ. A first cell that can bend is a tail.
-- **Four senses.** A nose tells what flesh is made of, an eye how a cell looks, an ear who moves fast, an echo organ how large somebody is, but it
-  can be heard itself. What a body does about it, whether it turns to it or away, is inherited and begins at nothing.
-- **Any form.** A cell can bud one daughter, a pair or a fan of up to eight, in any direction. No form is favoured.
-- **The stalk of a leaf is too tough to bite**, so a grazed plant grows again. Without this, grazers ate every plant and starved.
-- **Nobody can be good at everything.** Muscle, leaf, mouth and sense organ share the room in a cell, half a leaf is worth less than half, and a gut
-  that is good at plants is bad at meat.
-- **One half of the pond stays dark, and there is no light at all for the first 40,000 ticks.** When light was there from the start, plants
-  filled the pond before anybody could swim.
-- **Living flesh smells of what it is made of**, so whoever is drawn to the remains of plants is drawn to plants too.
-- **Close kin do not bite each other.** They know each other by a scent that is handed down. Without this the first mouth eats its own children.
+- **One base cell.** Every cell is the same cell, with a size and a share of five tools: maker, mouth, muscle, foot and sense organ. They compete for its room.
+- **The first cell** is mostly maker, tuned to warmth and a little to light, with some foot. It has no mouth, no muscle and no sense organ, and there is nothing to eat.
+- **Warmth is limited, light comes and goes.** Makers at a vent share what it gives. One half of the pond is bright by day.
+- **A plain cell is blind.** It notices nothing, not even what it touches. A nose smells a few cells away, day and night. An eye sees twice as far, but only what
+  stands in light. What a body does about it is inherited. A body that notices nothing creeps about by chance.
+- **A hungry body loses its grip**, and the current takes it elsewhere. Without this all life clung to one vent, and died with it.
+- **Remains rot.** Without this two thirds of all matter ended up lying about.
+- **Close kin do not bite each other.** Otherwise the first mouth eats its own children.
 
-Evolved: how many cells a body has and how they are arranged, how large they are, which joints bend, which cells are leaf or mouth, what
-the gut is good at, and what draws each cell, which organs it has, and what it turns to or away from.
+Evolved: how many cells a body has, how they are arranged, how large they are and what each is for, light eating, biting, tails, limbs, organs, what draws a body
+and what it flees, how much it saves, and how it wanders.
 
 ## How it is tested
 
-This was settled before ponds 401 to 408 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8. Three earlier runs were stopped
-to change the rules: 101 to 104, where small biters drove out everybody else, 201 to 205, where plants drove out the biters, and 301 to 304,
-because the genes still favoured straight bodies.
+The marks were written down and pushed before ponds 601 to 608 were run, once each, for 100,000 ticks (commit `80813f4`, `PROOF.md`). All tuning was done on other ponds.
 
-- **An organ pays** in a pond if those who keep it do better than those who lost it in at least 7 of 8 lots, and 1.25 times better in the middle one,
-  with at least 20 bodies on each side. By chance alone about 1 in 30 would pass.
-- **Bodies flee, or herd,** if noticing others changes how far apart they are. In copies of the pond nobody notices strangers with mouths (or strangers
-  without, or kin) for 100 ticks. For bodies whose closest such neighbour was 3 to 15 away it counts as fleeing if noticing killers takes them apart by at
-  least 0.10 of the way they went, and by 0.05 more than noticing the harmless. It counts as herding if noticing kin brings them closer by as much.
-  Both the bodies compared must have gone 500 in all. Bodies with and without mouths are counted apart. This says nothing about tight clumps,
-  and what chance alone would give is not known, so one or two ponds would prove little.
+| | Mark | Came out |
+|---|---|---|
+| Life lasts | 7 of 8 ponds | **8** |
+| 20 or more makers and 20 or more biters at once, at half of the looks in the second half | 6 of 8 | **7** |
+| 20 or more bodies live on light at some time | 6 of 8 | **8** |
+| A grown body has 4 cells or more on average, at the end | 6 of 8 | **8** |
 
-## What came of it
+And what is of use at the end? Half of those who have something lose it, drawn by lot, in eight copies of the pond, and 4,000 ticks later the two halves are counted. It
+passes in a pond if those who kept it do better in 7 of 8 lots, and 1.25 times better in the middle one.
 
-`Lives on` is how many of 100 bodies got more than half of their food from light / crumbs / remains and flesh of plants / of animals. `Bitten` is how
-much of all that those alive at the end had eaten was bitten off. `Limbs` is how many have three ends or more. In the last columns: in how
-many of 8 lots those who kept the organ did better, and how many times better in the middle one. Bold passes. A dash: fewer than 20 on a side.
-`Nothing` shows what chance does.
+| Pond | First light eaters | First biters | Live on warmth / light / bites | Cells | Most biters | Makers with a mouth | Limbs | Mouths of makers | Nothing |
+|---|---|---|---|---|---|---|---|---|---|
+| 601 | 10,000 | 10,000 | 2 / 93 / 1 % | 8.4 | 247 | 94 % | **8, 11.5** | 0, 0.5 | 1, 1.0 |
+| 602 | 25,000 | 10,000 | 19 / 78 / 1 % | 7.8 | 100 | 99 % | **8, 12.8** | 0, 0.6 | 4, 1.0 |
+| 603 | 20,000 | 10,000 | 32 / 56 / 5 % | 8.9 | 154 | 82 % | **8, 4.2** | 0, 0.7 | 6, 1.1 |
+| 604 | 25,000 | 55,000 | 8 / 88 / 2 % | 8.1 | 77 | 79 % | **8, 1.7** | **8, 1.5** | 2, 1.0 |
+| 605 | 25,000 | 30,000 | 20 / 72 / 4 % | 6.0 | 201 | 41 % | **8, 2.9** | 0, 0.5 | 2, 0.9 |
+| 606 | 60,000 | 75,000 | 22 / 69 / 2 % | 9.7 | 49 | 11 % | **8, 8.5** | 1, 0.7 | 5, 1.0 |
+| 607 | 30,000 | 35,000 | 1 / 94 / 2 % | 22.4 | 56 | 100 % | **8, 4.7** | 0, 0.9 | 7, 1.1 |
+| 608 | 10,000 | 10,000 | 25 / 68 / 3 % | 13.7 | 177 | 17 % | **8, 7.6** | 5, 1.1 | 2, 0.9 |
 
-| Pond | Bend | Cells | Lives on | Bitten | Killed | Limbs | Leaves | Mouths | Senses | Nothing |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 401 | died out | | | | | | | | | |
-| 402 | 14 % | 3.4 | 73 / 24 / 0 / 0 | 0 % | 1321 | 12 % | **8, 13.9** | - | 3, 0.7 | 5, 1.1 |
-| 403 | 89 % | 10.3 | 0 / 81 / 0 / 19 | 15 % | 4783 | 11 % | - | 6, 6.9 | **8, 42.5** | 4, 1.2 |
-| 404 | 3 % | 3.2 | 34 / 56 / 1 / 1 | 0 % | 704 | 5 % | **8, 6.3** | 3, 0.9 | 1, 0.5 | 3, 0.4 |
-| 405 | 41 % | 3.3 | 49 / 43 / 2 / 1 | 0 % | 1047 | 6 % | **8, 4.0** | 0, 0.4 | - | 1, 0.9 |
-| 406 | 2 % | 5.7 | 66 / 29 / 1 / 2 | 0 % | 1088 | 13 % | **8, 51.5** | 1, 0.9 | - | 4, 1.0 |
-| 407 | 81 % | 9.4 | 0 / 95 / 0 / 4 | 2 % | 2897 | 10 % | - | 1, 0.5 | **8, 7.9** | 6, 1.6 |
-| 408 | 89 % | 7.9 | 73 / 20 / 0 / 1 | 0 % | 994 | 80 % | **8, 17.4** | - | - | 4, 1.0 |
+`First` is the first look, one every 5,000 ticks, with 20 or more of them. Shares, cells and mouths are averages of the last five looks. In the last three columns: in how many of 8 lots
+those who kept it did better, and how many times better in the middle one.
 
-- **Senses pay in both ponds of swimmers.** Those who lost them all but vanished. They are noses, many small ones along the body. Eyes,
-  ears and echo organs came up now and then and never spread.
-- **Eating others still pays in none of these eight.** Pond 403 came close: 19 of 100 live on flesh, and 15 parts of 100 of all food was bitten
-  off, five times more than ever before. In ponds 301 and 304, of the run that was stopped, mouths did pass.
-- **No fleeing and no herding** in any pond. There is a sign of chasing instead: in pond 403 noticing strangers with mouths brought bodies with mouths
-  closer, by 0.15 of the way they went, against 0.02 for harmless strangers. In ponds of plants noticing others keeps bodies apart, kin or not.
-- **A pond is either swimmers or plants.** 403 and 407 have no plants at all, in the others hardly anybody hunts, so hunter and prey seldom meet.
-- **Limbs came in pond 408**, where 80 of 100 bodies are stars and flowers. They are plants that drift. When half of them, drawn by lot, grew
-  one daughter in place of each fan, those who kept their limbs did better in 6 of 8 lots, 1.3 times: a hint, not proof. Swimmers stayed worms.
-  Of hand-made bodies the best with four limbs swims nearly as fast as a worm of 8 cells, but needs 17, and worms drove it out of every pond they shared.
+- **From one cell to many, every time.** Rings and stars of makers win everywhere, and whoever is made to grow a chain instead does much worse. That test does not tell
+  the form from the size: a body without its ring is smaller too.
+- **Grazers come by themselves**, and stay. They are mostly single cells with a mouth and a foot, which eat their way into a mat of plants from its rim. They come in booms:
+  most are there soon after they first appear, later 1 to 5 of 100 bodies.
+- **Plants with mouths are a riddle.** In 604 and 607 hardly any maker had a mouth until biters came, and nearly all had one soon after. In pond 505 such plants killed most of 60
+  grazers put among them within 100 ticks, and without their mouths the same 60 became 1,141. That looks like defence. But in 606 the mouths came first, at the end plants that
+  lose theirs do better in six of eight ponds, and where all plants lost them grazers were more only in one of four copies (602, 603). So why these mouths spread is not known.
+- **Hunters stay rare**: never more than a few of 100 live on flesh that is not maker.
+- **Senses do not pay yet.** Only in 608 did noses spread, to 27 of 100 bodies, and there whoever lost them did just as well (1 of 8 lots, 0.9 times). Grazers here are slow and sit
+  in their food, so there is little to look for.
+- **No fleeing and no herding.** Almost nobody has an organ to do it with.
+
+## What was tried and dropped
+
+- **A tough stalk that no mouth could bite.** It was meant to save plants from grazers, and starved the grazers instead. In ponds 504 and 505 makers and
+  biters were there together at 1 of the last 10 looks with it, and at 9 and 10 without.
+- **A pond a quarter as large.** Grazers strip the plants around them and starve. In a small pond that happens everywhere at once.
+- **Crumbs that well up from the ground.** With them hardly anybody needed to bite.
+- **Hearing, echo, oxygen, spikes, shells.** The first two never spread, and the others wait until hunters last.
 
 ## What went wrong on the way
 
-Evolution found the mistakes in the physics before anybody else did. In the first version bodies swam that could not have: a stroke
-and the same stroke back did not undo each other. Bodies could also pull themselves along by their own cells. A test now makes
-random bodies by mistakes alone, and nobody without muscles, or in water that resists the same in all directions, may go anywhere.
+Evolution finds mistakes in the physics before anybody else does. In the first version bodies swam that could not have: a stroke and the same stroke back did not undo each
+other. Bodies could also pull themselves along by their own cells. A test now makes random bodies by mistakes alone, and nobody without muscles, or in water that resists the
+same in all directions, may go anywhere. Another found that a body with only an eye saw what it touched, even in the dark.
