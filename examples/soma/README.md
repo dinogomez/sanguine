@@ -29,6 +29,15 @@ Given:
 Evolved: how many cells a body has and how they are arranged, how large they are, which joints bend, which cells are leaf or mouth, what
 the gut is good at, and what draws each cell.
 
+## How it is tested
+
+This was settled before ponds 101 to 112 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8.
+
+- **An organ pays** in a pond if those who keep it do better than those who lost it in at least 7 of 8 lots, and 1.25 times better in the middle one.
+- **Bodies flee, or keep together,** if noticing others changes where they go. In copies of the pond nobody notices strangers with mouths (or strangers
+  without, or kin) for 100 ticks. It counts as fleeing if bodies stay farther from killers because they notice them, by at least 0.10 of the way they
+  went, and at least 0.05 more than from the harmless. It counts as herding if they stay closer to kin by as much. The bodies must have gone 500 in all.
+
 ## What came of it
 
 200,000 ticks each. The numbers of the world were settled while looking at ponds 1 to 7. Ponds 8 to 12 were run once, afterwards.
