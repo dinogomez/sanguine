@@ -2,25 +2,36 @@
 namespace soma
 
 /// For a table: the tick, bodies, specks, how many cells a grown body has (mean and most), how many of 100 bodies bend, how far a body goes in
-/// 100 ticks (mean, and the best tenth), how strongly first cells are drawn to food and to each other look, and bodies that ever lived.
-pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,food,looks,ids\n" }
+/// 100 ticks (mean, and the best tenth), how many of 100 look the same as most, bodies that ever lived, how many of 100 got more than half of
+/// what they ever ate from light, crumbs, plants and meat, how many from nothing that much, how many of 100 parts of all matter are
+/// dissolved, and how many bodies were killed. The youngest, who have not eaten, are left out of the five.
+pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,looks,ids,light,crumbs,plants,meat,mixed,loose,killed\n" }
 pub fn Pond.line(p: Pond) -> str {
-    let (n, parts, most, bend, went, food, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, 0.0f32, Vec<f32>.new())
-    let looks = [0u64; 6]
+    let (n, parts, most, bend, went, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, Vec<f32>.new())
+    let (looks, lives) = ([0u64; 8], [0.0f32; 5])
     for b in p.bodies {
         parts += b.parts.len().to_f32()
         most = std.num.max(most, b.parts.len())
         for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
         went += b.went
         far.push(b.went)
-        food += pull(b.genes, 0, 0)
+        if b.life() is .Some(k) { lives[k] += 1.0 }
         looks[look(b.genes, 0)] += 1
     }
     let most_seen = 0u64
     for k in looks { most_seen = std.num.max(most_seen, k) }
     far.sort_by_key { v => 0 - (v * 1000.0).to_i64() }
     let fast = if far.len() > 0 { far[far.len() / 10] } else { 0.0 }
-    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${food / n},${100.0 * most_seen.to_f32() / n},${p.ids}\n"
+    let ate = (lives[0] + lives[1] + lives[2] + lives[3] + lives[4]).max(1.0) / 100.0
+    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${100.0 * most_seen.to_f32() / n},${p.ids},${lives[0] / ate},${lives[1] / ate},${lives[2] / ate},${lives[3] / ate},${lives[4] / ate},${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed}\n"
+}
+
+/// What it has lived on: 0 is light, 1 crumbs, 2 plants, 3 meat, and 4 is none of them for more than half.
+pub fn Body.life(b: Body) -> Option<u64> {
+    let all = b.fed[0] + b.fed[1] + b.fed[2] + b.fed[3]
+    if all == 0 { return .None }
+    for k in 0u64..4 { if 2 * b.fed[k] > all { return .Some(k) } }
+    .Some(4)
 }
 
 /// Sets a number of the world from `name=number`. No if there is none of that name, or if the pond could not work with it: copies that always
@@ -30,41 +41,45 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     if at == word.len() { return false }
     let v = std.num.parse_f32(word[at + 1..]) ?? -1.0
     let name = word[0..at]
-    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else { (0.0f32, 1.0f32) }
+    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" || name == "skill" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else if name == "dawn" || name == "kin" { (0.0f32, 1000.0f32) } else { (0.0f32, 1.0f32) }
     if !(v >= least && v <= most) { return false }
     match name {
         "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
         "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
         "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
-        "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
+        "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         _ => { return false }
     }
     true
 }
 
-/// Is something of use? Half of all bodies, by lot, lose it: their `muscles`, what they are drawn to and driven from (`pulls`), or `nothing`, to
-/// see what chance does. Copies have no mistakes from then on. Says how many of each half there were, and are after so many ticks:
-/// first those who kept it.
+/// What can be taken away, to see if it is of use. With `nothing` one sees what chance does.
+pub const WITHOUT: [str; 5] = ["muscles", "leaves", "mouths", "pulls", "nothing"]
+
+/// Is something of use? Of all bodies that have it, half, drawn by lot, lose it: `muscles`, `leaves`, `mouths`, or what they are drawn to and
+/// driven from (`pulls`). Copies have no mistakes from then on. Says how many of each half there were, first those who kept it, and how
+/// many there are after so many ticks.
 pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
-    let (r, before) = (sanguine.random(p.seed, p.tick, 2), p.bodies.len())
+    let r = sanguine.random(p.seed, p.tick, 2)
     p.law.err = 0.0
-    for i in 0..before {
-        let lame = r.below(2) == 0
-        p.bodies[i].mark = lame
-        p.bodies[i].child = p.bodies[i].genes
-        if !lame { continue }
-        let (g, c) = (p.bodies[i].genes, p.bodies[i].child)
-        for k in 0..KINDS {
-            if what == "muscles" { g[k * ROW + FLEX] = 0; c[k * ROW + FLEX] = 0 }
-            if what == "pulls" { for l in 0..LOOKS { g[k * ROW + PULL + l] = 128; c[k * ROW + PULL + l] = 128 } }
+    for i in 0..p.bodies.len() {
+        let g = p.bodies[i].genes
+        for q in p.bodies[i].parts {
+            let row = q.kind * ROW
+            if what == "muscles" { g[row + FLEX] = 0 }
+            if what == "leaves" { g[row + LEAF] = 0 }
+            if what == "mouths" { g[row + BITE] = 0 }
+            if what == "pulls" { for l in 0..LOOKS { g[row + PULL + l] = 128 } }
         }
-        p.bodies[i].genes = g
-        p.bodies[i].child = c
-        p.bodies[i].parts = plan(g)
+        let has = what == "nothing" || g != p.bodies[i].genes
+        let lame = has && r.below(2) == 0
+        p.bodies[i].mark = if lame { 2 } else if has { 1 } else { 0 }
+        if lame { p.bodies[i].genes = g; p.bodies[i].parts = plan(g) }
+        p.bodies[i].child = p.bodies[i].genes
     }
-    let out = "$what,${p.marked(false)},${p.marked(true)}"
+    let out = "$what,${p.marked(1)},${p.marked(2)}"
     for _ in 0..ticks { p.step() }
-    out.push(",${p.marked(false)},${p.marked(true)}\n")
+    out.push(",${p.marked(1)},${p.marked(2)}\n")
     out
 }
-fn Pond.marked(p: Pond, mark: bool) -> u64 { let n = 0u64; for b in p.bodies { if b.mark == mark { n += 1 } }; n }
+fn Pond.marked(p: Pond, mark: u8) -> u64 { let n = 0u64; for b in p.bodies { if b.mark == mark { n += 1 } }; n }

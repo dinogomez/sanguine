@@ -2,17 +2,17 @@
 namespace soma
 
 /// Genes of a chain of cells, all of one kind but the first, whose joints swing.
-fn chain(run: u8, flex: u8, lag: u8, beat: u8) -> [u8; 103] {
+fn chain(run: u8, flex: u8, lag: u8, beat: u8) -> [u8; 128] {
     let g = first()
     for (k, v) in [(BUDS, 1u8), (BUDS + 1, 128u8), (BUDS + 2, 100u8), (ROW + BUDS, 1u8), (ROW + BUDS + 1, 128u8), (ROW + BUDS + 2, 100u8), (ROW + RUN, run), (ROW + FLEX, flex), (ROW + LAG, lag), (BEAT, beat)] { g[k] = v }
     g
 }
 
-/// The same number for all pulls to one look.
-fn drawn(look: u64, how: u8) -> [u8; 103] { let g = first(); g[PULL] = 128; g[PULL + look] = how; g }
+/// One that is drawn to one look, and to nothing else.
+fn drawn(look: u64, how: u8) -> [u8; 128] { let g = first(); g[PULL] = 128; g[PULL + 1] = 128; g[PULL + look] = how; g }
 
 /// A pond without food or accidents, with one body in it that is grown and full.
-fn alone(g: [u8; 103], law: Law) -> Pond {
+fn alone(g: [u8; 128], law: Law) -> Pond {
     let l = law
     l.harm = 0.0
     l.rich = 0.1
@@ -25,9 +25,9 @@ fn alone(g: [u8; 103], law: Law) -> Pond {
 }
 
 /// Puts a grown and well fed body there, stretched out to the right.
-fn Pond.puts(mut p: Pond, g: [u8; 103], x: f32, y: f32) {
+fn Pond.puts(mut p: Pond, g: [u8; 128], x: f32, y: f32) {
     p.ids += 1
-    let b = Body { genes: g, parts: plan(g), id: p.ids }
+    let b = body(g, p.ids, 0)
     for q in b.parts {
         let from = if b.cells.len() == 0 { x } else { b.cells[q.up].x + 0.9 * (b.cells[q.up].r() + q.r) }
         b.cells.push(Cell { x: from, y: y, mass: heavy(q.r) })
@@ -38,7 +38,7 @@ fn Pond.puts(mut p: Pond, g: [u8; 103], x: f32, y: f32) {
 }
 
 /// How far a body goes when it is alone.
-fn far(g: [u8; 103], law: Law, ticks: u64) -> f32 { let p = alone(g, law); p.goes(ticks) }
+fn far(g: [u8; 128], law: Law, ticks: u64) -> f32 { let p = alone(g, law); p.goes(ticks) }
 
 /// How far the first body goes in so many ticks, without ever breeding.
 fn Pond.goes(mut p: Pond, ticks: u64) -> f32 {
@@ -67,12 +67,19 @@ test "matter stays the same, joints hold, and the same seed gives the same pond"
     let much = p.matter()
     p.law.err = 0.8
     q.law.err = 0.8
-    for k in 0..60 { let g = chain((k * 4).to_u8(), 200, 60, 200); p.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()); q.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()) }
+    // Some have leaves and some mouths, it is light, and nobody is spared.
+    p.law.kin = 0.0
+    q.law.kin = 0.0
+    p.tick = 100000
+    q.tick = 100000
+    for k in 0..60 { let g = chain((k * 4).to_u8(), 200, 60, 200); if k % 2 == 0 { g[LEAF] = 200 } else { g[BITE] = 200; g[GUT] = (k * 4).to_u8() }; p.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()); q.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()) }
     for i in 1..p.bodies.len() { p.bodies[i].store = 9000; q.bodies[i].store = 9000 }
     much = p.matter()
     for _ in 0..1500 { p.step(); assert p.matter() == much; if p.tick % 100 == 0 { assert p.whole() } }
     for _ in 0..1500 { q.step() }
-    assert p.ids > 80 && p.deaths > 10
+    let fed = [0i64; 4]
+    for b in p.bodies { for k in 0u64..4 { fed[k] += b.fed[k] } }
+    assert p.ids > 80 && p.deaths > 10 && fed[0] > 0 && fed[1] > 0 && fed[2] > 0 && fed[3] > 0
     assert p.line() == q.line()
     for i in 0..p.bodies.len() { assert p.bodies[i].cells[0].x == q.bodies[i].cells[0].x }
 }
@@ -130,7 +137,7 @@ test "a cell goes to what draws it, and from what drives it away, as fast in eve
         let went = 0.0f32
         for (x, y) in [(23.0f32, 24.0f32), (20.0, 27.0)] {
             let p = alone(drawn(0, how), Law { flow: 0.0 })
-            p.specks = [(x, y)]
+            p.specks = [Speck { x: x, y: y }]
             for _ in 0..100 { p.sort(); p.moves() }
             let (dx, dy) = (p.bodies[0].cells[0].x - 20.0, p.bodies[0].cells[0].y - 24.0)
             assert sign * (dx + dy) > 0.1 && dx.abs().min(dy.abs()) < 0.001
@@ -143,14 +150,13 @@ test "a cell goes to what draws it, and from what drives it away, as fast in eve
 test "a cell between two specks goes to the closer one, and does not rest between them" {
     let p = alone(drawn(0, 255), Law { flow: 0.0 })
     p.bodies[0].store = 0
-    p.specks = [(17.0, 24.0), (22.5, 24.0)]
+    p.specks = [Speck { x: 17.0, y: 24.0 }, Speck { x: 22.5, y: 24.0 }]
     for _ in 0..300 { p.sort(); p.moves(); p.bodies[0].store = 0 }
-    let (x, _) = p.specks[0]
-    assert p.specks.len() == 1 && x == 17.0
+    assert p.specks.len() == 1 && p.specks[0].x == 17.0
 }
 
 test "one that is drawn and one that is driven away make a chase" {
-    let (cat, mouse) = (drawn(2, 255), drawn(1, 0))
+    let (cat, mouse) = (drawn(4, 255), drawn(3, 0))
     mouse[LOOK] = 1
     let p = alone(cat, Law {})
     p.puts(mouse, 23.0, 24.0)
@@ -163,7 +169,7 @@ test "a body cannot pull itself along, but it can fold" {
     // The first cell of three wants away from the last one, or to her, and she does not care.
     for how in [0u8, 255u8] {
         let g = chain(32, 0, 0, 0)
-        for (k, v) in [(PULL, 128u8), (PULL + 2, how), (LOOK, 0u8), (ROW + BUDS, 2u8), (ROW + BUDS + 1, 180u8), (2 * ROW + LOOK, 1u8)] { g[k] = v }
+        for (k, v) in [(PULL, 128u8), (PULL + 4, how), (LOOK, 0u8), (ROW + BUDS, 2u8), (ROW + BUDS + 1, 180u8), (2 * ROW + LOOK, 1u8)] { g[k] = v }
         assert plan(g).len() == 3
         assert far(g, Law { flow: 0.0 }, 2000) < 1.0
         let p = alone(g, Law { flow: 0.0 })
@@ -173,8 +179,8 @@ test "a body cannot pull itself along, but it can fold" {
 }
 
 test "what is drawn to each other comes close, and does not press" {
-    let p = alone(drawn(1, 255), Law {})
-    p.puts(drawn(1, 255), 23.0, 24.0)
+    let p = alone(drawn(3, 255), Law {})
+    p.puts(drawn(3, 255), 23.0, 24.0)
     for _ in 0..1000 { p.sort(); p.moves() }
     let d = across(p.bodies[0].cells[0].x, p.bodies[1].cells[0].x, p.wide)
     assert d < 1.5 && d >= 2.0 * p.bodies[0].cells[0].r()
@@ -196,10 +202,10 @@ test "it makes no difference where in the pond something happens" {
     for n in 0..30 {
         let (ox, oy) = if n == 0 { (0.0f32, 0.0f32) } else { (r.unit_f32() * 48.0, r.unit_f32() * 48.0) }
         let g = chain(64, 200, 60, 150)
-        for k in 0..KINDS { g[k * ROW + PULL] = 220; g[k * ROW + PULL + 1] = 60 }
+        for k in 0..KINDS { g[k * ROW + PULL] = 220; g[k * ROW + PULL + 3] = 60 }
         let p = alone(g, Law { flow: 0.0, hold: 0.0 })
         for i in 0..p.bodies[0].cells.len() { p.bodies[0].cells[i].x = around(p.bodies[0].cells[i].x + ox, p.wide); p.bodies[0].cells[i].y = around(p.bodies[0].cells[i].y + oy, p.high) }
-        for (x, y) in [(23.0f32, 29.0f32), (18.0, 21.0), (25.5, 19.5), (15.2, 26.0)] { p.specks.push((around(x + ox, p.wide), around(y + oy, p.high))) }
+        for (x, y) in [(23.0f32, 29.0f32), (18.0, 21.0), (25.5, 19.5), (15.2, 26.0)] { p.specks.push(Speck { x: around(x + ox, p.wide), y: around(y + oy, p.high) }) }
         let far = p.goes(100)
         if n == 0 { first_way = far } else { assert (far - first_way).abs() < 0.02 }
     }
@@ -230,7 +236,7 @@ test "the smallest cell can eat" {
     g[SIZE] = 0
     let p = alone(g, Law { flow: 0.0 })
     p.bodies[0].store = 10
-    p.specks = [(20.0, 24.3)]
+    p.specks = [Speck { x: 20.0, y: 24.3 }]
     p.sort()
     p.moves()
     assert p.specks.len() == 0
@@ -245,11 +251,118 @@ test "whoever has nothing left falls apart into specks" {
     assert p.bodies.len() == 0 && p.specks.len() > 3 && p.matter() == much
 }
 
+test "a leaf lives on what is dissolved, in the light, once the water is clear" {
+    // At y = 0 it is brightest, and darkest in the middle of the pond.
+    for (y, tick, loose, eats) in [(1.0f32, 200000u64, 1.0f32, true), (24.0, 200000, 1.0, false), (1.0, 1000, 1.0, false), (1.0, 200000, 0.0, false)] {
+        let g = drawn(0, 128)
+        g[LEAF] = 255
+        let p = alone(g, Law { flow: 0.0 })
+        p.tick = tick
+        p.loose = (p.all.to_f32() * loose).to_i64()
+        p.bodies[0].cells[0].y = y
+        p.bodies[0].store = 100
+        let much = p.matter()
+        p.sort()
+        p.moves()
+        assert (p.bodies[0].fed[0] > 5) == eats && p.matter() == much
+        assert (p.bodies[0].store > 100) == eats
+    }
+}
+
+/// One with a mouth that touches another, who has a leaf or not, and differs in so many genes. How much each lost or got in a tick.
+fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
+    let (g, prey) = (drawn(0, 128), drawn(0, 128))
+    g[BITE] = bite
+    g[GUT] = gut
+    prey[GUT] = gut
+    prey[LEAF] = leaf
+    // Genes of a kind that neither has.
+    for k in differ(g, prey)..apart { prey[5 * ROW + k] = 77 }
+    let p = alone(g, Law { flow: 0.0 })
+    p.puts(prey, 21.2, 24.0)
+    p.bodies[0].store = 100
+    let (much, before) = (p.matter(), p.bodies[1].cells[0].mass)
+    p.sort()
+    p.moves()
+    assert p.matter() == much
+    (before - p.bodies[1].cells[0].mass, p.bodies[0].fed[2], p.bodies[0].fed[3])
+}
+
+test "a mouth bites others but not close kin, and the gut decides what it is worth" {
+    let (lost, plant, meat) = bites(255, 0, 255, 20)
+    assert lost > 300 && meat == 0 && (plant - lost * 9 / 10).abs() < 3
+    let (lost, plant, meat) = bites(255, 0, 0, 20)
+    assert lost > 300 && plant == 0 && meat == 0
+    let (lost, plant, meat) = bites(255, 255, 0, 20)
+    assert plant == 0 && (meat - lost * 9 / 10).abs() < 3
+    let (lost, plant, _) = bites(255, 128, 255, 20)
+    assert plant > lost * 4 / 10 && plant < lost / 2
+    for (bite, apart) in [(255u8, 11u64), (0, 20)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
+    let (lost, _, _) = bites(255, 0, 0, 12)
+    assert lost > 300
+}
+
+test "a bitten body heals, and one that is nearly gone dies" {
+    for (left, lives) in [(0.5f32, true), (0.1, false)] {
+        let p = alone(drawn(0, 128), Law { flow: 0.0 })
+        p.step()
+        let full = p.bodies[0].cells[0].mass
+        p.bodies[0].cells[0].mass = (full.to_f32() * left).to_i64()
+        p.bodies[0].store = 30000
+        for _ in 0..200 { p.step() }
+        assert (p.killed == 0) == lives
+        if lives { assert p.bodies[0].cells[0].mass == full }
+    }
+}
+
+test "one that is drawn to dead plants goes to living ones too, and one that wants dead animals to other flesh" {
+    for (wants, leaf, comes) in [(1u64, 255u8, true), (1, 0, false), (2, 0, true), (2, 255, false)] {
+        let prey = drawn(0, 128)
+        prey[LEAF] = leaf
+        let p = alone(drawn(wants, 255), Law { flow: 0.0 })
+        p.puts(prey, 23.0, 24.0)
+        let went = p.goes(300)
+        assert (went > 0.3) == comes
+    }
+}
+
+test "leaf, mouth and muscle share a cell" {
+    let r = sanguine.random(3, 0, 0)
+    for _ in 0..500 {
+        let g = [0u8; 128]
+        for k in 0..GENES { g[k] = r.below(256).to_u8() }
+        for q in plan(g) { assert q.flex / 0.8 + q.leaf + q.bite < 1.0001 }
+    }
+    let g = drawn(0, 128)
+    g[LEAF] = 100
+    assert plan(g)[0].leaf == 100.0f32 / 255.0
+    g[BITE] = 255
+    assert plan(g)[0].leaf < 0.3 && plan(g)[0].bite > 0.7
+}
+
+test "what it lives on is what gave it more than half" {
+    let b = body(first(), 1, 0)
+    assert b.life() is .None
+    for k in 0u64..4 { b.fed = [10i64; 4]; b.fed[k] = 31; assert (b.life() ?? 9) == k; b.fed[k] = 30; assert (b.life() ?? 9) == 4 }
+}
+
+test "whoever loses an organ is marked, and so are its children" {
+    let p = alone(chain(64, 200, 60, 170), Law {})
+    for k in 0..30 { let g = first(); if k % 2 == 0 { g[LEAF] = 200 }; p.puts(g, k.to_f32(), 5.0) }
+    let q = p.clone()
+    let line = p.halves("leaves", 0)
+    let (kept, lost) = (p.marked(1), p.marked(2))
+    assert kept + lost == 15 && kept > 2 && lost > 2 && p.marked(0) == 16 && line == "leaves,$kept,$lost,$kept,$lost\n"
+    for b in p.bodies { let leafy = b.parts[0].leaf > 0.0; assert leafy == (b.mark == 1) && b.child == b.genes }
+    q.halves("nothing", 0)
+    assert q.marked(1) + q.marked(2) == 31
+}
+
 test "every genome is a body with an end" {
     let r = sanguine.random(7, 0, 0)
     let most = 0u64
     for _ in 0..3000 {
-        let g = [0u8; 103]
+        let g = [0u8; 128]
         for k in 0..GENES { g[k] = r.below(256).to_u8() }
         let parts = plan(g)
         most = std.num.max(most, parts.len())

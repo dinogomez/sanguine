@@ -1,5 +1,6 @@
 /// Pictures of bodies as one would see them through a microscope: each has one smooth skin around all its cells, and what is inside shines
-/// through. Cells have the colour of what they look like to others, and joints that swing have red fibres.
+/// through. The rim has the colour of what a cell looks like to others. Leaves are green inside and full of grains, joints that swing have
+/// red fibres, and a mouth is a gap with teeth. The brighter half of the pond is lit.
 namespace soma
 
 /// What part of the pond a picture shows: its middle, how many pixels a unit is, and how large the picture is.
@@ -8,22 +9,26 @@ pub struct View { pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 28.0, pub 
 
 /// A stretch of a body from a mother to a daughter, in pixels. A single cell is a stretch of no length.
 @derive(Copy)
-priv struct Bone { ax: f32 = 0.0, ay: f32 = 0.0, bx: f32 = 0.0, by: f32 = 0.0, ra: f32 = 0.0, rb: f32 = 0.0, a: [f32; 3] = [0.0f32; 3], b: [f32; 3] = [0.0f32; 3], flex: f32 = 0.0 }
-priv struct Skin { bones: Vec<Bone>, left: f32, right: f32, top: f32, low: f32 }
+priv struct Bone { ax: f32 = 0.0, ay: f32 = 0.0, bx: f32 = 0.0, by: f32 = 0.0, ra: f32 = 0.0, rb: f32 = 0.0, a: [f32; 3] = [0.0f32; 3], b: [f32; 3] = [0.0f32; 3], flex: f32 = 0.0, la: f32 = 0.0, lb: f32 = 0.0 }
+/// A mouth: where its cell is, which way it opens, the radius of the cell, and how much of the cell it is.
+@derive(Copy)
+priv struct Jaw { x: f32 = 0.0, y: f32 = 0.0, ux: f32 = 0.0, uy: f32 = 0.0, r: f32 = 0.0, bite: f32 = 0.0 }
+priv struct Skin { bones: Vec<Bone>, jaws: Vec<Jaw>, left: f32, right: f32, top: f32, low: f32 }
 
-const TINTS: [[f32; 3]; 6] = [[1.0, 0.82, 0.45], [0.25, 0.85, 0.80], [1.0, 0.66, 0.25], [0.62, 0.48, 1.0], [0.55, 0.88, 0.32], [1.0, 0.42, 0.62]]
+const TINTS: [[f32; 3]; 8] = [[1.0, 0.82, 0.45], [0.35, 0.80, 0.25], [1.0, 0.30, 0.25], [0.25, 0.85, 0.80], [1.0, 0.66, 0.25], [0.62, 0.48, 1.0], [0.92, 0.92, 0.85], [1.0, 0.42, 0.62]]
+const GREEN: [f32; 3] = [0.30, 0.78, 0.16]
 
 /// The picture, three bytes to a pixel. It may be worked on by many threads, and is the same for any number of them.
 pub fn Pond.picture(p: Pond, v: View) -> Vec<u8> needs { std.tasks.Tasks } {
     let skins: Vec<Skin> = []
     for b in p.bodies { if p.skin(b, v) is .Some(s) { skins.push(move s) } }
-    let specks: Vec<(f32, f32)> = []
-    for (x, y) in p.specks {
-        let (sx, sy) = v.place(x, y, p)
-        if sx > -20.0 && sy > -20.0 && sx < v.wide.to_f32() + 20.0 && sy < v.high.to_f32() + 20.0 { specks.push((sx, sy)) }
+    let specks: Vec<Speck> = []
+    for q in p.specks {
+        let (sx, sy) = v.place(q.x, q.y, p)
+        if sx > -20.0 && sy > -20.0 && sx < v.wide.to_f32() + 20.0 && sy < v.high.to_f32() + 20.0 { specks.push(Speck { x: sx, y: sy, kind: q.kind }) }
     }
     let out = Vec.filled(v.wide * v.high * 3, 0u8)
-    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] => paint(mut row, y, v, skins, specks) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] => paint(mut row, y, v, p.light(v.y + (y.to_f32() - 0.5 * v.high.to_f32()) / v.zoom), skins, specks) }
     out
 }
 
@@ -33,7 +38,7 @@ fn View.place(v: View, x: f32, y: f32, p: Pond) -> (f32, f32) {
 }
 
 fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
-    let s = Skin { bones: [], left: 1.0e9, right: -1.0e9, top: 1.0e9, low: -1.0e9 }
+    let s = Skin { bones: [], jaws: [], left: 1.0e9, right: -1.0e9, top: 1.0e9, low: -1.0e9 }
     let (x0, y0) = v.place(b.cells[0].x, b.cells[0].y, p)
     for i in 0..b.cells.len() {
         let part = b.part(i)
@@ -47,7 +52,22 @@ fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
         s.top = s.top.min(cy - r)
         s.low = s.low.max(cy + r)
         if i > 0 || b.cells.len() == 1 {
-            s.bones.push(Bone { ax: ux, ay: uy, bx: cx, by: cy, ra: up.r() * v.zoom, rb: r, a: b.tint(part.up), b: b.tint(i), flex: part.flex })
+            s.bones.push(Bone { ax: ux, ay: uy, bx: cx, by: cy, ra: up.r() * v.zoom, rb: r, a: b.tint(part.up), b: b.tint(i), flex: part.flex, la: b.part(part.up).leaf, lb: part.leaf })
+        }
+        if part.bite > 0.1 {
+            // The first cell opens away from its daughters, the last ones away from their mothers, and those between to both sides.
+            let (dx, dy) = if i > 0 { (c.ux, c.uy) } else if b.cells.len() == 1 { (b.hx, b.hy) } else { (0.0 - b.cells[1].ux, 0.0 - b.cells[1].uy) }
+            let between = false
+            if i > 0 { for k in i + 1..b.cells.len() { if b.part(k).up == i { between = true } } }
+            let jaw = Jaw { x: cx, y: cy, ux: dx, uy: dy, r: r, bite: part.bite }
+            if between {
+                jaw.ux = dy
+                jaw.uy = 0.0 - dx
+                s.jaws.push(jaw)
+                jaw.ux = 0.0 - dy
+                jaw.uy = dx
+            }
+            s.jaws.push(jaw)
         }
     }
     let more = 0.6 * v.zoom
@@ -58,24 +78,24 @@ fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
 fn Body.tint(b: Body, i: u64) -> [f32; 3] { TINTS[if i < b.parts.len() { look(b.genes, b.parts[i].kind) } else { look(b.child, 0) }] }
 
 /// One row of the picture.
-fn paint(mut row: [u8], y: u64, v: View, skins: Vec<Skin>, specks: Vec<(f32, f32)>) {
+fn paint(mut row: [u8], y: u64, v: View, sun: f32, skins: Vec<Skin>, specks: Vec<Speck>) {
     let (py, z) = (y.to_f32() + 0.5, v.zoom)
     let light = [[0.0f32; 3] for _ in 0..v.wide]
     let down = py / v.high.to_f32()
     for x in 0..v.wide {
         let side = (x.to_f32() / v.wide.to_f32() - 0.5).abs()
         let dim = 1.0 - 0.9 * side * side - 0.25 * (down - 0.4) * (down - 0.4)
-        light[x] = [0.018 * dim, 0.055 * dim * (1.2 - 0.4 * down), 0.095 * dim * (1.25 - 0.5 * down)]
+        light[x] = [dim * (0.008 + 0.030 * sun), dim * (0.024 + 0.075 * sun), dim * (0.055 + 0.065 * sun)]
     }
     let r = 0.2 * z
-    for (sx, sy) in specks {
+    for Speck { x: sx, y: sy, kind } in specks {
         let dy = py - sy
         if dy.abs() > 2.2 * r { continue }
         for x in (sx - 2.2 * r).max(0.0).to_u64()..std.num.min((sx + 2.2 * r).max(0.0).to_u64() + 1, v.wide) {
             let dx = x.to_f32() + 0.5 - sx
             let d = (dx * dx + dy * dy).sqrt() / r
             let (glow, core) = ((1.0 - d / 2.2).max(0.0), ((1.0 - d) * r * 0.5).clamp(0.0, 1.0))
-            for k in 0u64..3 { light[x][k] += TINTS[0][k] * (0.10 * glow * glow + 0.42 * core) }
+            for k in 0u64..3 { light[x][k] += TINTS[kind][k] * (0.10 * glow * glow + 0.42 * core) }
         }
     }
     for s in skins {
@@ -92,6 +112,7 @@ fn paint(mut row: [u8], y: u64, v: View, skins: Vec<Skin>, specks: Vec<(f32, f32
 @inline(never)
 fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
     // Every stretch counts the more the closer it is, so that skins and colours flow into each other.
+    let (leafy, grain) = (0.0f32, 0.0f32)
     let (sum, thick, nx, ny, fibre, core) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
     let rgb = [0.0f32; 3]
     let sharp = 7.0 / z
@@ -101,7 +122,8 @@ fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
         let t = if long > 0.01 { ((dx * lx + dy * ly) / long).clamp(0.0, 1.0) } else { 0.0 }
         let (qx, qy, r) = (dx - t * lx, dy - t * ly, b.ra + t * (b.rb - b.ra))
         let far = (qx * qx + qy * qy).sqrt()
-        let d = far - r
+        // A small daughter may lie within her mother, whose round end counts as well.
+        let d = (far - r).min((dx * dx + dy * dy).sqrt() - b.ra)
         if d > 0.8 * z { continue }
         let w = (0.0 - sharp * d).min(40.0).exp()
         sum += w
@@ -109,6 +131,14 @@ fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
         nx += w * qx / r
         ny += w * qy / r
         for k in 0u64..3 { rgb[k] += w * (b.a[k] + t * (b.b[k] - b.a[k])) }
+        let leaf = b.la + t * (b.lb - b.la)
+        if leaf > 0.05 {
+            leafy += w * leaf
+            // Along the stretch and across, so that the grains stay where they are in the body.
+            let one = long.sqrt().max(1.0)
+            let (u, side) = (if long > 0.01 { (dx * lx + dy * ly) / one } else { dx }, if long > 0.01 { (dx * ly - dy * lx) / one } else { dy })
+            grain += w * leaf * (((u / z * 19.0).sin() * (side / z * 19.0 + (u / z * 6.0).sin()).sin()).abs() * 2.2 - 0.9).clamp(0.0, 1.0)
+        }
         // Fibres run along the joint, in the middle of the body, and are strongest halfway.
         if b.flex > 0.03 {
             let over = far / (0.62 * r).max(0.5)
@@ -136,14 +166,36 @@ fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
     let f = (fibre / sum).min(1.0)
     let cover = (0.5 - d).clamp(0.0, 1.0)
     let red = [0.95f32, 0.16, 0.13]
+    let (green, dots) = ((1.3 * leafy / sum).min(0.9), grain / sum)
+    let (gap, tooth) = s.mouth(x, y)
     for k in 0u64..3 {
-        let flesh = rgb[k] * (0.13 + 0.30 * rim + 0.34 * lit * lit) + 0.02
+        let inner = rgb[k] + green * (GREEN[k] * (1.0 + 0.5 * dots) - rgb[k])
+        let flesh = inner * (0.13 + 0.30 * rim + 0.34 * lit * lit) + 0.02
         let with = flesh * (1.0 - 0.75 * f) + red[k] * 0.62 * f
-        let seen = with * (1.0 - 0.45 * core) + 0.25 * core * (0.4 + 0.6 * rgb[k]) + edge * (0.25 + 0.45 * rgb[k])
+        let seen = with * (1.0 - 0.45 * core) + 0.25 * core * (0.4 + 0.6 * inner) + edge * (0.25 + 0.45 * rgb[k])
         let shine = 0.22 * ((lit - 0.80) * 6.0).clamp(0.0, 1.0) * rim
-        out[k] = under[k] * (1.0 - 0.93 * cover) + cover * (seen + shine)
+        let body = (seen + shine) * (1.0 - gap) + gap * [0.10f32, 0.01, 0.02][k]
+        out[k] = under[k] * (1.0 - 0.93 * cover) + cover * (body + tooth * (0.85 - body))
     }
     out
+}
+
+/// How much of what is seen there is the gap of a mouth, and how much is teeth.
+fn Skin.mouth(s: Skin, x: f32, y: f32) -> (f32, f32) {
+    let (gap, tooth) = (0.0f32, 0.0f32)
+    for j in s.jaws {
+        // From the middle of the cell outwards, and to the side, in radii.
+        let (dx, dy) = ((x - j.x) / j.r, (y - j.y) / j.r)
+        let (out, side) = (dx * j.ux + dy * j.uy, (dx * j.uy - dy * j.ux).abs())
+        if out < 0.1 || out > 1.4 { continue }
+        let open = (out - 0.1) * (0.35 + 0.65 * j.bite)
+        let soft = 0.15 * j.r
+        gap = gap.max(((open - side) * j.r / soft.max(1.0)).clamp(0.0, 1.0))
+        // Three teeth on each side point into the gap.
+        let saw = ((out * 4.0 - (out * 4.0).floor()) - 0.5).abs() * 2.0
+        if out > 0.3 { tooth = tooth.max(((0.26 * (1.0 - saw) - (side - open).abs()) * j.r / soft.max(1.0)).clamp(0.0, 1.0)) }
+    }
+    (gap, tooth)
 }
 
 /// One shot of a film: from which tick on, how many pictures, how many pixels to a unit, and whom it follows: `first` is the oldest body,

@@ -11,8 +11,19 @@
 ///     pull itself along.
 ///  6. Cells that overlap push each other apart.
 ///  7. A grown body buds a cell with a copy of its genes, sometimes with mistakes, and lets go of it. That is a new body.
-///  8. Whoever has nothing left dies, and some die by accident. The dead fall apart into whole specks, and
-///     what is left over dissolves.
+///  8. Whoever has nothing left dies, and so does who has lost four fifths of its flesh. Some die by accident. The dead fall apart into whole specks,
+///     and what is left over dissolves.
+///  9. A leaf takes up what is dissolved, faster where there is light and the more there is. One half of the pond is bright and the
+///     other is dark.
+/// 10. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of their genes differ. Otherwise the first
+///     that bites would eat its own children. A bitten body can heal, until four fifths of it are gone.
+/// 11. A gut digests best what it is made for: plants, meat, or crumbs, which are halfway. The rest dissolves. A body is as much of a
+///     plant as it is leaf, and so are its remains.
+/// 12. Leaf, mouth and muscle share the room in a cell, and one that does two things does both worse. The first two cost something all the
+///     time, and a muscle when it moves.
+/// 13. Living flesh smells of what it is made of: leaves like dead plants, and the rest like dead animals.
+///
+/// Nobody is called a plant, a plant eater or a meat eater. That is what comes out, see `Pond.line`.
 namespace soma
 
 /// A cell of radius 1 has that much matter.
@@ -39,8 +50,14 @@ pub struct Law {
     pub draw: f32 = 0.02, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
     /// How much a body puts into growing in a tick, how much it can hold for each unit of itself, and how much a daughter gets of that.
     pub grow: f32 = 0.03, pub hold: f32 = 2.0, pub gift: f32 = 0.35,
+    /// How much of its own weight a leaf takes up in a tick in full light if everything is dissolved, how much a mouth of radius 1
+    /// bites off, and how much more a cell costs that is all leaf or all mouth.
+    pub sun: f32 = 0.006, pub bite: f32 = 0.25, pub tool: f32 = 0.2,
+    /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, in how many genes one must
+    /// differ to be no close kin, and how much worse it is to do two things than one: at 1 not at all.
+    pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub kin: f32 = 12.0, pub skill: f32 = 1.5,
     /// How many of 1 copies have a mistake, and how many bodies die by accident in a tick.
-    pub err: f32 = 0.5, pub harm: f32 = 0.0001,
+    pub err: f32 = 0.5, pub harm: f32 = 0.0002,
 }
 
 @derive(Copy)
@@ -53,25 +70,35 @@ pub struct Cell {
 /// `cells` are those that have grown so far, in the order of `parts`. While a daughter grows on it she is the last one.
 @derive(std.Default)
 pub struct Body {
-    pub genes: [u8; 103] = [0u8; 103], pub parts: Vec<Part> = [], pub cells: Vec<Cell> = [],
+    pub genes: [u8; 128] = [0u8; 128], pub parts: Vec<Part> = [], pub cells: Vec<Cell> = [],
     /// What the daughter will have, once she grows.
-    pub child: [u8; 103] = [0u8; 103], pub budding: bool = false,
+    pub child: [u8; 128] = [0u8; 128], pub budding: bool = false,
     /// Food that is not used yet, which way the first cell faces, how far the swing is, and when and from whom it was born.
     pub store: i64 = 0, pub hx: f32 = 1.0, pub hy: f32 = 0.0, pub swing: f32 = 0.0, pub born: u64 = 0, pub id: u64 = 0, pub mother: u64 = 0,
     /// Handed down, and does nothing. It tells two halves apart, see `Pond.halves`.
-    pub mark: bool = false,
+    pub mark: u8 = 0,
+    /// The most flesh that it had, how much of it is leaf, and how much it got in its life from light, crumbs, plants and meat.
+    pub whole: i64 = 0, pub green: f32 = 0.0, pub fed: [i64; 4] = [0i64; 4],
     /// Where it was a while ago, and how far it went from there in 100 ticks.
     pub ox: f32 = 0.0, pub oy: f32 = 0.0, pub went: f32 = 0.0,
 }
 
 /// Anything that is somewhere: a cell of body `who`, or speck number `who`.
 @derive(Copy)
-priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0 }
+priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0, leaf: f32 = 0.0 }
+
+/// Something to eat that lies about: 0 is a crumb, 1 is from a plant and 2 from an animal.
+@derive(Copy)
+pub struct Speck { pub x: f32 = 0.0, pub y: f32 = 0.0, pub kind: u64 = 0 }
+
+/// Body `who` bites cell `cell` of body `prey`.
+@derive(Copy)
+priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0 }
 
 pub struct Pond {
     pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {}, pub wide: f32 = 0.0, pub high: f32 = 0.0,
-    pub bodies: Vec<Body> = [], pub specks: Vec<(f32, f32)> = [], pub loose: i64 = 0, pub springs: Vec<(f32, f32)> = [], pub ids: u64 = 0,
-    pub deaths: u64 = 0,
+    pub bodies: Vec<Body> = [], pub specks: Vec<Speck> = [], pub loose: i64 = 0, pub all: i64 = 1, pub springs: Vec<(f32, f32)> = [], pub ids: u64 = 0,
+    pub deaths: u64 = 0, pub killed: u64 = 0,
     /// Worked out anew in every tick: everything in order of boxes that are `SIGHT` wide, and where each box begins.
     priv spots: Vec<Spot> = [], priv bins: Vec<u32> = [],
 }
@@ -82,14 +109,23 @@ pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
     let r = sanguine.random(seed, 0, 1)
     p.springs = [(r.unit_f32() * p.wide, r.unit_f32() * p.high) for _ in 0..law.springs.to_u64()]
     let (x, y) = p.springs[0]
-    let b = Body { genes: first(), parts: plan(first()), id: 1, store: 8000 }
+    let b = body(first(), 1, 8000)
     b.cells.push(Cell { x: x, y: y, mass: heavy(0.2) })
-    p.loose = (law.rich * p.wide * p.high * UNIT).to_i64() - b.matter()
+    p.all = (law.rich * p.wide * p.high * UNIT).to_i64()
+    p.loose = p.all - b.matter()
     p.bodies.push(move b)
     p.law.dry = 0.0
     for _ in 0..1500 { p.wells(0.001, mut r) }
     p.law.dry = law.dry
     p
+}
+
+/// A new body without any cells yet.
+pub fn body(g: [u8; 128], id: u64, store: i64) -> Body {
+    let parts = plan(g)
+    let (leaf, all) = (0.0f32, 0.0f32)
+    for q in parts { leaf += q.leaf * q.r * q.r; all += q.r * q.r }
+    Body { genes: g, parts: parts, id: id, store: store, green: leaf / all }
 }
 
 @inline
@@ -131,9 +167,9 @@ fn Pond.sort(mut p: Pond) {
     let all: Vec<Spot> = []
     for b in 0..p.bodies.len() { for i in 0..p.bodies[b].cells.len() {
         let (c, young) = (p.bodies[b].cells[i], i >= p.bodies[b].parts.len())
-        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32() })
+        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32(), leaf: if young { 0.0 } else { p.bodies[b].parts[i].leaf } })
     } }
-    for i in 0..p.specks.len() { let (x, y) = p.specks[i]; all.push(Spot { x: x, y: y, who: i.to_u32() }) }
+    for i in 0..p.specks.len() { let s = p.specks[i]; all.push(Spot { x: s.x, y: s.y, look: s.kind, who: i.to_u32() }) }
     let n = (p.wide / SIGHT).to_u64() * (p.high / SIGHT).to_u64()
     p.bins = [0u32 for _ in 0..n + 2]
     for s in all { p.bins[p.bin(s.x, s.y) + 2] += 1 }
@@ -147,27 +183,56 @@ fn Pond.bin(p: Pond, x: f32, y: f32) -> u64 { let w = (p.wide / SIGHT).to_u64();
 
 /// Everybody feels what is around, bends, moves and eats what it touches.
 fn Pond.moves(mut p: Pond) {
-    let taken = [false for _ in 0..p.specks.len()]
+    let (taken, bites) = ([false for _ in 0..p.specks.len()], Vec<Bite>.new())
     let bodies = std.mem.take(mut p.bodies)
     for b in 0..bodies.len() {
         let body = std.mem.take(mut bodies[b])
-        p.loose += p.feels(mut body, b.to_u32(), mut taken)
+        p.loose += p.feels(mut body, b.to_u32(), mut taken, mut bites)
         bodies[b] = move body
     }
     p.bodies = move bodies
-    let left: Vec<(f32, f32)> = []
+    for b in bites { p.bitten(b) }
+    let left: Vec<Speck> = []
     for i in 0..taken.len() { if !taken[i] { left.push(p.specks[i]) } }
     p.specks = move left
 }
 
-/// What draws and pushes each cell of a body. It eats specks that it touches, while there is room. Says how much it used up.
-fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
-    let (l, n, cost) = (p.law, b.cells.len(), 0.0f32)
+/// Food that it digests goes into its store, and it remembers where it came from. Says what is left over.
+fn Body.eats(mut b: Body, much: i64, food: f32, keep: f32, from: u64) -> i64 {
+    let good = (much.to_f32() * digest(b.genes, food) * keep).to_i64()
+    b.store += good
+    b.fed[from] += good
+    much - good
+}
+
+/// Flesh goes from one to the other. A little is left of the cell, and it can grow again.
+fn Pond.bitten(mut p: Pond, b: Bite) {
+    let (prey, i) = (b.prey.to_u64(), b.cell.to_u64())
+    if differ(p.bodies[b.who.to_u64()].genes, p.bodies[prey].genes) < p.law.kin.to_u64() { return }
+    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - heavy(0.15))
+    if much <= 0 { return }
+    p.bodies[prey].cells[i].mass -= much
+    let plant = (much.to_f32() * p.bodies[prey].green).to_i64()
+    let who = b.who.to_u64()
+    p.loose += p.bodies[who].eats(plant, 0.0, p.law.keep, 2)
+    p.loose += p.bodies[who].eats(much - plant, 1.0, p.law.keep, 3)
+}
+
+/// How bright it is there, from 0 to 1. The water is murky at first, and clears slowly after `dawn` thousand ticks.
+pub fn Pond.light(p: Pond, y: f32) -> f32 {
+    let l = 0.5 + 0.5 * (6.2831853 * y / p.high).cos()
+    l * l * ((p.tick.to_f32() / 1000.0 - p.law.dawn) / 40.0).clamp(0.0, 1.0)
+}
+
+/// What draws and pushes each cell of a body. It eats specks that it touches, while there is room, bites, and lives on light. Says how
+/// much more is dissolved than before.
+fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: Vec<Bite>) -> i64 {
+    let (l, n, cost, lost) = (p.law, b.cells.len(), 0.0f32, 0i64)
     let force = [(0.0f32, 0.0f32) for _ in 0..n]
     let (w, h, room) = ((p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), b.room(l))
     for i in 0..n {
         let (c, part) = (b.cells[i], b.part(i))
-        let (r, pulls) = (c.r(), [0.0f32; 6])
+        let (r, pulls) = (c.r(), [0.0f32; 8])
         if i < b.parts.len() { for k in 0..LOOKS { pulls[k] = pull(b.genes, part.kind, k) } }
         let (sx, sy, px, py) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
         // What draws it in its own body.
@@ -181,9 +246,16 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
                 let d2 = dx * dx + dy * dy
                 if d2 >= SIGHT * SIGHT || d2 < 0.0000001 { continue }
                 let (d, touch) = (d2.sqrt(), r + s.r)
-                if s.look == 0 {
-                    if d < touch + 0.35 && !taken[s.who.to_u64()] && b.store < room { taken[s.who.to_u64()] = true; b.store += SPECK; continue }
-                } else if d < touch {
+                if s.look < FOODS {
+                    if d < touch + 0.35 && !taken[s.who.to_u64()] && b.store < room {
+                        taken[s.who.to_u64()] = true
+                        lost += if s.look == 0 { b.eats(SPECK, 0.5, 1.0, 1) } else { b.eats(SPECK, s.look.to_f32() - 1.0, l.keep, s.look + 1) }
+                        continue
+                    }
+                } else if part.bite > 0.0 && d < touch + 0.2 && s.who != who && b.store < room {
+                    bites.push(Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64() })
+                }
+                if s.look >= FOODS && d < touch {
                     // Two that are joined push each other just as hard along their joint, and nothing comes of it.
                     let f = 0.2 * (touch - d) / d
                     px -= f * dx
@@ -193,10 +265,10 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
                 // Food is felt the more the closer it is, or a cell would rest halfway between two specks. Cells are felt most at a quarter of
                 // the way, and not at all where they touch, so that what is drawn does not stick.
                 let t = (d - touch) / (SIGHT - touch)
-                let f = pulls[s.look] * (1.0 - t) * if s.look == 0 { 1.0 / d } else { (4.0 * t).min(1.0) } / d
+                let f = (pulls[s.look] + if s.look < FOODS { 0.0 } else { s.leaf * pulls[1] + (1.0 - s.leaf) * pulls[2] }) * (1.0 - t) * if s.look < FOODS { 1.0 / d } else { (4.0 * t).min(1.0) } / d
                 sx += f * dx
                 sy += f * dy
-                if f != 0.0 && s.look > 0 && s.who == who { own.push((s.cell.to_u64(), f * dx, f * dy)) }
+                if f != 0.0 && s.look >= FOODS && s.who == who { own.push((s.cell.to_u64(), f * dx, f * dy)) }
             }
         } }
         // However much there is around, a cell only has so much strength.
@@ -206,14 +278,22 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
         for (o, fx, fy) in own { push(mut force, o, 0.0 - much * fx, 0.0 - much * fy) }
     }
     cost += b.swims(l, p.wide, p.high, force)
-    for c in b.cells { cost += l.each + l.live * c.mass.to_f32() / UNIT }
+    let sun = 0.0f32
+    for i in 0..n {
+        let (c, q) = (b.cells[i], b.part(i))
+        let m = c.mass.to_f32() / UNIT
+        cost += l.each + l.live * m * (1.0 + l.tool * (q.leaf + q.bite))
+        sun += l.sun * m * q.leaf.pow(l.skill) * p.light(c.y)
+    }
     let used = (cost * UNIT).to_i64() + 1
-    b.store -= used
-    used
+    let got = if b.store < room { std.num.min((sun * UNIT * p.loose.to_f32() / p.all.to_f32()).to_i64(), p.loose) } else { 0 }
+    b.store += got - used
+    b.fed[0] += got
+    lost + used - got
 }
 
 /// How fast its joints swing: 0.25 to 2.
-fn rate(g: [u8; 103]) -> f32 { 0.25 * (g[BEAT].to_f32() / 85.0).exp2() }
+fn rate(g: [u8; 128]) -> f32 { 0.25 * (g[BEAT].to_f32() / 85.0).exp2() }
 
 @inline
 fn unit(x: f32, y: f32) -> (f32, f32) { let d = (x * x + y * y).sqrt(); if d > 0.00001 { (x / d, y / d) } else { (1.0, 0.0) } }
@@ -330,7 +410,11 @@ fn Pond.lives(mut p: Pond, mut r: std.rand.Rng) {
     let young: Vec<Body> = []
     for i in 0..before.len() {
         let b = std.mem.take(mut before[i])
-        if b.store < 0 || r.unit_f32() < l.harm {
+        let flesh = b.matter() - b.store
+        b.whole = std.num.max(b.whole, flesh)
+        let torn = 5 * flesh < b.whole
+        if torn { p.killed += 1 }
+        if b.store < 0 || torn || r.unit_f32() < l.harm {
             p.dies(move b, mut r)
             continue
         }
@@ -348,9 +432,15 @@ fn Pond.lives(mut p: Pond, mut r: std.rand.Rng) {
                 let (hx, hy) = unit(across(up.x, c.x, p.wide), across(up.y, c.y, p.high))
                 let gift = (b.store.to_f32() * l.gift).to_i64()
                 p.ids += 1
-                let d = Body { genes: b.child, parts: plan(b.child), id: p.ids, mother: b.id, mark: b.mark, store: gift, hx: hx, hy: hy, born: p.tick }
+                let d = body(b.child, p.ids, gift)
+                d.mother = b.id
+                d.mark = b.mark
+                d.hx = hx
+                d.hy = hy
+                d.born = p.tick
                 d.cells.push(c)
                 b.cells.truncate(b.parts.len())
+                b.whole -= c.mass
                 b.store -= gift
                 b.budding = false
                 young.push(move d)
@@ -394,7 +484,7 @@ fn Pond.dies(mut p: Pond, move b: Body, mut r: std.rand.Rng) {
         left += c.mass
         while left >= SPECK {
             let (x, y) = (c.x + (r.unit_f32() - 0.5) * 1.5 * c.r(), c.y + (r.unit_f32() - 0.5) * 1.5 * c.r())
-            p.specks.push((around(x, p.wide), around(y, p.high)))
+            p.specks.push(Speck { x: around(x, p.wide), y: around(y, p.high), kind: if r.unit_f32() < b.green { 1 } else { 2 } })
             left -= SPECK
         }
     }
@@ -409,8 +499,8 @@ fn Pond.wells(mut p: Pond, part: f32, mut r: std.rand.Rng) {
     for _ in 0..n {
         if p.loose < SPECK { return }
         let (x, y) = p.springs[r.below(p.springs.len())]
-        let at = if r.unit_f32() < l.stray { (r.unit_f32() * p.wide, r.unit_f32() * p.high) } else { (around(x + l.round * r.normal_f32().clamp(-3.0, 3.0), p.wide), around(y + l.round * r.normal_f32().clamp(-3.0, 3.0), p.high)) }
-        p.specks.push(at)
+        let (sx, sy) = if r.unit_f32() < l.stray { (r.unit_f32() * p.wide, r.unit_f32() * p.high) } else { (around(x + l.round * r.normal_f32().clamp(-3.0, 3.0), p.wide), around(y + l.round * r.normal_f32().clamp(-3.0, 3.0), p.high)) }
+        p.specks.push(Speck { x: sx, y: sy })
         p.loose -= SPECK
     }
 }
@@ -426,7 +516,7 @@ fn Pond.drifts(mut p: Pond) {
         push(mut field, y * w + x, v * b, 0.0 - v * a * p.high / p.wide)
     } } }
     for i in 0..p.specks.len() {
-        let (x, y) = p.specks[i]
+        let Speck { x, y, kind } = p.specks[i]
         let (gx, gy) = (x / SIGHT, y / SIGHT)
         let (cx, cy) = (gx.to_u64(), gy.to_u64())
         let (tx, ty) = (gx - cx.to_f32(), gy - cy.to_f32())
@@ -436,6 +526,6 @@ fn Pond.drifts(mut p: Pond) {
             dx += m * vx
             dy += m * vy
         }
-        p.specks[i] = (around(x + dx, p.wide), around(y + dy, p.high))
+        p.specks[i] = Speck { x: around(x + dx, p.wide), y: around(y + dy, p.high), kind: kind }
     }
 }

@@ -1,5 +1,6 @@
 /// soma SEED TICKS [NAME=NUMBER..]: runs a pond from one cell and prints a table. NAME is one of `Law`.
-/// With `without=muscles`, `without=pulls` or `without=nothing` half of the bodies then lose that, and it tells who is left 4,000 ticks later.
+/// With `without=muscles`, or another word of `WITHOUT`, or several, half of the bodies that have it then lose it, each in its own copy of the
+/// pond, and it tells who is left 4,000 ticks later.
 /// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO..: films it, one shot after another, a picture for every tick. See `Shot`. The film is raw RGB
 /// pictures of 1920 by 1080, for a pipe into ffmpeg.
 ///
@@ -10,17 +11,23 @@ namespace soma
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
-    let (law, ticks, shots, without) = (Law {}, 0u64, Vec<Shot>.new(), "")
+    let (law, ticks, shots, without) = (Law {}, 0u64, Vec<Shot>.new(), Vec<str>.new())
     let good = args.len() > 1
     for i in 1..args.len() {
         let a = args[i]
         if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + shots[shots.len() - 1].frames); shots.push(move s); continue }
         if i == 1 && (a.parse_u64() ?? 0) > 0 { ticks = a.parse_u64() ?? 0; continue }
-        if a == "without=muscles" || a == "without=pulls" || a == "without=nothing" { good = good && without.len() == 0; without = a[8..].clone(); continue }
+        if a.starts_with("without=") {
+            let known = false
+            for w in WITHOUT { if w == a[8..] { known = true } }
+            good = good && known
+            without.push(a[8..].clone())
+            continue
+        }
         good = good && law.set(a)
     }
     if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) || without.len() > 0 && ticks == 0 {
-        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|pulls|nothing], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO.. > film, WHO one of first, swim, most")
+        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|leaves|mouths|pulls|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO.. > film, WHO one of first, swim, most")
         return 2
     }
     let p = pond(args[0].parse_u64() ?? 0, 40, 23, law)
@@ -31,7 +38,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if p.tick % std.num.max(ticks / 20, 1) == 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.line()))? }
         if p.bodies.len() == 0 { break }
     }
-    if without.len() > 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.halves(without, 4000)))? }
+    for w in without {
+        let copy = p.clone()
+        std.sys.Stdio.write_out(std.bytes.of_str(copy.halves(w, 4000)))?
+    }
     0
 }
 
