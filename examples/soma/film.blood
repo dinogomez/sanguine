@@ -60,7 +60,7 @@ fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
             s.bones.push(Bone { ax: ux, ay: uy, bx: cx, by: cy, ra: up.r() * v.zoom, rb: r, a: b.tint(part.up), b: b.tint(i), flex: part.flex, la: b.part(part.up).leaf, lb: part.leaf })
         }
         // Front is where the first cell swims if it has a tail or no daughters of its own, else away from them. For the others it is away from their mothers.
-        let (dx, dy) = if i > 0 { (c.ux, c.uy) } else if b.parts.len() == 1 || part.flex > 0.1 { (b.hx, b.hy) } else { (0.0 - b.cells[1].ux, 0.0 - b.cells[1].uy) }
+        let (dx, dy) = if i > 0 { (c.ux, c.uy) } else if b.parts.len() == 1 || b.cells.len() == 1 || part.flex > 0.1 { (b.hx, b.hy) } else { (0.0 - b.cells[1].ux, 0.0 - b.cells[1].uy) }
         if part.sense > 0.05 { s.organs.push(Organ { what: part.which, x: cx, y: cy, ux: dx, uy: dy, r: r, much: part.sense.sqrt(), swing: b.swing }) }
         if i == 0 && part.flex > 0.1 { s.organs.push(Organ { what: TAIL, x: cx, y: cy, ux: b.hx, uy: b.hy, r: r, much: part.flex, swing: b.swing }) }
         if part.sense > 0.05 || i == 0 && part.flex > 0.1 {

@@ -72,8 +72,9 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
 }
 
 /// What can be taken away, to see if it is of use: an organ, all that draws or drives (`pulls`), or only that it notices strangers with
-/// mouths, strangers without, or kin. With `nothing` one sees what chance does.
-pub const WITHOUT: [str; 9] = ["muscles", "leaves", "mouths", "senses", "pulls", "killers", "harmless", "kin", "nothing"]
+/// mouths, strangers without, or kin. Without `limbs` one daughter grows where
+/// there was a pair or a fan. With `nothing` one sees what chance does.
+pub const WITHOUT: [str; 10] = ["muscles", "limbs", "leaves", "mouths", "senses", "pulls", "killers", "harmless", "kin", "nothing"]
 
 /// Is something of use? Of all bodies that have it, half, drawn by lot, lose it, and so do their children. Copies have no mistakes from
 /// then on. If a body had too little room in its cells, what it keeps gets the room of what it lost. Says how many of each half there
@@ -88,6 +89,7 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64, lot: u64) -> (u64, u64, u
         for q in p.bodies[i].parts {
             let row = q.kind * ROW
             if what == "muscles" { g[row + FLEX] = 0 }
+            if what == "limbs" { for b in 0u64..2 { let at = row + BUDS + 3 * b + 2; if g[at] >= 128 { g[at] = 127 } } }
             if what == "leaves" { g[row + LEAF] = 0 }
             if what == "mouths" { g[row + BITE] = 0 }
             if what == "senses" { g[row + SENSE] = 0 }

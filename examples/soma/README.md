@@ -1,14 +1,14 @@
 # Soma
 
 A small pond for a close look. It begins with one cell in dark water. Cells can stay joined, joints can swing, and a cell can be partly
-leaf and partly mouth. Nobody is labelled a plant or an animal: what a body lives on is counted from what it ate. The name is Greek for
-body. This is the second of three steps: moving, then food. Weapons, shells and better senses are for the third.
+leaf, partly mouth and partly nose or eye. Nobody is labelled a plant or an animal: what a body lives on is counted from what it ate. The name is Greek for
+body. Moving, food and senses are in. Weapons and shells are not.
 
 ```bash
 blood build --release examples/soma -o out/soma
-out/soma 8 200000                                       # pond 8: a table
-out/soma 8 200000 without=leaves without=nothing        # and then half of the bodies that have leaves lose them
-out/soma 8 90000:300:24:leaf 185000:450:26:bite | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
+out/soma 408 200000                                     # pond 408: a table
+out/soma 408 200000 without=leaves without=nothing      # and then half of the bodies that have leaves lose them
+out/soma 408 160000:300:30:leaf 199000:240:12:most | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
 ```
 
 The rules stand at the top of [`pond.blood`](pond.blood), and what is inherited in [`genes.blood`](genes.blood).
@@ -17,9 +17,13 @@ The rules stand at the top of [`pond.blood`](pond.blood), and what is inherited 
 
 Given:
 
-- What a joint, a leaf, a mouth and a gut can do, and what the water does. The first cell has a beat and a delay from cell to cell, but no
-  joint, leaf or mouth.
-- **Nobody can be good at everything.** Muscle, leaf and mouth share the room in a cell, half a leaf is worth less than half, and a gut
+- What a joint, a leaf, a mouth, a gut and each sense organ can do, and what the water does. The first cell has a beat and a delay from cell
+  to cell, but no joint, leaf, mouth or organ. A first cell that can bend is a tail.
+- **Four senses.** A nose tells what flesh is made of, an eye how a cell looks, an ear who moves fast, an echo organ how large somebody is, but it
+  can be heard itself. What a body does about it, whether it turns to it or away, is inherited and begins at nothing.
+- **Any form.** A cell can bud one daughter, a pair or a fan of up to eight, in any direction. No form is favoured.
+- **The stalk of a leaf is too tough to bite**, so a grazed plant grows again. Without this, grazers ate every plant and starved.
+- **Nobody can be good at everything.** Muscle, leaf, mouth and sense organ share the room in a cell, half a leaf is worth less than half, and a gut
   that is good at plants is bad at meat.
 - **One half of the pond stays dark, and there is no light at all for the first 40,000 ticks.** When light was there from the start, plants
   filled the pond before anybody could swim.
@@ -27,7 +31,7 @@ Given:
 - **Close kin do not bite each other.** They know each other by a scent that is handed down. Without this the first mouth eats its own children.
 
 Evolved: how many cells a body has and how they are arranged, how large they are, which joints bend, which cells are leaf or mouth, what
-the gut is good at, and what draws each cell.
+the gut is good at, and what draws each cell, which organs it has, and what it turns to or away from.
 
 ## How it is tested
 
@@ -45,38 +49,32 @@ because the genes still favoured straight bodies.
 
 ## What came of it
 
-200,000 ticks each. The numbers of the world were settled while looking at ponds 1 to 7. Ponds 8 to 12 were run once, afterwards.
-`Lives on` is how many of 100 bodies got more than half of their food from light / crumbs / remains and flesh of plants / of animals. In the last
-columns a half of the bodies that have the organ, drawn by lot, lost it: how many kept it, and how many of those were there 4,000 ticks
-later, then the same for those who lost it. `Nothing` is the same lot without a loss, and shows what chance does.
+`Lives on` is how many of 100 bodies got more than half of their food from light / crumbs / remains and flesh of plants / of animals. `Bitten` is how
+much of all that those alive at the end had eaten was bitten off. `Limbs` is how many have three ends or more. In the last columns: in how
+many of 8 lots those who kept the organ did better, and how many times better in the middle one. Bold passes. A dash: fewer than 20 on a side.
+`Nothing` shows what chance does.
 
-| Pond | Bend | Cells | Lives on | Killed | Leaves | Muscles | Mouths | Nothing |
-|---|---|---|---|---|---|---|---|---|
-| 1 | 95 % | 7.8 | 1 / 97 / 0 / 3 | 3482 | 4 → 1, 1 → 0 | 96 → 163, 68 → 1 | 101 → 75, 71 → 81 | 102 → 80, 71 → 90 |
-| 2 | 0 % | 4.5 | 72 / 23 / 1 / 0 | 246 | 147 → 255, 129 → 33 | 2 → 1, 2 → 1 | 94 → 96, 70 → 85 | 147 → 158, 130 → 129 |
-| 3 | 22 % | 9.3 | 77 / 19 / 1 / 0 | 1271 | 123 → 223, 135 → 50 | 34 → 19, 23 → 17 | 3 → 1, 8 → 23 | 123 → 134, 135 → 130 |
-| 4 | died out before tick 40,000 | | | | | | | |
-| 5 | 3 % | 2.9 | 55 / 37 / 1 / 1 | 2296 | 204 → 312, 165 → 47 | 94 → 79, 84 → 81 | 205 → 243, 167 → 180 | 206 → 145, 169 → 198 |
-| 6 | 1 % | 2.9 | 61 / 31 / 2 / 0 | 3348 | 231 → 391, 234 → 136 | 49 → 35, 35 → 53 | 69 → 145, 60 → 54 | 232 → 244, 238 → 224 |
-| 7 | 29 % | 3.0 | 73 / 23 / 1 / 1 | 2825 | 199 → 354, 208 → 7 | 129 → 254, 132 → 94 | 214 → 229, 218 → 198 | 242 → 226, 245 → 245 |
-| 8 | 13 % | 7.6 | 79 / 14 / 4 / 1 | 540 | 271 → 531, 264 → 32 | 36 → 87, 44 → 2 | 45 → 80, 47 → 11 | 278 → 258, 269 → 223 |
-| 9 | 1 % | 4.0 | 69 / 27 / 1 / 1 | 945 | 144 → 262, 151 → 12 | 2 → 1, 4 → 3 | 140 → 108, 143 → 189 | 164 → 185, 172 → 128 |
-| 10 | 0 % | 3.0 | 73 / 19 / 1 / 1 | 1812 | 229 → 350, 228 → 37 | 7 → 4, 5 → 11 | 233 → 277, 230 → 211 | 237 → 200, 236 → 320 |
-| 11 | 1 % | 2.4 | 71 / 25 / 1 / 0 | 1603 | 291 → 415, 294 → 148 | 115 → 154, 105 → 135 | 283 → 289, 289 → 326 | 292 → 354, 294 → 291 |
-| 12 | died out before tick 30,000 | | | | | | | |
+| Pond | Bend | Cells | Lives on | Bitten | Killed | Limbs | Leaves | Mouths | Senses | Nothing |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 401 | died out | | | | | | | | | |
+| 402 | 14 % | 3.4 | 73 / 24 / 0 / 0 | 0 % | 1321 | 12 % | **8, 13.9** | - | 3, 0.7 | 5, 1.1 |
+| 403 | 89 % | 10.3 | 0 / 81 / 0 / 19 | 15 % | 4783 | 11 % | - | 6, 6.9 | **8, 42.5** | 4, 1.2 |
+| 404 | 3 % | 3.2 | 34 / 56 / 1 / 1 | 0 % | 704 | 5 % | **8, 6.3** | 3, 0.9 | 1, 0.5 | 3, 0.4 |
+| 405 | 41 % | 3.3 | 49 / 43 / 2 / 1 | 0 % | 1047 | 6 % | **8, 4.0** | 0, 0.4 | - | 1, 0.9 |
+| 406 | 2 % | 5.7 | 66 / 29 / 1 / 2 | 0 % | 1088 | 13 % | **8, 51.5** | 1, 0.9 | - | 4, 1.0 |
+| 407 | 81 % | 9.4 | 0 / 95 / 0 / 4 | 2 % | 2897 | 10 % | - | 1, 0.5 | **8, 7.9** | 6, 1.6 |
+| 408 | 89 % | 7.9 | 73 / 20 / 0 / 1 | 0 % | 994 | 80 % | **8, 17.4** | - | - | 4, 1.0 |
 
-- **Plants evolved in 9 of 12 ponds, and leaves are why they live.** Those who lost them became fewer in all nine, those who kept them more.
-- **Two ponds died out** while they still consisted of a few small bodies. Pond 1 never got plants, and is full of swimmers.
-- **Swimmers live beside plants in ponds 3, 7 and 8.** In 7 and 8 those who lost their muscles fell behind. Swimmers alone fill pond 1. In the
-  other six hardly anybody bends.
-- **Mouths evolve almost everywhere, but they clearly pay only in pond 8**, and perhaps in 6. Elsewhere the difference is no larger than chance.
-- **There are no true plant-eaters or hunters yet.** At most 4 of 100 bodies live mainly on plants and 3 on meat, and that counts what they
-  find dead. Of all that those alive at the end of ponds 7 to 11 had eaten, 3 parts of
-  100 at most were bitten off.
-- **Shapes differ more than with one kind of food.** Pond 8 alone has large lobed plants, rods, small three-cornered ones, and worms with and
-  without teeth.
-
-With one kind of food only, swimming evolved in 10 of 16 ponds, and nearly all were built like worms (commit 02320f6).
+- **Senses pay in both ponds of swimmers.** Those who lost them all but vanished. They are noses, many small ones along the body. Eyes,
+  ears and echo organs came up now and then and never spread.
+- **Eating others still pays in none of these eight.** Pond 403 came close: 19 of 100 live on flesh, and 15 parts of 100 of all food was bitten
+  off, five times more than ever before. In ponds 301 and 304, of the run that was stopped, mouths did pass.
+- **No fleeing and no herding** in any pond. There is a sign of chasing instead: in pond 403 noticing strangers with mouths brought bodies with mouths
+  closer, by 0.15 of the way they went, against 0.02 for harmless strangers. In ponds of plants noticing others keeps bodies apart, kin or not.
+- **A pond is either swimmers or plants.** 403 and 407 have no plants at all, in the others hardly anybody hunts, so hunter and prey seldom meet.
+- **Limbs came in pond 408**, where 80 of 100 bodies are stars and flowers. They are plants that drift. When half of them, drawn by lot, grew
+  one daughter in place of each fan, those who kept their limbs did better in 6 of 8 lots, 1.3 times: a hint, not proof. Swimmers stayed worms.
+  Of hand-made bodies the best with four limbs swims nearly as fast as a worm of 8 cells, but needs 17, and worms drove it out of every pond they shared.
 
 ## What went wrong on the way
 

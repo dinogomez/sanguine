@@ -593,6 +593,18 @@ test "whoever loses an organ is marked, and so are its children" {
     assert q.marked(1) + q.marked(2) == 31
 }
 
+test "without limbs a body is a chain" {
+    let g = chain(64, 0, 0, 0)
+    g[BUDS + 2] = 255
+    let p = alone(g, Law {})
+    p.bodies.push(p.bodies[0].clone())
+    for lot in 0u64..8 {
+        let q = p.clone()
+        q.halves("limbs", 0, lot)
+        for b in q.bodies { assert b.ends() == if b.mark == 2 { 2 } else { 8 } }
+    }
+}
+
 test "a fan of limbs opens from a bundle to a star" {
     let g = chain(64, 0, 0, 0)
     g[SIZE] = 255
@@ -661,6 +673,15 @@ test "organs and tails are drawn where they are" {
         } }
         if here < 12 || (there > 6) != behind { assert "$what $here $there" == "" }
     }
+}
+
+test "a newborn that is one cell so far can be drawn" {
+    let g = chain(64, 200, 60, 100)
+    g[SENSE] = 200
+    let p = alone(g, Law {})
+    p.bodies[0].cells = [p.bodies[0].cells[0]]
+    let one = provide { std.tasks.PoolTasks } { p.picture(View { x: 20.0, y: 24.0, zoom: 20.0, wide: 60, high: 60 }) }
+    assert one.len() == 10800
 }
 
 test "a body over the edge of the pond is drawn in one piece" {
