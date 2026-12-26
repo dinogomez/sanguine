@@ -16,10 +16,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         let a = args[i]
         if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + 2 * shots[shots.len() - 1].frames); shots.push(move s); continue }
         if i == 1 && (a.parse_u64() ?? 0) > 0 { ticks = a.parse_u64() ?? 0; continue }
-        if a == "without=muscles" || a == "without=pulls" || a == "without=nothing" { without = a[8..].clone(); continue }
+        if a == "without=muscles" || a == "without=pulls" || a == "without=nothing" { good = good && without.len() == 0; without = a[8..].clone(); continue }
         good = good && law.set(a)
     }
-    if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) {
+    if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) || without.len() > 0 && ticks == 0 {
         std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|pulls|nothing], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO.. > film, WHO one of first, swim, most")
         return 2
     }
@@ -35,11 +35,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     0
 }
 
+fn gone(p: Pond) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("everybody was dead at tick ${p.tick}"); 1 }
+
 /// Films one shot after another. When whom it follows dies, it goes to a child, or to whoever is closest.
 fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     for s in shots {
-        while p.tick < s.at { p.step() }
-        if p.bodies.len() == 0 { return 1 }
+        while p.tick < s.at && p.bodies.len() > 0 { p.step() }
+        if p.bodies.len() == 0 { return gone(p) }
         let star = p.star(s.who)
         let (v, started) = (View { zoom: s.zoom }, false)
         for _ in 0..s.frames {
@@ -51,7 +53,7 @@ fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Ta
                 let d = dx * dx + dy * dy - if mother == star { 1000.0f32 } else { 0.0 }
                 if d < far { far = d; near = i }
             }
-            if p.bodies.len() == 0 { return 1 }
+            if p.bodies.len() == 0 { return gone(p) }
             if found == p.bodies.len() { found = near; star = p.bodies[near].id }
             let c = p.bodies[found].cells[p.bodies[found].cells.len() / 2]
             let ease = if started { 0.04 } else { 1.0 }

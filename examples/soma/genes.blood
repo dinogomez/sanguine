@@ -76,7 +76,7 @@ pub fn look(g: [u8; 103], kind: u64) -> u64 { 1 + g[kind * ROW + LOOK].to_u64() 
 /// From -2 to 2.
 pub fn pull(g: [u8; 103], kind: u64, look: u64) -> f32 { (g[kind * ROW + PULL + look].to_f32() - 128.0) / 64.0 }
 
-/// The same genes with one mistake in them. Half of the mistakes are in kinds that the body has.
+/// The same genes with one mistake in them, though some change nothing. At least half are in kinds that the body has.
 pub fn mistake(genes: [u8; 103], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 103] {
     let (g, what) = (genes, r.below(20))
     let kind = if r.below(2) == 0 { parts[r.below(parts.len())].kind } else { r.below(KINDS) }
@@ -91,7 +91,7 @@ pub fn mistake(genes: [u8; 103], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 
         if to == kind { g[kind * ROW + RUN] = r.below(256).to_u8() }
         return g
     }
-    let k = if what == 4 { BEAT } else { kind * ROW + r.below(ROW) }
+    let k = if r.below(18) == 0 { BEAT } else { kind * ROW + r.below(ROW) }
     if what < 8 { g[k] = r.below(256).to_u8(); return g }
     let much = 1 + r.below(40).to_u32()
     g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()

@@ -1,16 +1,18 @@
 /// Still water without edges: whoever leaves on one side comes in on the other. Life begins as one cell, and these are all the rules:
 ///
 ///  1. Specks of food well up at a few springs. Now and then one runs dry, and another opens somewhere else. The water turns in slow eddies and carries them
-///     along, but not the bodies. A cell that touches a speck has it.
+///     along, but not the bodies. A cell that touches a speck has it, unless its body is full.
 ///  2. Living uses food up, and moving more so. What is used up dissolves, and wells up again as specks. There is always the same amount.
 ///  3. A body grows cell by cell, as its genes say. Mothers and daughters stay joined, and each joint has an angle that it comes back to.
 ///  4. Some joints swing. This is thick water, like mud: it resists a cell of a body more across than along, so a body that bends in the
 ///     right way swims. Nothing else moves it when it swings: what it pushes back pushes it on.
 ///  5. Every cell is drawn to whatever looks a certain way, or driven from it, as its genes say. This works up to `SIGHT` away, and only
-///     on the cell itself: what draws it is not drawn in turn.
+///     on the cell itself: what draws it is not drawn in turn. Only within a body it is, just as strongly. So a body can fold itself, but not
+///     pull itself along.
 ///  6. Cells that overlap push each other apart.
 ///  7. A grown body buds a cell with a copy of its genes, sometimes with mistakes, and lets go of it. That is a new body.
-///  8. Whoever has nothing left dies, and some die by accident. The dead fall apart into specks.
+///  8. Whoever has nothing left dies, and some die by accident. The dead fall apart into whole specks, and
+///     what is left over dissolves.
 namespace soma
 
 /// A cell of radius 1 has that much matter.
@@ -62,9 +64,9 @@ pub struct Body {
     pub ox: f32 = 0.0, pub oy: f32 = 0.0, pub went: f32 = 0.0,
 }
 
-/// Anything that is somewhere: a cell, or speck number `who`.
+/// Anything that is somewhere: a cell of body `who`, or speck number `who`.
 @derive(Copy)
-priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0 }
+priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0 }
 
 pub struct Pond {
     pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {}, pub wide: f32 = 0.0, pub high: f32 = 0.0,
@@ -84,7 +86,9 @@ pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
     b.cells.push(Cell { x: x, y: y, mass: heavy(0.2) })
     p.loose = (law.rich * p.wide * p.high * UNIT).to_i64() - b.matter()
     p.bodies.push(move b)
+    p.law.dry = 0.0
     for _ in 0..1500 { p.wells(0.001, mut r) }
+    p.law.dry = law.dry
     p
 }
 
@@ -127,7 +131,7 @@ fn Pond.sort(mut p: Pond) {
     let all: Vec<Spot> = []
     for b in 0..p.bodies.len() { for i in 0..p.bodies[b].cells.len() {
         let (c, young) = (p.bodies[b].cells[i], i >= p.bodies[b].parts.len())
-        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, })
+        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32() })
     } }
     for i in 0..p.specks.len() { let (x, y) = p.specks[i]; all.push(Spot { x: x, y: y, who: i.to_u32() }) }
     let n = (p.wide / SIGHT).to_u64() * (p.high / SIGHT).to_u64()
@@ -147,7 +151,7 @@ fn Pond.moves(mut p: Pond) {
     let bodies = std.mem.take(mut p.bodies)
     for b in 0..bodies.len() {
         let body = std.mem.take(mut bodies[b])
-        p.loose += p.feels(mut body, mut taken)
+        p.loose += p.feels(mut body, b.to_u32(), mut taken)
         bodies[b] = move body
     }
     p.bodies = move bodies
@@ -157,7 +161,7 @@ fn Pond.moves(mut p: Pond) {
 }
 
 /// What draws and pushes each cell of a body. It eats specks that it touches, while there is room. Says how much it used up.
-fn Pond.feels(p: Pond, mut b: Body, mut taken: Vec<bool>) -> i64 {
+fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
     let (l, n, cost) = (p.law, b.cells.len(), 0.0f32)
     let force = [(0.0f32, 0.0f32) for _ in 0..n]
     let (w, h, room) = ((p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), b.room(l))
@@ -166,6 +170,8 @@ fn Pond.feels(p: Pond, mut b: Body, mut taken: Vec<bool>) -> i64 {
         let (r, pulls) = (c.r(), [0.0f32; 6])
         if i < b.parts.len() { for k in 0..LOOKS { pulls[k] = pull(b.genes, part.kind, k) } }
         let (sx, sy, px, py) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        // What draws it in its own body.
+        let own: Vec<(u64, f32, f32)> = []
         let (bx, by) = ((c.x / SIGHT).to_u64(), (c.y / SIGHT).to_u64())
         for gy in 0u64..3 { for gx in 0u64..3 {
             let g = (by + h + gy - 1) % h * w + (bx + w + gx - 1) % w
@@ -176,7 +182,7 @@ fn Pond.feels(p: Pond, mut b: Body, mut taken: Vec<bool>) -> i64 {
                 if d2 >= SIGHT * SIGHT || d2 < 0.0000001 { continue }
                 let (d, touch) = (d2.sqrt(), r + s.r)
                 if s.look == 0 {
-                    if d < touch + 0.35 && !taken[s.who.to_u64()] && b.store + SPECK <= room { taken[s.who.to_u64()] = true; b.store += SPECK; continue }
+                    if d < touch + 0.35 && !taken[s.who.to_u64()] && b.store < room { taken[s.who.to_u64()] = true; b.store += SPECK; continue }
                 } else if d < touch {
                     // Two that are joined push each other just as hard along their joint, and nothing comes of it.
                     let f = 0.2 * (touch - d) / d
@@ -190,12 +196,14 @@ fn Pond.feels(p: Pond, mut b: Body, mut taken: Vec<bool>) -> i64 {
                 let f = pulls[s.look] * (1.0 - t) * if s.look == 0 { 1.0 / d } else { (4.0 * t).min(1.0) } / d
                 sx += f * dx
                 sy += f * dy
+                if f != 0.0 && s.look > 0 && s.who == who { own.push((s.cell.to_u64(), f * dx, f * dy)) }
             }
         } }
         // However much there is around, a cell only has so much strength.
         let much = l.draw * r / (1.0 + (sx * sx + sy * sy).sqrt())
         cost += l.crawl * much * (sx * sx + sy * sy).sqrt()
-        force[i] = (px + much * sx, py + much * sy)
+        push(mut force, i, px + much * sx, py + much * sy)
+        for (o, fx, fy) in own { push(mut force, o, 0.0 - much * fx, 0.0 - much * fy) }
     }
     cost += b.swims(l, p.wide, p.high, force)
     for c in b.cells { cost += l.each + l.live * c.mass.to_f32() / UNIT }
@@ -365,7 +373,7 @@ fn Body.grows(mut b: Body, l: Law, mut r: std.rand.Rng) {
     b.store -= m
 }
 
-/// Falls apart into specks where its cells were.
+/// Falls apart into whole specks where its cells were. What is left over dissolves.
 fn Pond.dies(mut p: Pond, move b: Body, mut r: std.rand.Rng) {
     p.deaths += 1
     let left = b.store

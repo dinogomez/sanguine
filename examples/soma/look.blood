@@ -26,8 +26,9 @@ pub fn Pond.line(p: Pond) -> str {
 /// Sets a number of the world from `name=number`. No if there is none of that name, or if the pond could not work with it: copies that always
 /// have one more mistake are never done, and what jumps farther than the pond is wide is lost.
 pub fn Law.set(mut l: Law, word: str) -> bool {
-    let at = word.find("=") ?? 0
-    let v = std.num.parse_f32(word[std.num.min(at + 1, word.len())..]) ?? -1.0
+    let at = word.find("=") ?? word.len()
+    if at == word.len() { return false }
+    let v = std.num.parse_f32(word[at + 1..]) ?? -1.0
     let name = word[0..at]
     let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else { (0.0f32, 1.0f32) }
     if !(v >= least && v <= most) { return false }
@@ -50,6 +51,7 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
     for i in 0..before {
         let lame = r.below(2) == 0
         p.bodies[i].mark = lame
+        p.bodies[i].child = p.bodies[i].genes
         if !lame { continue }
         let (g, c) = (p.bodies[i].genes, p.bodies[i].child)
         for k in 0..KINDS {

@@ -157,7 +157,7 @@ pub fn shot(word: str) -> Option<Shot> {
     let (at, frames): (Option<u64>, Option<u64>) = (try p[0].parse_u64(), try p[1].parse_u64())
     let .Some(from) = at else { return .None }
     let s = Shot { at: from, frames: frames ?? 0, zoom: std.num.parse_f32(p[2]) ?? 0.0, who: p[3].clone() }
-    if s.frames == 0 || s.frames > 100000 || !(s.zoom >= 4.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most") { return .None }
+    if s.frames == 0 || s.frames > 100000 || s.at > 1000000000 || !(s.zoom >= 9.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most") { return .None }
     .Some(move s)
 }
 

@@ -130,6 +130,19 @@ test "one that is drawn and one that is driven away make a chase" {
     assert a > 21.0 && b > 24.0 && b > a
 }
 
+test "a body cannot pull itself along, but it can fold" {
+    // The first cell of three wants away from the last one, or to her, and she does not care.
+    for how in [0u8, 255u8] {
+        let g = chain(32, 0, 0, 0)
+        for (k, v) in [(PULL, 128u8), (PULL + 2, how), (LOOK, 0u8), (ROW + BUDS, 2u8), (ROW + BUDS + 1, 180u8), (2 * ROW + LOOK, 1u8)] { g[k] = v }
+        assert plan(g).len() == 3
+        assert far(g, Law { flow: 0.0 }, 2000) < 1.0
+        let p = alone(g, Law { flow: 0.0 })
+        p.goes(300)
+        assert p.bodies[0].cells[1].bent.abs().max(p.bodies[0].cells[2].bent.abs()) > 0.02
+    }
+}
+
 test "what is drawn to each other comes close, and does not press" {
     let p = alone(drawn(1, 255), Law {})
     p.puts(drawn(1, 255), 23.0, 24.0)
@@ -181,6 +194,17 @@ test "a cell grows into the body that its genes say, and has a child just like i
     for _ in 0..1500 { p.step() }
     assert p.bodies[0].cells.len() >= p.bodies[0].parts.len() && p.bodies[0].parts.len() == 4
     for b in p.bodies { assert b.genes == g }
+}
+
+test "the smallest cell can eat" {
+    let g = drawn(0, 255)
+    g[SIZE] = 0
+    let p = alone(g, Law { flow: 0.0 })
+    p.bodies[0].store = 10
+    p.specks = [(20.0, 24.3)]
+    p.sort()
+    p.moves()
+    assert p.specks.len() == 0
 }
 
 test "whoever has nothing left falls apart into specks" {
@@ -240,9 +264,9 @@ test "a body over the edge of the pond is drawn in one piece" {
 }
 
 test "words that make no sense are refused" {
-    for w in ["", "1:2:3", "1:0:40:swim", "1:5:2:swim", "1:5:nan:swim", "1:5:40:nobody", "a:5:40:swim", "1:5:40:swim:1"] { assert shot(w) is .None }
+    for w in ["", "1:2:3", "1:0:40:swim", "1:5:2:swim", "1:5:nan:swim", "1:5:40:nobody", "a:5:40:swim", "1:5:40:swim:1", "1:5:4:swim", "9999999999:5:40:swim"] { assert shot(w) is .None }
     assert !(shot("1:5:40:swim") is .None)
     let l = Law {}
-    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "err=1", "springs=0", "slip=0.5", "round=50"] { assert !l.set(w) }
+    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "é", "", "err=1", "springs=0", "slip=0.5", "round=50"] { assert !l.set(w) }
     assert l.set("flow=0.5") && l.flow == 0.5
 }
