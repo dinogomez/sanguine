@@ -50,7 +50,7 @@ and all copies were exact from then on: how many there were of each half, and 4,
 - **Swimming evolved in 10 of 16 ponds:** 6 of the 8 the numbers were settled on, and 4 of the 8 fresh ones. In the other six, bodies
   still crawled after 160,000 ticks. No pond died out.
 - **Swimmers go about ten times as far as crawlers.**
-- **Where bodies swim, muscles are why they live.** Without them their half shrank to between a twentieth and a third, and the other half
+- **Where bodies swim, muscles are why they live.** Without them their half shrank to between 4 and 30 % of what it was, and the other half
   grew. In the ponds of crawlers hardly anybody has muscles to lose, so there the two halves show what chance does: up to twice as
   many of one half as of the other.
 - **Nearly all swimmers are built like worms.** Colours, lengths and beats differ, but side branches do not last. With one kind of
