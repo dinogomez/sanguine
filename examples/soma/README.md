@@ -5,7 +5,7 @@ lives on is counted from what it ate. The name is Greek for body.
 
 ```bash
 blood build --release examples/soma -o out/soma
-out/soma 601 100000                                     # pond 601: a table, 6 minutes on 4 cores
+out/soma 601 100000                                     # pond 601: a table, some minutes
 out/soma 601 100000 without=limbs without=nothing       # and then half of the bodies that have limbs lose them
 out/soma 601 1000:240:4:all:100 25000:240:16:bite:2 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
 ```
@@ -64,8 +64,8 @@ those who kept it did better, and how many times better in the middle one.
   grazers put among them within 100 ticks, and without their mouths the same 60 became 1,141. That looks like defence. But in 606 the mouths came first, at the end plants that
   lose theirs do better in six of eight ponds, and where all plants lost them grazers were more only in one of four copies (602, 603). So why these mouths spread is not known.
 - **Hunters stay rare**: never more than a few of 100 live on flesh that is not maker.
-- **Senses do not pay yet.** Only in 608 did noses spread, to 27 of 100 bodies, and there whoever lost them did just as well (1 of 8 lots, 0.9 times). Grazers here are slow and sit
-  in their food, so there is little to look for.
+- **Senses do not pay yet.** Only in 608 did noses spread, to 27 of 100 bodies, and there whoever lost them did just as well (1 of 8 lots, 0.9 times). In 601 small biters with noses came
+  up around tick 26,000 and were gone again by the end. Grazers here are slow and sit in their food, so there is little to look for.
 - **No fleeing and no herding.** Almost nobody has an organ to do it with.
 
 ## What was tried and dropped
