@@ -41,7 +41,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     if at == word.len() { return false }
     let v = std.num.parse_f32(word[at + 1..]) ?? -1.0
     let name = word[0..at]
-    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" || name == "skill" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else if name == "dawn" || name == "kin" { (0.0f32, 1000.0f32) } else { (0.0f32, 1.0f32) }
+    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "skill" { (1.0f32, 5.0f32) } else if name == "rich" { (0.001f32, 1.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else if name == "dawn" || name == "kin" { (0.0f32, 1000.0f32) } else { (0.0f32, 1.0f32) }
     if !(v >= least && v <= most) { return false }
     match name {
         "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
@@ -57,7 +57,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
 pub const WITHOUT: [str; 5] = ["muscles", "leaves", "mouths", "pulls", "nothing"]
 
 /// Is something of use? Of all bodies that have it, half, drawn by lot, lose it: `muscles`, `leaves`, `mouths`, or what they are drawn to and
-/// driven from (`pulls`). Copies have no mistakes from then on. Says how many of each half there were, first those who kept it, and how
+/// driven from (`pulls`). If it had too little room in its cells, what it keeps gets the room of what it lost. Copies have no mistakes from then on. Says how many of each half there were, first those who kept it, and how
 /// many there are after so many ticks.
 pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
     let r = sanguine.random(p.seed, p.tick, 2)
@@ -72,9 +72,11 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64) -> str {
             if what == "pulls" { for l in 0..LOOKS { g[row + PULL + l] = 128 } }
         }
         let has = what == "nothing" || g != p.bodies[i].genes
+        // The first cell has no joint, whatever its genes say.
+        if what == "muscles" { let bends = false; for q in p.bodies[i].parts { if q.flex > 0.0 { bends = true } }; has = bends }
         let lame = has && r.below(2) == 0
         p.bodies[i].mark = if lame { 2 } else if has { 1 } else { 0 }
-        if lame { p.bodies[i].genes = g; p.bodies[i].parts = plan(g) }
+        if lame { p.bodies[i].becomes(g) }
         p.bodies[i].child = p.bodies[i].genes
     }
     let out = "$what,${p.marked(1)},${p.marked(2)}"

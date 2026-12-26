@@ -14,9 +14,9 @@
 ///  8. Whoever has nothing left dies, and so does who has lost four fifths of its flesh. Some die by accident. The dead fall apart into whole specks,
 ///     and what is left over dissolves.
 ///  9. A leaf takes up what is dissolved, faster where there is light and the more there is. One half of the pond is bright and the
-///     other is dark.
-/// 10. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of their genes differ. Otherwise the first
-///     that bites would eat its own children. A bitten body can heal, until four fifths of it are gone.
+///     other is dark. At first the water is murky, and it slowly gets light after `dawn` thousand ticks.
+/// 10. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
+///     scent is handed down, and every mistake changes a mark. Otherwise the first that bites would eat its own children. A bitten body can heal, until four fifths of it are gone.
 /// 11. A gut digests best what it is made for: plants, meat, or crumbs, which are halfway. The rest dissolves. A body is as much of a
 ///     plant as it is leaf, and so are its remains.
 /// 12. Leaf, mouth and muscle share the room in a cell, and one that does two things does both worse. The first two cost something all the
@@ -53,9 +53,9 @@ pub struct Law {
     /// How much of its own weight a leaf takes up in a tick in full light if everything is dissolved, how much a mouth of radius 1
     /// bites off, and how much more a cell costs that is all leaf or all mouth.
     pub sun: f32 = 0.006, pub bite: f32 = 0.25, pub tool: f32 = 0.2,
-    /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, in how many genes one must
-    /// differ to be no close kin, and how much worse it is to do two things than one: at 1 not at all.
-    pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub kin: f32 = 12.0, pub skill: f32 = 1.5,
+    /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, how many marks of two scents
+    /// differ if they are no close kin, and how much worse it is to do two things than one: at 1 not at all.
+    pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
     /// How many of 1 copies have a mistake, and how many bodies die by accident in a tick.
     pub err: f32 = 0.5, pub harm: f32 = 0.0001,
 }
@@ -73,6 +73,8 @@ pub struct Body {
     pub genes: [u8; 128] = [0u8; 128], pub parts: Vec<Part> = [], pub cells: Vec<Cell> = [],
     /// What the daughter will have, once she grows.
     pub child: [u8; 128] = [0u8; 128], pub budding: bool = false,
+    /// Its scent, by which kin know each other, and that of the daughter.
+    pub scent: [u8; 16] = [0u8; 16], pub hers: [u8; 16] = [0u8; 16],
     /// Food that is not used yet, which way the first cell faces, how far the swing is, and when and from whom it was born.
     pub store: i64 = 0, pub hx: f32 = 1.0, pub hy: f32 = 0.0, pub swing: f32 = 0.0, pub born: u64 = 0, pub id: u64 = 0, pub mother: u64 = 0,
     /// Handed down, and does nothing. It tells two halves apart, see `Pond.halves`.
@@ -122,10 +124,18 @@ pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
 
 /// A new body without any cells yet.
 pub fn body(g: [u8; 128], id: u64, store: i64) -> Body {
-    let parts = plan(g)
+    let b = Body { id: id, store: store }
+    b.becomes(g)
+    b
+}
+
+/// Gives it these genes, and the plan that goes with them.
+pub fn Body.becomes(mut b: Body, g: [u8; 128]) {
     let (leaf, all) = (0.0f32, 0.0f32)
-    for q in parts { leaf += q.leaf * q.r * q.r; all += q.r * q.r }
-    Body { genes: g, parts: parts, id: id, store: store, green: leaf / all }
+    b.genes = g
+    b.parts = plan(g)
+    for q in b.parts { leaf += q.leaf * q.r * q.r; all += q.r * q.r }
+    b.green = leaf / all
 }
 
 @inline
@@ -208,8 +218,10 @@ fn Body.eats(mut b: Body, much: i64, food: f32, keep: f32, from: u64) -> i64 {
 /// Flesh goes from one to the other. A little is left of the cell, and it can grow again.
 fn Pond.bitten(mut p: Pond, b: Bite) {
     let (prey, i) = (b.prey.to_u64(), b.cell.to_u64())
-    if differ(p.bodies[b.who.to_u64()].genes, p.bodies[prey].genes) < p.law.kin.to_u64() { return }
-    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - heavy(0.15))
+    let (a, c, far) = (p.bodies[b.who.to_u64()].scent, p.bodies[prey].scent, 0.0f32)
+    for k in 0u64..16 { if a[k] != c[k] { far += 1.0 } }
+    if far < p.law.kin { return }
+    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - heavy(0.1))
     if much <= 0 { return }
     p.bodies[prey].cells[i].mass -= much
     let plant = (much.to_f32() * p.bodies[prey].green).to_i64()
@@ -435,6 +447,8 @@ fn Pond.lives(mut p: Pond, mut r: std.rand.Rng) {
                 let d = body(b.child, p.ids, gift)
                 d.mother = b.id
                 d.mark = b.mark
+                d.scent = b.hers
+                d.whole = c.mass
                 d.hx = hx
                 d.hy = hy
                 d.born = p.tick
@@ -466,7 +480,8 @@ fn Body.grows(mut b: Body, l: Law, mut r: std.rand.Rng) {
     if n > b.parts.len() { return }
     if n == b.parts.len() {
         b.child = b.genes
-        while r.unit_f32() < l.err { b.child = mistake(b.child, b.parts, mut r) }
+        b.hers = b.scent
+        while r.unit_f32() < l.err { b.child = mistake(b.child, b.parts, mut r); b.hers[r.below(16)] = r.below(256).to_u8() }
         b.budding = true
     }
     // A new cell begins small, inside of its mother.

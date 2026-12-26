@@ -90,9 +90,6 @@ fn share(g: [u8; 128], kind: u64) -> (f32, f32, f32) {
 /// How much of 1 a gut gets out of food: 0 is a plant, 1 is meat, and crumbs are 0.5.
 pub fn digest(g: [u8; 128], food: f32) -> f32 { 1.0 - (g[GUT].to_f32() / 255.0 - food).abs() }
 
-/// In how many genes two differ.
-pub fn differ(a: [u8; 128], b: [u8; 128]) -> u64 { let n = 0u64; for k in 0..GENES { if a[k] != b[k] { n += 1 } }; n }
-
 /// The radius of a cell of that kind: 0.35 to 1.4.
 pub fn size(g: [u8; 128], kind: u64) -> f32 { 0.35 * (g[kind * ROW + SIZE].to_f32() / 127.5).exp2() }
 pub fn look(g: [u8; 128], kind: u64) -> u64 { FOODS + g[kind * ROW + LOOK].to_u64() % (LOOKS - FOODS) }

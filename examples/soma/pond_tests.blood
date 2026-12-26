@@ -62,6 +62,23 @@ fn Pond.whole(p: Pond) -> bool {
     true
 }
 
+/// The scent goes with the genes: a mistake changes a mark at most, and no mistake none.
+test "a daughter smells almost like her mother" {
+    for err in [0.0f32, 0.5] {
+        let (p, r, sum) = (alone(first(), Law { err: err }), sanguine.random(4, 0, 0), 0u64)
+        for _ in 0..200 {
+            let b = body(first(), 1, 100000)
+            b.cells.push(Cell { mass: heavy(b.parts[0].r) })
+            b.grows(p.law, mut r)
+            let far = 0u64
+            for k in 0u64..16 { if b.hers[k] != b.scent[k] { far += 1 } }
+            sum += far
+            assert far < 8
+        }
+        if err == 0.0 { assert sum == 0 } else { assert sum > 130 && sum < 260 }
+    }
+}
+
 test "matter stays the same, joints hold, and the same seed gives the same pond" {
     let (p, q) = (pond(5, 8, 8, Law {}), pond(5, 8, 8, Law {}))
     let much = p.matter()
@@ -289,20 +306,19 @@ test "a mother outlives a daughter who is far larger than she is, and hands down
     p.bodies[0].child = large
     for _ in 0..600 { if p.bodies.len() == 1 { p.step() } }
     p.step()
-    assert p.killed == 0 && p.bodies.len() == 2 && p.bodies[1].genes == large && p.bodies[1].mark == 2
+    assert p.killed == 0 && p.bodies.len() == 2 && p.bodies[1].whole > 10000 && p.bodies[1].genes == large && p.bodies[1].mark == 2
 }
 
-/// One with a mouth that touches another, who has a leaf or not, and differs in so many genes. How much each lost or got in a tick.
+/// One with a mouth that touches another, who has a leaf or not, and differs in so many marks of the scent. How much each lost or got in a tick.
 fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
     let (g, prey) = (drawn(0, 128), drawn(0, 128))
     g[BITE] = bite
     g[GUT] = gut
     prey[GUT] = gut
     prey[LEAF] = leaf
-    // Genes of a kind that neither has.
-    for k in differ(g, prey)..apart { prey[5 * ROW + k] = 77 }
     let p = alone(g, Law { flow: 0.0 })
     p.puts(prey, 21.2, 24.0)
+    for k in 0..apart { p.bodies[1].scent[k] = 77 }
     p.bodies[0].store = 100
     let (much, before) = (p.matter(), p.bodies[1].cells[0].mass)
     p.sort()
@@ -312,16 +328,16 @@ fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
 }
 
 test "a mouth bites others but not close kin, and the gut decides what it is worth" {
-    let (lost, plant, meat) = bites(255, 0, 255, 20)
+    let (lost, plant, meat) = bites(255, 0, 255, 16)
     assert lost > 300 && meat == 0 && (plant - lost * 9 / 10).abs() < 3
-    let (lost, plant, meat) = bites(255, 0, 0, 20)
+    let (lost, plant, meat) = bites(255, 0, 0, 16)
     assert lost > 300 && plant == 0 && meat == 0
-    let (lost, plant, meat) = bites(255, 255, 0, 20)
+    let (lost, plant, meat) = bites(255, 255, 0, 16)
     assert plant == 0 && (meat - lost * 9 / 10).abs() < 3
-    let (lost, plant, _) = bites(255, 128, 255, 20)
+    let (lost, plant, _) = bites(255, 128, 255, 16)
     assert plant > lost * 4 / 10 && plant < lost / 2
-    for (bite, apart) in [(255u8, 11u64), (0, 20)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
-    let (lost, _, _) = bites(255, 0, 0, 12)
+    for (bite, apart) in [(255u8, 7u64), (0, 16)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
+    let (lost, _, _) = bites(255, 0, 0, 8)
     assert lost > 300
 }
 
@@ -376,7 +392,25 @@ test "whoever loses an organ is marked, and so are its children" {
     let line = p.halves("leaves", 0)
     let (kept, lost) = (p.marked(1), p.marked(2))
     assert kept + lost == 15 && kept > 2 && lost > 2 && p.marked(0) == 16 && line == "leaves,$kept,$lost,$kept,$lost\n"
-    for b in p.bodies { let leafy = b.parts[0].leaf > 0.0; assert leafy == (b.mark == 1) && b.child == b.genes }
+    for b in p.bodies { let leafy = b.parts[0].leaf > 0.0; assert leafy == (b.mark == 1) && leafy == (b.green > 0.0) && b.child == b.genes }
+    // Children are marked too, and exact copies.
+    let (genes, ids) = ([b.genes for b in p.bodies], p.ids)
+    for b in 0..p.bodies.len() { p.bodies[b].store = 20000 }
+    for _ in 0..300 { p.step() }
+    assert p.ids > ids + 10
+    for b in p.bodies {
+        assert (b.mark == 1) == (b.parts[0].leaf > 0.0)
+        let known = false
+        for g in genes { if g == b.genes { known = true } }
+        assert known
+    }
+    // One cell has no joint to lose.
+    let m = alone(chain(0, 200, 60, 170), Law {})
+    let one = first()
+    one[FLEX] = 200
+    m.puts(one, 5.0, 5.0)
+    m.halves("muscles", 0)
+    assert m.bodies[0].mark > 0 && m.bodies[1].mark == 0
     q.halves("nothing", 0)
     assert q.marked(1) + q.marked(2) == 31
 }
@@ -432,6 +466,6 @@ test "words that make no sense are refused" {
     for w in ["", "1:2:3", "1:0:40:swim", "1:5:2:swim", "1:5:nan:swim", "1:5:40:nobody", "a:5:40:swim", "1:5:40:swim:1", "1:5:4:swim", "9999999999:5:40:swim"] { assert shot(w) is .None }
     assert !(shot("1:5:40:swim") is .None)
     let l = Law {}
-    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "é", "", "err=1", "springs=0", "slip=0.5", "round=50"] { assert !l.set(w) }
+    for w in ["flow", "flow=", "flow=x", "flow=-1", "flow=nan", "flow=1000", "none=1", "é", "", "err=1", "springs=0", "skill=0", "rich=0", "slip=0.5", "round=50"] { assert !l.set(w) }
     assert l.set("flow=0.5") && l.flow == 0.5
 }

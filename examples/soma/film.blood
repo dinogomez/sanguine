@@ -22,10 +22,10 @@ const GREEN: [f32; 3] = [0.30, 0.78, 0.16]
 pub fn Pond.picture(p: Pond, v: View) -> Vec<u8> needs { std.tasks.Tasks } {
     let skins: Vec<Skin> = []
     for b in p.bodies { if p.skin(b, v) is .Some(s) { skins.push(move s) } }
-    let specks: Vec<Speck> = []
+    let (specks, glow): (Vec<Speck>, f32) = ([], 0.44 * v.zoom)
     for q in p.specks {
         let (sx, sy) = v.place(q.x, q.y, p)
-        if sx > -20.0 && sy > -20.0 && sx < v.wide.to_f32() + 20.0 && sy < v.high.to_f32() + 20.0 { specks.push(Speck { x: sx, y: sy, kind: q.kind }) }
+        if sx > 0.0 - glow && sy > 0.0 - glow && sx < v.wide.to_f32() + glow && sy < v.high.to_f32() + glow { specks.push(Speck { x: sx, y: sy, kind: q.kind }) }
     }
     let out = Vec.filled(v.wide * v.high * 3, 0u8)
     std.tasks.par_for_chunks_mut(mut out.view_of_mut(), v.wide * 3) { y: u64, mut row: [u8] => paint(mut row, y, v, p.light(v.y + (y.to_f32() - 0.5 * v.high.to_f32()) / v.zoom), skins, specks) }
@@ -199,7 +199,8 @@ fn Skin.mouth(s: Skin, x: f32, y: f32) -> (f32, f32) {
 }
 
 /// One shot of a film: from which tick on, how many pictures, how many pixels to a unit, and whom it follows: `first` is the oldest body,
-/// `swim` the one that went farthest lately, and `most` one of the commonest build.
+/// `swim` the one that went farthest lately, `most` one of the commonest build, `leaf` the largest plant, and `bite` the one that has eaten
+/// the most of others with a mouth.
 pub struct Shot { pub at: u64 = 0, pub frames: u64 = 0, pub zoom: f32 = 0.0, pub who: str = "" }
 
 /// Reads `AT:FRAMES:ZOOM:WHO`.
@@ -209,7 +210,7 @@ pub fn shot(word: str) -> Option<Shot> {
     let (at, frames): (Option<u64>, Option<u64>) = (try p[0].parse_u64(), try p[1].parse_u64())
     let .Some(from) = at else { return .None }
     let s = Shot { at: from, frames: frames ?? 0, zoom: std.num.parse_f32(p[2]) ?? 0.0, who: p[3].clone() }
-    if s.frames == 0 || s.frames > 100000 || s.at > 1000000000 || !(s.zoom >= 9.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most") { return .None }
+    if s.frames == 0 || s.frames > 100000 || s.at > 1000000000 || !(s.zoom >= 9.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most" || s.who == "leaf" || s.who == "bite") { return .None }
     .Some(move s)
 }
 
@@ -220,6 +221,9 @@ fn Body.build(b: Body) -> str {
     s
 }
 
+/// What it has got from the flesh of others, if it has a mouth.
+fn Body.eaten(b: Body) -> f32 { for q in b.parts { if q.bite > 0.1 { return (b.fed[2] + b.fed[3]).to_f32() } }; -1.0 }
+
 /// Whom the camera follows.
 pub fn Pond.star(p: Pond, who: str) -> u64 {
     let (best, much) = (0u64, -1.0f32)
@@ -227,7 +231,7 @@ pub fn Pond.star(p: Pond, who: str) -> u64 {
     for i in 0..p.bodies.len() {
         let b = p.bodies[i]
         if b.cells.len() < b.parts.len() { continue }
-        let v = if who == "first" { 0.0f32 - b.born.to_f32() } else if who == "swim" { if b.parts.len() > 2 { b.went } else { -1.0 } } else { let n = 0.0f32; if b.parts.len() > 2 { for k in builds { if k == builds[i] { n += 1.0 } } }; n }
+        let v = if who == "first" { 0.0f32 - b.born.to_f32() } else if who == "swim" { if b.parts.len() > 2 { b.went } else { -1.0 } } else if who == "leaf" { b.green * b.whole.to_f32() } else if who == "bite" { b.eaten() } else { let n = 0.0f32; if b.parts.len() > 2 { for k in builds { if k == builds[i] { n += 1.0 } } }; n }
         if v > much || i == 0 { much = v; best = i }
     }
     p.bodies[best].id
