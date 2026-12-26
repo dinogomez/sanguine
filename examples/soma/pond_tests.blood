@@ -96,14 +96,28 @@ test "nobody swims if water resists the same in all directions" {
     assert far(chain(128, 230, 60, 150), Law { slip: 1.0 }, 1000) < 1.0
 }
 
-test "a cell goes to what draws it, and from what drives it away" {
+test "a cell goes to what draws it, and from what drives it away, as fast in every direction" {
     for (how, sign) in [(255u8, 1.0f32), (0u8, -1.0f32)] {
-        let p = alone(drawn(0, how), Law { flow: 0.0 })
-        p.specks = [(23.0, 24.0)]
-        for _ in 0..100 { p.sort(); p.moves() }
-        assert sign * (p.bodies[0].cells[0].x - 20.0) > 0.1
-        assert (p.bodies[0].cells[0].y - 24.0).abs() < 0.001
+        let went = 0.0f32
+        for (x, y) in [(23.0f32, 24.0f32), (20.0, 27.0)] {
+            let p = alone(drawn(0, how), Law { flow: 0.0 })
+            p.specks = [(x, y)]
+            for _ in 0..100 { p.sort(); p.moves() }
+            let (dx, dy) = (p.bodies[0].cells[0].x - 20.0, p.bodies[0].cells[0].y - 24.0)
+            assert sign * (dx + dy) > 0.1 && dx.abs().min(dy.abs()) < 0.001
+            assert went == 0.0 || (went - dx - dy).abs() < 0.001
+            went = dx + dy
+        }
     }
+}
+
+test "a cell between two specks goes to the closer one, and does not rest between them" {
+    let p = alone(drawn(0, 255), Law { flow: 0.0 })
+    p.bodies[0].store = 0
+    p.specks = [(17.0, 24.0), (22.5, 24.0)]
+    for _ in 0..300 { p.sort(); p.moves(); p.bodies[0].store = 0 }
+    let (x, _) = p.specks[0]
+    assert p.specks.len() == 1 && x == 17.0
 }
 
 test "one that is drawn and one that is driven away make a chase" {
@@ -114,6 +128,14 @@ test "one that is drawn and one that is driven away make a chase" {
     for _ in 0..400 { p.sort(); p.moves() }
     let (a, b) = (p.bodies[0].cells[0].x, p.bodies[1].cells[0].x)
     assert a > 21.0 && b > 24.0 && b > a
+}
+
+test "what is drawn to each other comes close, and does not press" {
+    let p = alone(drawn(1, 255), Law {})
+    p.puts(drawn(1, 255), 23.0, 24.0)
+    for _ in 0..1000 { p.sort(); p.moves() }
+    let d = across(p.bodies[0].cells[0].x, p.bodies[1].cells[0].x, p.wide)
+    assert d < 1.5 && d >= 2.0 * p.bodies[0].cells[0].r()
 }
 
 test "bodies that overlap push each other apart, and cells that are joined do not" {
@@ -146,12 +168,18 @@ test "a cell grows into the body that its genes say, and has a child just like i
     let g = chain(64, 100, 60, 100)
     let p = alone(g, Law { err: 0.0 })
     p.bodies[0].cells.truncate(1)
+    p.bodies[0].hx = 0.0
+    p.bodies[0].hy = 1.0
     p.bodies[0].store = 20000
     p.loose = 3000000
     p.law.well = 0.01
+    while p.bodies.len() == 1 && p.tick < 3000 { p.step() }
+    // She looks the way that she grew.
+    let (up, c) = (p.bodies[0].cells[3], p.bodies[1].cells[0])
+    let (dx, dy) = (across(up.x, c.x, p.wide), across(up.y, c.y, p.high))
+    assert (dx * p.bodies[1].hx + dy * p.bodies[1].hy) / (dx * dx + dy * dy).sqrt() > 0.99
     for _ in 0..1500 { p.step() }
     assert p.bodies[0].cells.len() >= p.bodies[0].parts.len() && p.bodies[0].parts.len() == 4
-    assert p.bodies.len() > 1
     for b in p.bodies { assert b.genes == g }
 }
 

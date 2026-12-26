@@ -62,9 +62,9 @@ pub struct Body {
     pub ox: f32 = 0.0, pub oy: f32 = 0.0, pub went: f32 = 0.0,
 }
 
-/// Anything that is somewhere: a cell of a body, or a speck.
+/// Anything that is somewhere: a cell, or speck number `who`.
 @derive(Copy)
-priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0 }
+priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0 }
 
 pub struct Pond {
     pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {}, pub wide: f32 = 0.0, pub high: f32 = 0.0,
@@ -127,7 +127,7 @@ fn Pond.sort(mut p: Pond) {
     let all: Vec<Spot> = []
     for b in 0..p.bodies.len() { for i in 0..p.bodies[b].cells.len() {
         let (c, young) = (p.bodies[b].cells[i], i >= p.bodies[b].parts.len())
-        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32() })
+        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, })
     } }
     for i in 0..p.specks.len() { let (x, y) = p.specks[i]; all.push(Spot { x: x, y: y, who: i.to_u32() }) }
     let n = (p.wide / SIGHT).to_u64() * (p.high / SIGHT).to_u64()
@@ -147,7 +147,7 @@ fn Pond.moves(mut p: Pond) {
     let bodies = std.mem.take(mut p.bodies)
     for b in 0..bodies.len() {
         let body = std.mem.take(mut bodies[b])
-        p.loose += p.feels(mut body, b.to_u32(), mut taken)
+        p.loose += p.feels(mut body, mut taken)
         bodies[b] = move body
     }
     p.bodies = move bodies
@@ -157,7 +157,7 @@ fn Pond.moves(mut p: Pond) {
 }
 
 /// What draws and pushes each cell of a body. It eats specks that it touches, while there is room. Says how much it used up.
-fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
+fn Pond.feels(p: Pond, mut b: Body, mut taken: Vec<bool>) -> i64 {
     let (l, n, cost) = (p.law, b.cells.len(), 0.0f32)
     let force = [(0.0f32, 0.0f32) for _ in 0..n]
     let (w, h, room) = ((p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), b.room(l))
@@ -177,10 +177,12 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>) -> i64 {
                 let (d, touch) = (d2.sqrt(), r + s.r)
                 if s.look == 0 {
                     if d < touch + 0.35 && !taken[s.who.to_u64()] && b.store + SPECK <= room { taken[s.who.to_u64()] = true; b.store += SPECK; continue }
-                } else {
-                    let o = s.cell.to_u64()
-                    let joined = s.who == who && (part.up == o || b.part(o).up == i)
-                    if d < touch { if !joined { let f = 0.2 * (touch - d) / d; px -= f * dx; py -= f * dy }; continue }
+                } else if d < touch {
+                    // Two that are joined push each other just as hard along their joint, and nothing comes of it.
+                    let f = 0.2 * (touch - d) / d
+                    px -= f * dx
+                    py -= f * dy
+                    continue
                 }
                 // Food is felt the more the closer it is, or a cell would rest halfway between two specks. Cells are felt most at a quarter of
                 // the way, and not at all where they touch, so that what is drawn does not stick.
