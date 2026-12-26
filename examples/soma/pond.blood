@@ -79,8 +79,9 @@ pub struct Body {
     pub store: i64 = 0, pub hx: f32 = 1.0, pub hy: f32 = 0.0, pub swing: f32 = 0.0, pub born: u64 = 0, pub id: u64 = 0, pub mother: u64 = 0,
     /// Handed down, and does nothing. It tells two halves apart, see `Pond.halves`.
     pub mark: u8 = 0,
-    /// The most flesh that it had, how much of it is leaf, and how much it got in its life from light, crumbs, plants and meat.
-    pub whole: i64 = 0, pub green: f32 = 0.0, pub fed: [i64; 4] = [0i64; 4],
+    /// The most flesh that it had, how much of it is leaf, and how much it got in its life from light, crumbs, plants and meat,
+    /// and how much of that it bit off others.
+    pub whole: i64 = 0, pub green: f32 = 0.0, pub fed: [i64; 4] = [0i64; 4], pub bit: i64 = 0,
     /// Where it was a while ago, and how far it went from there in 100 ticks.
     pub ox: f32 = 0.0, pub oy: f32 = 0.0, pub went: f32 = 0.0,
 }
@@ -117,6 +118,7 @@ pub fn pond(seed: u64, wide: u64, high: u64, law: Law) -> Pond {
     p.loose = p.all - b.matter()
     p.bodies.push(move b)
     p.law.dry = 0.0
+    // Most of the matter lies about as specks at first, and little comes up near a cell that has eaten all around it. So it pays to go elsewhere.
     for _ in 0..1500 { p.wells(0.001, mut r) }
     p.law.dry = law.dry
     p
@@ -226,8 +228,9 @@ fn Pond.bitten(mut p: Pond, b: Bite) {
     p.bodies[prey].cells[i].mass -= much
     let plant = (much.to_f32() * p.bodies[prey].green).to_i64()
     let who = b.who.to_u64()
-    p.loose += p.bodies[who].eats(plant, 0.0, p.law.keep, 2)
-    p.loose += p.bodies[who].eats(much - plant, 1.0, p.law.keep, 3)
+    let left = p.bodies[who].eats(plant, 0.0, p.law.keep, 2) + p.bodies[who].eats(much - plant, 1.0, p.law.keep, 3)
+    p.bodies[who].bit += much - left
+    p.loose += left
 }
 
 /// How bright it is there, from 0 to 1. The water is murky at first, and clears slowly after `dawn` thousand ticks.

@@ -327,6 +327,7 @@ fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
     p.sort()
     p.moves()
     assert p.matter() == much
+    assert p.bodies[0].bit == p.bodies[0].fed[2] + p.bodies[0].fed[3]
     (before - p.bodies[1].cells[0].mass, p.bodies[0].fed[2], p.bodies[0].fed[3])
 }
 
