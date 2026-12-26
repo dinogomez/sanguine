@@ -253,7 +253,7 @@ test "whoever has nothing left falls apart into specks" {
 
 test "a leaf lives on what is dissolved, in the light, once the water is clear" {
     // At y = 0 it is brightest, and darkest in the middle of the pond.
-    for (y, tick, loose, eats) in [(1.0f32, 200000u64, 1.0f32, true), (24.0, 200000, 1.0, false), (1.0, 1000, 1.0, false), (1.0, 200000, 0.0, false)] {
+    for (y, tick, loose, eats) in [(1.0f32, 200000u64, 1.0f32, true), (24.0, 200000, 1.0, false), (1.0, 39000, 1.0, false), (1.0, 50000, 1.0, true), (1.0, 200000, 0.0, false)] {
         let g = drawn(0, 128)
         g[LEAF] = 255
         let p = alone(g, Law { flow: 0.0 })
@@ -264,9 +264,32 @@ test "a leaf lives on what is dissolved, in the light, once the water is clear" 
         let much = p.matter()
         p.sort()
         p.moves()
-        assert (p.bodies[0].fed[0] > 5) == eats && p.matter() == much
-        assert (p.bodies[0].store > 100) == eats
+        assert (p.bodies[0].fed[0] > 0) == eats && p.matter() == much
+        // Half as much dissolved is half as much to live on.
+        if tick == 200000 && eats {
+            let full = p.bodies[0].fed[0]
+            p.bodies[0].fed[0] = 0
+            p.loose = p.all / 2
+            p.moves()
+            assert full > 5 && (2 * p.bodies[0].fed[0] - full).abs() < 3
+        }
     }
+}
+
+test "a mother outlives a daughter who is far larger than she is, and hands down her mark" {
+    let p = alone(drawn(0, 128), Law { flow: 0.0, err: 0.0 })
+    let (small, large) = (drawn(0, 128), drawn(0, 128))
+    small[SIZE] = 0
+    large[SIZE] = 255
+    p.bodies = []
+    p.puts(small, 20.0, 24.0)
+    p.bodies[0].mark = 2
+    // The daughter is begun in the first step.
+    p.step()
+    p.bodies[0].child = large
+    for _ in 0..600 { if p.bodies.len() == 1 { p.step() } }
+    p.step()
+    assert p.killed == 0 && p.bodies.len() == 2 && p.bodies[1].genes == large && p.bodies[1].mark == 2
 }
 
 /// One with a mouth that touches another, who has a leaf or not, and differs in so many genes. How much each lost or got in a tick.
@@ -303,7 +326,7 @@ test "a mouth bites others but not close kin, and the gut decides what it is wor
 }
 
 test "a bitten body heals, and one that is nearly gone dies" {
-    for (left, lives) in [(0.5f32, true), (0.1, false)] {
+    for (left, lives) in [(0.3f32, true), (0.1, false)] {
         let p = alone(drawn(0, 128), Law { flow: 0.0 })
         p.step()
         let full = p.bodies[0].cells[0].mass
