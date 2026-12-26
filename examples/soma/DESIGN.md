@@ -6,21 +6,24 @@ choose who appears, what they look like, or in what order.
 ## The rules
 
 1. **Matter.** There is one stuff, never made or lost: flesh, stored food, remains, or dissolved.
-2. **Power.** Vents in the deeps give warmth, day and night, shared by the makers close by. Now and then one goes out and another opens. Light is strong
-   over the shallows and weak over the deeps, and comes and goes with the day.
+2. **Power.** Vents in the deeps give warmth, day and night. A vent has only so much, shared by the makers close by. Now and then one goes out and another
+   opens. Light is strong over the shallows and weak over the deeps, and comes and goes with the day.
 3. **Living** uses up food, and moving uses more. Used food dissolves. Whoever has none left, or has lost four fifths of its flesh, dies, and a few die by
-   accident. The dead fall into pieces.
-4. **One base cell.** Every cell is the same cell, with a size and a share of five tools: maker, mouth, muscle, foot, sense. They share its room, and half a
-   tool does less than half the work. Room that no tool uses stores food.
+   accident. The dead fall into pieces, and any cell that touches a piece can swallow it.
+4. **One base cell.** Every cell is the same cell, with a size and a share of five tools: maker, mouth, muscle, foot, sense. They share its room. Half a tool
+   does less than half the work, but the first bit of a sense counts most. Every cell can store some food, and room without a tool stores more.
 5. **Maker.** It turns dissolved matter into food, by warmth or by light. One inherited number tunes it, and in between it is poor at both.
-6. **Mouth.** It bites what it touches, but not close kin. A gut that suits plants is bad at meat. The stalk of a leaf is too tough.
+6. **Mouth.** It bites the living flesh it touches, but not close kin. A gut that suits plants is bad at meat. The stalk of a leaf is too tough.
 7. **Muscle** bends a joint. The water is thick and resists a cell more across than along, so a body that bends in the right way swims.
-8. **Foot.** The current carries whoever does not hold on. A foot holds the floor and creeps towards what draws the body.
-9. **Senses.** A cell notices what is close, and a sense organ what is far: by smell, or by sight where there is light. The genes say what draws the body,
-   what drives it away, and how much faster it then moves. The smell of danger is a mouth with a gut for meat.
+8. **Foot.** The current carries whoever does not hold on. A foot holds the floor, and creeps.
+9. **Senses.** A plain cell is blind: it notices nothing, not even its neighbours. A nose smells a few cells away, day and night. An eye sees twice as far, but
+   only what stands in light. Both notice maker, flesh, mouth and remains, not kin, and not what is already eaten bare. They only tell where. The genes say what
+   draws the body and what drives it away, and feet and muscles do the moving.
 10. **Growth.** A fed body adds cells as its plan says and keeps a reserve. Grown, it buds one cell with a copy of the plan, sometimes with a mistake.
 
-Cells that overlap push each other apart, as now.
+Cells that overlap push each other apart, and cells of one body pull on each other, as now.
+
+**The first cell** is mostly maker, tuned to warmth, with a small foot. It has no mouth, muscle or sense, and all other matter is dissolved.
 
 ## The base cell and what can grow from it
 
@@ -34,10 +37,18 @@ The plan is a list of up to 8 kinds of cell. Each has a size, its share of the t
 Nobody is given these. **A new organ comes from a part that is copied, and a copy that changes.** The copy changes nothing at birth, so it does no harm. Today a
 copy overwrites a part that works.
 
-## Day and night
+## Numbers to begin with
 
-800 ticks, half of them dark, and noon three times as bright as now, so that a day brings as much light. By calculation a night then costs a plant about half of
-its own weight in food, and more if its cells are small. Whoever stores and saves should win. Eyes fail at night, noses do not.
+| | |
+|---|---|
+| A full nose, a full eye | reach 5 and 10 from the rim of the cell that has the organ. The first tenth of a nose already reaches about 1.5. A grown plain cell is 1.2 wide |
+| What a plain cell can store | twice its flesh, and up to twice more for room without a tool |
+| Vents | 5, only in the darker half, each reaching 9 and giving .05 a tick in all |
+| A vent goes out | never in step 2, once in 50,000 ticks from step 3 on |
+| Foot | creeps up to .02 a tick, and holds against a current up to its grip |
+| Day | 800 ticks, half of them dark. Light stays between 0 and 1, and makers of light work three times as well as leaves do now, so that a day brings as much |
+
+By calculation a night costs a cell of radius .6 half of its weight in food, and a smaller one more. Whoever stores and saves should win.
 
 ## What was tested first
 
@@ -63,14 +74,19 @@ The numbers of the present pond are good enough for that, and stay.
 
 ## Order of building
 
-Each step is tried alone, against the same ponds without it.
+Each step runs in 8 ponds with it and the same 8 without it. Numbers are averages over the last quarter, and "better" means in 7 of 8. The marks:
 
-1. Mistakes that copy a part without harm.
-2. Vents, shallows and deeps, and the maker with its tune. Crumbs only at the start. The timer for the light goes. *First film: life at a vent, and perhaps the first light eaters.*
-3. Day, stores and reserve.
-4. Foot, and a current that carries bodies.
-5. Hand-made plants, grazers, hunters, worms and stars together. Whoever cannot live there when made by hand will not evolve and stay. Change numbers only here.
-6. From one cell, in a larger pond, on seeds never used, with the marks for success written down before.
+1. **Mistakes that copy a part.** The grown body of a daughter stays the same, for random plans.
+2. **Vents, shallows and deeps, the maker with its tune, blind cells, noses and eyes, no crumbs.** Life lasts 100,000 ticks in 7 of 8. *First film: life at a vent.*
+3. **Foot, and a current that carries bodies.** Vents can go out now. New vents get settled, and whoever loses its feet at a vent does worse.
+4. **Day, stores and an inherited reserve.** Light eaters are still there after 50 nights in 6 of 8.
+5. **Hand-made** plants, grazers, hunters, worms and stars together. 20 or more of each kind are alive after 100,000 ticks in 6 of 8. A plant that is grazed to the
+   stalk grows back. Whoever cannot live there when made by hand will not evolve and stay. Change numbers only here.
+6. **From one cell**, in a larger pond, on seeds never used. What counts is in how many of 8 there are 20 or more makers and 20 or more biters at the same time.
+
+Each step also brings its drawing and its books. The film shows the glow of a vent, makers from rust to green by their tune, feet, night, and the whole pond at once
+in fast motion. The table tells warmth, light, remains, bitten plants and bitten animals apart, and lists the commonest builds. Fleeing is counted only among those
+who have an organ and somebody within its reach.
 
 ## What may fail
 
