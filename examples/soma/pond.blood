@@ -5,7 +5,7 @@
 ///  2. Living uses food up, and moving more so. What is used up dissolves, and wells up again as specks. There is always the same amount.
 ///  3. A body grows cell by cell, as its genes say. Mothers and daughters stay joined, and each joint has an angle that it comes back to.
 ///  4. Some joints swing. This is thick water, like mud: it resists a cell of a body more across than along, so a body that bends in the
-///     right way swims. Nothing else moves it when it swings: what it pushes back pushes it on.
+///     right way swims. If the first cell has muscle it swings a tail, which pushes a small body well and a large one hardly. Nothing else moves it when it swings: what it pushes back pushes it on.
 ///  5. Every cell is drawn to whatever looks a certain way, or driven from it, as its genes say. It notices what is closer than `FEEL` to its
 ///     rim, and that works only on the cell itself: what draws it is not drawn in turn. Only within a body it is, just as strongly. So a
 ///     body can fold itself, but not pull itself along. A drawing on the first cell can also make all joints swing faster or slower, and lean
@@ -56,9 +56,9 @@ pub struct Law {
     pub live: f32 = 0.0008, pub each: f32 = 0.0001,
     /// How fast joints swing, what it costs to move the water by that, and to follow what draws it.
     pub beat: f32 = 0.3, pub toil: f32 = 0.002, pub crawl: f32 = 0.004,
-    /// How strongly a cell of radius 1 can follow what draws it, how much joints give way,
+    /// How strongly a cell of radius 1 can follow what draws it, and push with a tail, how much joints give way,
     /// and how many times harder it is to go across than along.
-    pub draw: f32 = 0.02, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
+    pub draw: f32 = 0.02, pub tail: f32 = 0.03, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
     /// How much a body puts into growing in a tick, how much it can hold for each unit of itself, and how much a daughter gets of that.
     pub grow: f32 = 0.03, pub hold: f32 = 2.0, pub gift: f32 = 0.35,
     /// How much of its own weight a leaf takes up in a tick in full light if everything is dissolved, how much a mouth of radius 1
@@ -343,7 +343,7 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
         push(mut force, i, px + much * sx, py + much * sy)
         for (o, fx, fy) in own { push(mut force, o, 0.0 - much * fx, 0.0 - much * fy) }
     }
-    cost += b.swims(l, p.wide, p.high, force)
+    cost += b.swims(l, p.wide, p.high, mut force)
     let sun = 0.0f32
     for i in 0..n {
         let (c, q) = (b.cells[i], b.part(i))
@@ -430,12 +430,17 @@ fn unit(x: f32, y: f32) -> (f32, f32) { let d = (x * x + y * y).sqrt(); if d > 0
 
 /// Bends the joints, and finds the one way for the body to go and turn in which the resistance of the water comes to just what pushes
 /// and draws it from outside. Says what that costs.
-fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>) -> f32 {
+fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, mut force: Vec<(f32, f32)>) -> f32 {
     let n = b.cells.len()
     let more = if b.stir > 0.0 { b.stir.min(1.0) * (b.genes[CHASE].to_f32() - 128.0) } else { b.stir.max(-1.0) * (128.0 - b.genes[FLEE].to_f32()) } / 64.0
     // Worms steer like that: while they swim, they stay bent a little to one side.
     let lean = b.lean * (b.genes[STEER].to_f32() - 128.0) / 64.0
-    b.swing += l.beat * rate(b.genes) * (1.0 + more).clamp(0.0, 2.0)
+    let quick = rate(b.genes) * (1.0 + more).clamp(0.0, 2.0)
+    b.swing += l.beat * quick
+    // A tail pushes the first cell on, and aside if it leans. Like a worm it can do so only because the water resists more across than along.
+    let tail = l.tail * b.part(0).flex * quick * b.cells[0].r() * (l.slip - 1.0) / 3.0
+    push(mut force, 0, tail * b.hx, tail * b.hy)
+    let aside = tail * b.cells[0].r() * lean
     if b.swing > 6.2831853 { b.swing -= 6.2831853 }
     // Where each cell is from the first one, before.
     let old = [(across(b.cells[0].x, c.x, wide), across(b.cells[0].y, c.y, high)) for c in b.cells]
@@ -484,7 +489,7 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
     for _ in 0..40 {
         let (co, si) = (w.cos(), w.sin())
         let (a, d, f, g, h, k) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
-        let (fx, fy, ft) = (0.0f32, 0.0f32, 0.0f32)
+        let (fx, fy, ft) = (0.0f32, 0.0f32, aside)
         cost = 0.0
         for i in 0..n {
             let (c, (x, y), (ox, oy), (px, py), (wx, wy)) = (b.cells[i], new[i], old[i], force[i], was[i])
@@ -532,7 +537,7 @@ fn Body.swims(mut b: Body, l: Law, wide: f32, high: f32, force: Vec<(f32, f32)>)
     b.hx = b.cells[0].ux
     b.hy = b.cells[0].uy
     b.pace = 0.9 * b.pace + 0.1 * (vx * vx + vy * vy).sqrt()
-    l.toil * cost.max(0.0)
+    l.toil * cost.max(0.0) + l.crawl * tail
 }
 
 @inline

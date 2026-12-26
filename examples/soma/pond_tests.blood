@@ -549,13 +549,13 @@ test "whoever loses an organ is marked, and so are its children" {
         for g in genes { if g == b.genes { known = true } }
         assert known
     }
-    // One cell has no joint to lose.
-    let m = alone(chain(0, 200, 60, 170), Law {})
+    // One cell can have a tail, or none to lose.
+    let m = alone(first(), Law {})
     let one = first()
     one[FLEX] = 200
     m.puts(one, 5.0, 5.0)
     m.halves("muscles", 0, 0)
-    assert m.bodies[0].mark > 0 && m.bodies[1].mark == 0
+    assert m.bodies[0].mark == 0 && m.bodies[1].mark > 0
     q.halves("nothing", 0, 0)
     assert q.marked(1) + q.marked(2) == 31
 }
@@ -666,4 +666,34 @@ test "a worm turns to what draws it, and away from what drives it, and only if i
     assert hunts(255, 0) > straight + 0.5
     // Without the gene it is only the pull on the first cell, and that is hardly anything.
     assert (hunts(255, 128) - straight).abs() < 0.5
+}
+
+test "a tail pushes one cell on, a large body hardly, and turns it to what it wants" {
+    let g = first()
+    g[FLEX] = 128
+    let went = far(g, Law { flow: 0.0, harm: 0.0 }, 100)
+    assert went > 1.0 && far(g, Law { flow: 0.0, harm: 0.0, slip: 1.0 }, 100) < 0.01
+    let long = chain(192, 0, 0, 170)
+    long[FLEX] = 128
+    assert far(long, Law { flow: 0.0, harm: 0.0 }, 100) < 0.4 * went
+    // Something behind it that it can hear: it turns round only if it steers.
+    g[SENSE] = 128
+    g[WHICH] = EAR.to_u8()
+    g[PULL + MOVES] = 255
+    for (steer, near) in [(255u8, true), (128, false), (0, false)] {
+        g[STEER] = steer
+        let p = alone(g, Law { flow: 0.0, bite: 0.0, harm: 0.0, draw: 0.0 })
+        let c = p.bodies[0].cells[0]
+        p.puts(first(), c.x - 3.0, c.y + 1.5)
+        let least = 9.0f32
+        for _ in 0..500 {
+            p.bodies[1].pace = 1.0
+            p.sort()
+            p.moves()
+            let (c, d) = (p.bodies[0].cells[0], p.bodies[1].cells[0])
+            let (dx, dy) = (across(c.x, d.x, p.wide), across(c.y, d.y, p.high))
+            least = least.min((dx * dx + dy * dy).sqrt())
+        }
+        if (least < 1.5) != near { assert "$steer $least" == "" }
+    }
 }

@@ -14,7 +14,7 @@ pub const MOST: u64 = 40
 
 pub const LOOK: u64 = 0
 pub const SIZE: u64 = 1
-/// How far the joint to its mother swings, and by how much it is behind her.
+/// How far the joint to its mother swings, and by how much it is behind her. The first cell has no mother, and swings a tail.
 pub const FLEX: u64 = 2
 pub const LAG: u64 = 3
 /// Two sorts of daughters: of which kind, in which direction, and how many (none, one, or a mirrored pair).
@@ -74,8 +74,8 @@ pub fn first() -> [u8; 167] {
 /// The grown body, mothers before their daughters. A kind buds only itself, `RUN` times, and later kinds, so every body is finished
 /// some time.
 pub fn plan(g: [u8; 167]) -> Vec<Part> {
-    let (_, leaf, bite, sense) = share(g, 0)
-    let parts: Vec<Part> = [Part { r: size(g, 0), leaf: leaf, bite: bite, sense: sense, which: which(g, 0) }]
+    let (flex, leaf, bite, sense) = share(g, 0)
+    let parts: Vec<Part> = [Part { r: size(g, 0), flex: 0.8 * flex.sqrt(), leaf: leaf, bite: bite, sense: sense, which: which(g, 0) }]
     let runs: Vec<u32> = [0]
     let i = 0u64
     while i < parts.len() {

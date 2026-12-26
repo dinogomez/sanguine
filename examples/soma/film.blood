@@ -1,6 +1,7 @@
 /// Pictures of bodies as one would see them through a microscope: each has one smooth skin around all its cells, and what is inside shines
 /// through. The rim has the colour of what a cell looks like to others. Leaves are green inside and full of grains, joints that swing have
-/// red fibres, and a mouth is a gap with teeth. The brighter half of the pond is lit.
+/// red fibres, and a mouth is a gap with teeth. An eye is a white ball, a nose is a pair of feelers, an ear is a ring of fine hairs, and who
+/// calls has rings around it. A first cell with muscle has a tail. The brighter half of the pond is lit.
 namespace soma
 
 /// What part of the pond a picture shows: its middle, how many pixels a unit is, and how large the picture is.
@@ -13,7 +14,11 @@ priv struct Bone { ax: f32 = 0.0, ay: f32 = 0.0, bx: f32 = 0.0, by: f32 = 0.0, r
 /// A mouth: where its cell is, which way it opens, the radius of the cell, and how much of the cell it is.
 @derive(Copy)
 priv struct Jaw { x: f32 = 0.0, y: f32 = 0.0, ux: f32 = 0.0, uy: f32 = 0.0, r: f32 = 0.0, bite: f32 = 0.0 }
-priv struct Skin { bones: Vec<Bone>, jaws: Vec<Jaw>, left: f32, right: f32, top: f32, low: f32 }
+/// A sense organ of sort `what`, or a tail: where its cell is, which way is front, the radius, how much of it there is, and how far it swings.
+@derive(Copy)
+priv struct Organ { what: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, ux: f32 = 0.0, uy: f32 = 0.0, r: f32 = 0.0, much: f32 = 0.0, swing: f32 = 0.0 }
+const TAIL: u64 = 4
+priv struct Skin { bones: Vec<Bone>, jaws: Vec<Jaw>, organs: Vec<Organ>, left: f32, right: f32, top: f32, low: f32 }
 
 const TINTS: [[f32; 3]; 8] = [[1.0, 0.82, 0.45], [0.35, 0.80, 0.25], [1.0, 0.30, 0.25], [0.25, 0.85, 0.80], [1.0, 0.66, 0.25], [0.62, 0.48, 1.0], [0.92, 0.92, 0.85], [1.0, 0.42, 0.62]]
 const GREEN: [f32; 3] = [0.30, 0.78, 0.16]
@@ -38,7 +43,7 @@ fn View.place(v: View, x: f32, y: f32, p: Pond) -> (f32, f32) {
 }
 
 fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
-    let s = Skin { bones: [], jaws: [], left: 1.0e9, right: -1.0e9, top: 1.0e9, low: -1.0e9 }
+    let s = Skin { bones: [], jaws: [], organs: [], left: 1.0e9, right: -1.0e9, top: 1.0e9, low: -1.0e9 }
     let (x0, y0) = v.place(b.cells[0].x, b.cells[0].y, p)
     for i in 0..b.cells.len() {
         let part = b.part(i)
@@ -54,9 +59,19 @@ fn Pond.skin(p: Pond, b: Body, v: View) -> Option<Skin> {
         if i > 0 || b.cells.len() == 1 {
             s.bones.push(Bone { ax: ux, ay: uy, bx: cx, by: cy, ra: up.r() * v.zoom, rb: r, a: b.tint(part.up), b: b.tint(i), flex: part.flex, la: b.part(part.up).leaf, lb: part.leaf })
         }
+        // Front is away from the daughters for the first cell, and away from their mothers for the others.
+        let (dx, dy) = if i > 0 { (c.ux, c.uy) } else if b.cells.len() == 1 { (b.hx, b.hy) } else { (0.0 - b.cells[1].ux, 0.0 - b.cells[1].uy) }
+        if part.sense > 0.05 { s.organs.push(Organ { what: part.which, x: cx, y: cy, ux: dx, uy: dy, r: r, much: part.sense.sqrt(), swing: b.swing }) }
+        if i == 0 && part.flex > 0.1 { s.organs.push(Organ { what: TAIL, x: cx, y: cy, ux: b.hx, uy: b.hy, r: r, much: part.flex, swing: b.swing }) }
+        if part.sense > 0.05 || i == 0 && part.flex > 0.1 {
+            // Feelers, hairs, rings and tails stick out.
+            s.left = s.left.min(cx - 4.0 * r)
+            s.right = s.right.max(cx + 4.0 * r)
+            s.top = s.top.min(cy - 4.0 * r)
+            s.low = s.low.max(cy + 4.0 * r)
+        }
         if part.bite > 0.1 {
-            // The first cell opens away from its daughters, the last ones away from their mothers, and those between to both sides.
-            let (dx, dy) = if i > 0 { (c.ux, c.uy) } else if b.cells.len() == 1 { (b.hx, b.hy) } else { (0.0 - b.cells[1].ux, 0.0 - b.cells[1].uy) }
+            // Those between their mothers and their daughters open to both sides.
             let between = false
             if i > 0 { for k in i + 1..b.cells.len() { if b.part(k).up == i { between = true } } }
             let jaw = Jaw { x: cx, y: cy, ux: dx, uy: dy, r: r, bite: part.bite }
@@ -103,6 +118,7 @@ fn paint(mut row: [u8], y: u64, v: View, sun: f32, skins: Vec<Skin>, specks: Vec
         if py < s.top - more || py > s.low + more { continue }
         for x in (s.left - more).max(0.0).to_u64()..std.num.min((s.right + more).max(0.0).to_u64() + 1, v.wide) {
             light[x] = s.over(light[x], x.to_f32() + 0.5, py, z)
+            for o in s.organs { light[x] = o.over(light[x], x.to_f32() + 0.5, py) }
         }
     }
     for x in 0..v.wide { for k in 0u64..3 { row[3 * x + k] = (light[x][k].clamp(0.0, 1.0).sqrt() * 255.0).to_u8() } }
@@ -180,6 +196,56 @@ fn Skin.over(s: Skin, under: [f32; 3], x: f32, y: f32, z: f32) -> [f32; 3] {
     out
 }
 
+/// What one sees where an organ lies over `under`.
+@inline
+fn Organ.over(o: Organ, under: [f32; 3], x: f32, y: f32) -> [f32; 3] {
+    // From the middle of the cell to the front, and to the side, in radii.
+    let (dx, dy) = ((x - o.x) / o.r, (y - o.y) / o.r)
+    let far = (dx * dx + dy * dy).sqrt()
+    if far > 4.0 { return under }
+    let (ahead, side) = (dx * o.ux + dy * o.uy, dx * o.uy - dy * o.ux)
+    let (rgb, much) = ([0.95f32, 0.93, 0.85], 0.0f32)
+    if o.what == EYE {
+        let ball = 0.25 + 0.4 * o.much
+        much = ((ball - far) * o.r + 0.5).clamp(0.0, 1.0)
+        // The pupil looks ahead.
+        let (px, py) = (ahead - 0.3 * ball, side)
+        let dark = ((0.55 * ball - (px * px + py * py).sqrt()) * o.r + 0.5).clamp(0.0, 1.0)
+        for k in 0u64..3 { rgb[k] = rgb[k] * (1.0 - 0.96 * dark) }
+    } else if o.what == NOSE {
+        // Two feelers that curve outwards, each with a knob.
+        let long = 0.9 + 0.9 * o.much
+        let (t, s) = (((ahead - 0.6) / long).clamp(0.0, 1.0), side.abs())
+        let (ex, ey) = (ahead - 0.6 - t * long, s - 0.3 - 0.7 * t * t)
+        let (kx, ky) = (ahead - 0.6 - long, s - 1.0)
+        much = line((ex * ex + ey * ey).sqrt() / (1.0 + t), 0.07, o.r).max(line((kx * kx + ky * ky).sqrt(), 0.16, o.r))
+    } else if o.what == EAR {
+        // Hairs all around, every ninth of a half turn.
+        let turn = side.atan2(ahead) / 3.1415927 * 9.0
+        much = line((turn - turn.round()).abs() * far * 0.349, 0.045, o.r) * if far > 0.9 && far < 1.2 + 0.7 * o.much { 0.9 } else { 0.0 }
+    } else if o.what == ECHO {
+        // Rings that travel outwards.
+        let ring = far * 1.6 - 0.32 * o.swing
+        much = line((ring - ring.round()).abs() / 1.6, 0.05, o.r) * ((3.6 - far) / 2.6).clamp(0.0, 1.0) * if far > 1.0 { 0.6 * o.much } else { 0.0 }
+        rgb = [0.6, 0.85, 1.0]
+    } else {
+        // The tail, behind.
+        let (back, wave) = (0.0 - ahead - 0.8, 0.55 * o.much)
+        if back > 0.0 && back < 2.6 {
+            let grown = (back * 1.2).min(1.0)
+            much = line((side - wave * grown * (3.6 * back - o.swing).sin()).abs() / (1.0 + 9.0 * wave * wave * grown * grown).sqrt(), 0.09 * (1.15 - back / 2.8), o.r)
+        }
+        rgb = [0.95, 0.55, 0.45]
+    }
+    let out = under
+    for k in 0u64..3 { out[k] = under[k] + much * (rgb[k] * 0.8 - under[k]) }
+    out
+}
+/// How much a line covers a place `d` from its middle, if it is `wide` to each side, all in radii of `r` pixels. A line too thin to see is
+/// drawn as wide as a pixel.
+@inline
+fn line(d: f32, wide: f32, r: f32) -> f32 { ((wide * r).max(0.5) - d * r + 0.5).clamp(0.0, 1.0) }
+
 /// How much of what is seen there is the gap of a mouth, and how much is teeth.
 fn Skin.mouth(s: Skin, x: f32, y: f32) -> (f32, f32) {
     let (gap, tooth) = (0.0f32, 0.0f32)
@@ -200,7 +266,7 @@ fn Skin.mouth(s: Skin, x: f32, y: f32) -> (f32, f32) {
 
 /// One shot of a film: from which tick on, how many pictures, how many pixels to a unit, and whom it follows: `first` is the oldest body,
 /// `swim` the one that went farthest lately, `most` one of the commonest build, `leaf` the largest plant, and `bite` the one that has bitten
-/// off the most of others.
+/// off the most of others, and `sense` one that is quick and has a large sense organ.
 pub struct Shot { pub at: u64 = 0, pub frames: u64 = 0, pub zoom: f32 = 0.0, pub who: str = "" }
 
 /// Reads `AT:FRAMES:ZOOM:WHO`.
@@ -210,7 +276,7 @@ pub fn shot(word: str) -> Option<Shot> {
     let (at, frames): (Option<u64>, Option<u64>) = (try p[0].parse_u64(), try p[1].parse_u64())
     let .Some(from) = at else { return .None }
     let s = Shot { at: from, frames: frames ?? 0, zoom: std.num.parse_f32(p[2]) ?? 0.0, who: p[3].clone() }
-    if s.frames == 0 || s.frames > 100000 || s.at > 1000000000 || !(s.zoom >= 9.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most" || s.who == "leaf" || s.who == "bite") { return .None }
+    if s.frames == 0 || s.frames > 100000 || s.at > 1000000000 || !(s.zoom >= 9.0 && s.zoom <= 200.0) || !(s.who == "first" || s.who == "swim" || s.who == "most" || s.who == "leaf" || s.who == "bite" || s.who == "sense") { return .None }
     .Some(move s)
 }
 
@@ -228,7 +294,7 @@ pub fn Pond.star(p: Pond, who: str) -> u64 {
     for i in 0..p.bodies.len() {
         let b = p.bodies[i]
         if b.cells.len() < b.parts.len() { continue }
-        let v = if who == "first" { 0.0f32 - b.born.to_f32() } else if who == "swim" { if b.parts.len() > 2 { b.went } else { -1.0 } } else if who == "leaf" { b.green * b.whole.to_f32() } else if who == "bite" { b.bit.to_f32() } else { let n = 0.0f32; if b.parts.len() > 2 { for k in builds { if k == builds[i] { n += 1.0 } } }; n }
+        let v = if who == "first" { 0.0f32 - b.born.to_f32() } else if who == "swim" { if b.parts.len() > 2 { b.went } else { -1.0 } } else if who == "leaf" { b.green * b.whole.to_f32() } else if who == "bite" { b.bit.to_f32() } else if who == "sense" { let much = 0.0f32; for q in b.parts { much = much.max(q.sense * q.r * (b.went + 0.1)) }; much } else { let n = 0.0f32; if b.parts.len() > 2 { for k in builds { if k == builds[i] { n += 1.0 } } }; n }
         if v > much || i == 0 { much = v; best = i }
     }
     p.bodies[best].id

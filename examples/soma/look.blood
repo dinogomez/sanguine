@@ -5,11 +5,16 @@ namespace soma
 /// 100 ticks (mean, and the best tenth), how many of 100 look the same as most, bodies that ever lived, how many of 100 got more than half of
 /// what they ever ate from light, crumbs, plants and meat, how many from nothing that much, how many of 100 parts of all matter are
 /// dissolved, how many bodies were killed, and how many of 100 parts of all that those alive ever ate was bitten off. The youngest, who have not eaten, are left out of the five.
-pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,looks,ids,light,crumbs,plants,meat,mixed,loose,killed,bitten\n" }
+/// Last, how many of 100 bodies have a tail, a nose, an eye, an ear and an echo, and how many can steer.
+pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,looks,ids,light,crumbs,plants,meat,mixed,loose,killed,bitten,tail,nose,eye,ear,echo,steer\n" }
 pub fn Pond.line(p: Pond) -> str {
     let (n, parts, most, bend, went, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, Vec<f32>.new())
     let (looks, lives, food, bit) = ([0u64; 8], [0.0f32; 5], 0.0f32, 0.0f32)
+    let organs = [0.0f32; 6]
     for b in p.bodies {
+        for k in 0u64..4 { for q in b.parts { if q.which == k && q.sense > 0.1 { organs[k + 1] += 1.0; break } } }
+        if b.parts[0].flex > 0.1 { organs[0] += 1.0 }
+        if (b.genes[STEER].to_f32() - 128.0).abs() > 16.0 { organs[5] += 1.0 }
         parts += b.parts.len().to_f32()
         most = std.num.max(most, b.parts.len())
         for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
@@ -25,7 +30,9 @@ pub fn Pond.line(p: Pond) -> str {
     far.sort_by_key { v => 0 - (v * 1000.0).to_i64() }
     let fast = if far.len() > 0 { far[far.len() / 10] } else { 0.0 }
     let ate = (lives[0] + lives[1] + lives[2] + lives[3] + lives[4]).max(1.0) / 100.0
-    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${100.0 * most_seen.to_f32() / n},${p.ids},${lives[0] / ate},${lives[1] / ate},${lives[2] / ate},${lives[3] / ate},${lives[4] / ate},${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}\n"
+    let last = ""
+    for k in organs { last.push(",${100.0 * k / n}") }
+    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${100.0 * most_seen.to_f32() / n},${p.ids},${lives[0] / ate},${lives[1] / ate},${lives[2] / ate},${lives[3] / ate},${lives[4] / ate},${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}$last\n"
 }
 
 /// What it has lived on: 0 is light, 1 crumbs, 2 plants, 3 meat, and 4 is none of them for more than half.
@@ -48,7 +55,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     match name {
         "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
         "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "beat" => { l.beat = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
-        "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
+        "tail" => { l.tail = v }, "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
         "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         _ => { return false }
     }
@@ -78,7 +85,6 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64, lot: u64) -> (u64, u64, u
             if what == "pulls" { for l in 0..PULLS { g[row + PULL + l] = 128 } }
         }
         let has = what == "nothing" || g != p.bodies[i].genes
-        // The first cell has no joint, whatever its genes say.
         if what == "muscles" { let bends = false; for q in p.bodies[i].parts { if q.flex > 0.0 { bends = true } }; has = bends }
         if p.unseen != 0 { has = (p.bodies[i].teeth() >= 0.2) == (what == "harmless") }
         let lame = has && r.below(2) == 0
