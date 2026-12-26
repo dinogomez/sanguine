@@ -304,9 +304,12 @@ test "a mother outlives a daughter who is far larger than she is, and hands down
     // The daughter is begun in the first step.
     p.step()
     p.bodies[0].child = large
+    p.bodies[0].hers[3] = 9
     for _ in 0..600 { if p.bodies.len() == 1 { p.step() } }
+    // Whoever bites her in her first tick already takes from the whole of her.
+    assert p.bodies.len() == 2 && p.bodies[1].whole > 10000
     p.step()
-    assert p.killed == 0 && p.bodies.len() == 2 && p.bodies[1].whole > 10000 && p.bodies[1].genes == large && p.bodies[1].mark == 2
+    assert p.killed == 0 && p.bodies.len() == 2 && p.bodies[1].scent[3] == 9 && p.bodies[1].genes == large && p.bodies[1].mark == 2
 }
 
 /// One with a mouth that touches another, who has a leaf or not, and differs in so many marks of the scent. How much each lost or got in a tick.
