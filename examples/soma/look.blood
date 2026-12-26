@@ -56,7 +56,7 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
         "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
         "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "beat" => { l.beat = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
         "tail" => { l.tail = v }, "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
-        "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
+        "stalk" => { l.stalk = v }, "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         _ => { return false }
     }
     true

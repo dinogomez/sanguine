@@ -632,7 +632,7 @@ test "organs and tails are drawn where they are" {
     // The cell looks to the right. By organ: how many radii ahead of its middle there is something to see. A picture without it has nothing there.
     let v = View { x: 20.0, y: 24.0, zoom: 20.0, wide: 201, high: 201 }
     let r = alone(first(), Law {}).bodies[0].cells[0].r() * 20.0
-    for (what, from, to, behind) in [(NOSE, 1.3f32, 2.6f32, false), (EYE, 0.0, 0.6, true), (EAR, 1.0, 1.9, true), (ECHO, 1.2, 3.4, true), (TAIL, -3.2, -1.2, false)] {
+    for (what, from, to, behind) in [(NOSE, 2.2f32, 2.6f32, false), (EYE, 0.0, 0.6, true), (EAR, 1.0, 1.9, true), (ECHO, 1.2, 3.4, true), (TAIL, -3.2, -1.2, false)] {
         let g = first()
         if what == TAIL { g[FLEX] = 128 } else { g[SENSE] = 200; g[WHICH] = what.to_u8() }
         let (p, q) = (alone(g, Law {}), alone(first(), Law {}))
@@ -759,5 +759,29 @@ test "a tail pushes one cell on, a large body hardly, and turns it to what it wa
             least = least.min((dx * dx + dy * dy).sqrt())
         }
         if (least < 1.8) != near { assert "$steer $least" == "" }
+    }
+}
+
+test "a grazed plant keeps its stalk and grows again, and flesh does not" {
+    let lawn = drawn(0, 128)
+    lawn[LEAF] = 255
+    let g = drawn(0, 128)
+    g[BITE] = 255
+    for (prey, lives) in [(lawn, true), (drawn(0, 128), false)] {
+        let p = alone(g, Law { flow: 0.0 })
+        p.tick = 1000000
+        p.puts(prey, 21.1, 24.0)
+        for k in 0u64..16 { p.bodies[1].scent[k] = 77 }
+        let all = p.bodies[1].cells[0].mass
+        p.bodies[1].whole = all
+        // Nobody grows meanwhile, and the mouth never has enough.
+        for _ in 0..200 { p.bodies[0].store = 100; p.bodies[1].cells[0].x = p.bodies[0].cells[0].x + 0.6; p.bodies[1].cells[0].y = p.bodies[0].cells[0].y; p.sort(); p.moves() }
+        let left = p.bodies[1].cells[0].mass.to_f32() / all.to_f32()
+        if !(if lives { left > 0.2 && left < 0.32 } else { left < 0.05 }) { assert "$lives $left" == "" }
+        p.bodies[1].store = 20000
+        for _ in 0..200 { p.lives(mut sanguine.random(1, p.tick, 0)) }
+        let found = false
+        for b in p.bodies { if b.scent[0] == 77 && b.cells[0].mass > all * 9 / 10 { found = true } }
+        if found != lives { assert "$lives $left ${p.bodies.len()} ${p.bodies[p.bodies.len() - 1].store} ${p.bodies[p.bodies.len() - 1].cells[0].mass} $all" == "" }
     }
 }

@@ -18,7 +18,8 @@
 ///     other is dark. At first the water is murky, and it slowly gets light after `dawn` thousand ticks.
 /// 10. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
 ///     scent is handed down, and every mistake changes a mark. Otherwise the first that bites would eat its own children. It takes one bite
-///     in a tick, from the closest that has something to give. A bitten body can heal, until four fifths of it are gone.
+///     in a tick, from the closest that has something to give. A bitten body can heal, until four fifths of it are gone. The
+///     stalk of a leaf is too tough to bite, so a grazed plant is not dead, and grows again.
 /// 11. A gut digests best what it is made for: plants, meat, or crumbs, which are halfway. The rest dissolves. A body is as much of a
 ///     plant as it is leaf, and so are its remains. What the bitten one had stored comes along with the flesh, and needs no digesting.
 /// 12. Leaf, mouth, muscle and sense organ share the room in a cell, and one that does two things does both worse. All but the muscle cost
@@ -63,10 +64,10 @@ pub struct Law {
     pub grow: f32 = 0.03, pub hold: f32 = 2.0, pub gift: f32 = 0.35,
     /// How much of its own weight a leaf takes up in a tick in full light if everything is dissolved, how much a mouth of radius 1
     /// bites off, and how much more a cell costs that is all leaf or all mouth.
-    pub sun: f32 = 0.009, pub bite: f32 = 0.04, pub tool: f32 = 0.2,
-    /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, how many marks of two scents
+    pub sun: f32 = 0.006, pub bite: f32 = 0.08, pub tool: f32 = 0.2,
+    /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, how much of a leaf is stalk, how many marks of two scents
     /// differ if they are no close kin, and how much worse it is to do two things than one: at 1 not at all.
-    pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
+    pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub stalk: f32 = 0.3, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
     /// How many of 1 copies have a mistake, and how many bodies die by accident in a tick.
     pub err: f32 = 0.5, pub harm: f32 = 0.0001,
 }
@@ -103,7 +104,7 @@ pub struct Body {
 
 /// Anything that is somewhere: a cell of body `who`, or speck number `who`.
 @derive(Copy)
-priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0, leaf: f32 = 0.0, bite: f32 = 0.0 }
+priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, look: u64 = 0, who: u32 = 0, cell: u32 = 0, leaf: f32 = 0.0, bite: f32 = 0.0, least: f32 = 0.0 }
 
 /// What others can notice of a body: its scent, how loud it is, and how heavy.
 @derive(Copy)
@@ -115,7 +116,7 @@ pub struct Speck { pub x: f32 = 0.0, pub y: f32 = 0.0, pub kind: u64 = 0 }
 
 /// Body `who` bites cell `cell` of body `prey`.
 @derive(Copy)
-priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0 }
+priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0, least: i64 = 0 }
 
 pub struct Pond {
     pub seed: u64 = 0, pub tick: u64 = 0, pub law: Law = Law {}, pub wide: f32 = 0.0, pub high: f32 = 0.0,
@@ -203,7 +204,10 @@ fn Pond.sort(mut p: Pond) {
     p.told = [Told { scent: b.scent, loud: b.loud(), mass: (b.matter() - b.store).to_f32(), bite: b.teeth() } for b in p.bodies]
     for b in 0..p.bodies.len() { for i in 0..p.bodies[b].cells.len() {
         let (c, young) = (p.bodies[b].cells[i], i >= p.bodies[b].parts.len())
-        all.push(Spot { x: c.x, y: c.y, r: c.r(), look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32(), leaf: if young { 0.0 } else { p.bodies[b].parts[i].leaf }, bite: if young { 0.0 } else { p.bodies[b].parts[i].bite } })
+        let q = p.bodies[b].part(i)
+        // A mouth can leave no less than that of a cell.
+        let least = (q.r * (p.law.stalk * q.leaf).sqrt()).max(0.1)
+        all.push(Spot { x: c.x, y: c.y, r: c.r(), least: least, look: if young { look(p.bodies[b].child, 0) } else { look(p.bodies[b].genes, p.bodies[b].parts[i].kind) }, who: b.to_u32(), cell: i.to_u32(), leaf: if young { 0.0 } else { p.bodies[b].parts[i].leaf }, bite: if young { 0.0 } else { p.bodies[b].parts[i].bite } })
     } }
     for i in 0..p.specks.len() { let s = p.specks[i]; all.push(Spot { x: s.x, y: s.y, look: s.kind, who: i.to_u32() }) }
     let n = (p.wide / SIGHT).to_u64() * (p.high / SIGHT).to_u64()
@@ -244,7 +248,7 @@ fn Body.eats(mut b: Body, much: i64, food: f32, keep: f32, from: u64) -> i64 {
 /// Flesh goes from one to the other. A little is left of the cell, and it can grow again.
 fn Pond.bitten(mut p: Pond, b: Bite) {
     let (prey, i) = (b.prey.to_u64(), b.cell.to_u64())
-    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - heavy(0.1))
+    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - b.least)
     if much <= 0 { return }
     // What the prey has stored is in its flesh, and goes with it.
     let fat = (p.bodies[prey].store.to_f32() * much.to_f32() / (p.bodies[prey].matter() - p.bodies[prey].store).to_f32()).to_i64()
@@ -302,9 +306,9 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
                         lost += if s.look == 0 { b.eats(SPECK, 0.5, 1.0, 1) } else { b.eats(SPECK, s.look.to_f32() - 1.0, l.keep, s.look + 1) }
                         continue
                     }
-                } else if part.bite > 0.0 && s.r > 0.101 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
+                } else if part.bite > 0.0 && s.r > s.least + 0.001 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
                     close = d - touch
-                    prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64() }
+                    prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64(), least: heavy(s.least) }
                 }
                 if s.look >= FOODS && d < touch {
                     // Two that are joined push each other just as hard along their joint, and nothing comes of it.
