@@ -2,11 +2,11 @@
 namespace soma
 
 /// For a table: the tick, bodies, specks, how many cells a grown body has (mean and most), how many of 100 bodies bend, how far a body goes in
-/// 100 ticks (mean, and the best tenth), how many of 100 look the same as most, bodies that ever lived, how many of 100 got more than half of
-/// what they ever ate from light, crumbs, plants and meat, how many from nothing that much, how many of 100 parts of all matter are
-/// dissolved, how many bodies were killed, and how many of 100 parts of all that those alive ever ate was bitten off. The youngest, who have not eaten, are left out of the five.
-/// Last, how many of 100 bodies have a tail, a nose, an eye, an ear and an echo, how many can steer, and how many have limbs: three ends or more.
-pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,looks,ids,light,crumbs,plants,meat,mixed,loose,killed,bitten,tail,nose,eye,ear,echo,steer,limbs\n" }
+/// 100 ticks (mean, and the best tenth), bodies that ever lived, how many of 100 got more than half of what they ever ate from warmth,
+/// light, remains, grazing and hunting, how many from nothing that much, how many of 100 parts of all matter are dissolved, how many bodies
+/// were killed, and how many of 100 parts of all that those alive ever ate was bitten off. The youngest, who have not eaten, are left out of the six.
+/// Last, how many of 100 bodies have a tail, a nose, an eye and a foot, how many can steer, and how many have limbs: three ends or more.
+pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,ids,warmth,light,remains,grazed,hunted,mixed,loose,killed,bitten,tail,nose,eye,foot,steer,limbs\n" }
 /// How many cells have only one neighbour in the grown body: 2 in a worm, and one for each limb in a star.
 pub fn Body.ends(b: Body) -> u64 {
     let near = [0u64 for _ in b.parts]
@@ -17,13 +17,13 @@ pub fn Body.ends(b: Body) -> u64 {
 }
 pub fn Pond.line(p: Pond) -> str {
     let (n, parts, most, bend, went, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, Vec<f32>.new())
-    let (looks, lives, food, bit) = ([0u64; 8], [0.0f32; 5], 0.0f32, 0.0f32)
-    let organs = [0.0f32; 7]
+    let (lives, food, bit, organs) = ([0.0f32; 6], 0.0f32, 0.0f32, [0.0f32; 6])
     for b in p.bodies {
-        for k in 0u64..4 { for q in b.parts { if q.which == k && q.sense > 0.1 { organs[k + 1] += 1.0; break } } }
+        for k in 0u64..2 { if b.parts.any({ q => q.which == k && q.sense > 0.1 }) { organs[k + 1] += 1.0 } }
+        if b.parts.any({ q => q.foot > 0.1 }) { organs[3] += 1.0 }
         if b.parts[0].flex > 0.1 { organs[0] += 1.0 }
-        if b.ends() > 2 { organs[6] += 1.0 }
-        if (b.genes[STEER].to_f32() - 128.0).abs() > 16.0 { for q in b.parts { if q.flex > 0.1 { organs[5] += 1.0; break } } }
+        if b.ends() > 2 { organs[5] += 1.0 }
+        if (b.genes[STEER].to_f32() - 128.0).abs() > 16.0 { if b.parts.any({ q => q.flex > 0.1 }) { organs[4] += 1.0 } }
         parts += b.parts.len().to_f32()
         most = std.num.max(most, b.parts.len())
         for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
@@ -31,25 +31,53 @@ pub fn Pond.line(p: Pond) -> str {
         far.push(b.went)
         if b.life() is .Some(k) { lives[k] += 1.0 }
         for f in b.fed { food += f.to_f32() }
-        bit += b.bit.to_f32()
-        looks[look(b.genes, 0)] += 1
+        bit += (b.fed[GRAZED] + b.fed[HUNTED]).to_f32()
     }
-    let most_seen = 0u64
-    for k in looks { most_seen = std.num.max(most_seen, k) }
     far.sort_by_key { v => 0 - (v * 1000.0).to_i64() }
     let fast = if far.len() > 0 { far[far.len() / 10] } else { 0.0 }
-    let ate = (lives[0] + lives[1] + lives[2] + lives[3] + lives[4]).max(1.0) / 100.0
-    let last = ""
+    let ate = (lives[0] + lives[1] + lives[2] + lives[3] + lives[4] + lives[5]).max(1.0) / 100.0
+    let (last, fed) = ("", "")
     for k in organs { last.push(",${100.0 * k / n}") }
-    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${100.0 * most_seen.to_f32() / n},${p.ids},${lives[0] / ate},${lives[1] / ate},${lives[2] / ate},${lives[3] / ate},${lives[4] / ate},${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}$last\n"
+    for k in lives { fed.push(",${k / ate}") }
+    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${p.ids}$fed,${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}$last\n"
 }
 
-/// What it has lived on: 0 is light, 1 crumbs, 2 plants, 3 meat, and 4 is none of them for more than half.
+/// What it has lived on, one of `WARMTH` to `HUNTED`, or 5 if none of them gave it more than half.
 pub fn Body.life(b: Body) -> Option<u64> {
-    let all = b.fed[0] + b.fed[1] + b.fed[2] + b.fed[3]
+    let all = b.fed[0] + b.fed[1] + b.fed[2] + b.fed[3] + b.fed[4]
     if all == 0 { return .None }
-    for k in 0u64..4 { if 2 * b.fed[k] > all { return .Some(k) } }
-    .Some(4)
+    for k in 0u64..5 { if 2 * b.fed[k] > all { return .Some(k) } }
+    .Some(5)
+}
+
+/// What a body is built like: for each cell on which one it grows, and what is most of it: Maker, Bite, Foot, Nose, Eye, mUscle, or - for
+/// neither. The first cell is on itself.
+pub fn Body.build(b: Body) -> str {
+    let s = ""
+    for q in b.parts {
+        let (most, at) = (0.1f32, 6u64)
+        for (k, v) in [(0u64, q.maker), (1, q.bite), (2, q.foot), (3 + q.which, q.sense), (5, q.flex * q.flex / 0.64)] { if v > most { most = v; at = k } }
+        s.push("${q.up}${"MBFNEU-"[at..at + 1]} ")
+    }
+    s
+}
+/// The five commonest builds: how many bodies are built so, and what most of those live on.
+pub fn Pond.builds(p: Pond) -> str {
+    let (all, out) = ([(b.build(), b.life() ?? 5) for b in p.bodies], "")
+    let done: Vec<str> = []
+    for _ in 0..5 {
+        let (best, most, on) = ("", 0u64, 0u64)
+        for (name, _) in all {
+            if name == best || done.contains(name) { continue }
+            let (n, lives) = (0u64, [0u64; 6])
+            for (other, k) in all { if other == name { n += 1; lives[k] += 1 } }
+            if n > most { best = name.clone(); most = n; on = 0; for k in 1u64..6 { if lives[k] > lives[on] { on = k } } }
+        }
+        if most == 0 { break }
+        out.push("$most on ${["warmth", "light", "remains", "grazing", "hunting", "this and that"][on]}: $best\n")
+        done.push(best)
+    }
+    out
 }
 
 /// Sets a number of the world from `name=number`. No if there is none of that name, or if the pond could not work with it: copies that always
@@ -59,22 +87,22 @@ pub fn Law.set(mut l: Law, word: str) -> bool {
     if at == word.len() { return false }
     let v = std.num.parse_f32(word[at + 1..]) ?? -1.0
     let name = word[0..at]
-    let (least, most) = if name == "springs" || name == "slip" { (1.0f32, 20.0f32) } else if name == "skill" { (1.0f32, 5.0f32) } else if name == "rich" { (0.001f32, 1.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else if name == "dawn" || name == "kin" { (0.0f32, 1000.0f32) } else { (0.0f32, 1.0f32) }
+    let (least, most) = if name == "vents" || name == "slip" || name == "cling" { (1.0f32, 20.0f32) } else if name == "skill" { (1.0f32, 5.0f32) } else if name == "rich" { (0.001f32, 1.0f32) } else if name == "round" { (0.0f32, 20.0f32) } else if name == "flow" || name == "hold" || name == "soft" { (0.0f32, 5.0f32) } else if name == "err" { (0.0f32, 0.9f32) } else if name == "day" || name == "kin" { (0.0f32, 100000.0f32) } else { (0.0f32, 1.0f32) }
     if !(v >= least && v <= most) { return false }
     match name {
-        "rich" => { l.rich = v }, "well" => { l.well = v }, "springs" => { l.springs = v }, "round" => { l.round = v }, "dry" => { l.dry = v },
-        "stray" => { l.stray = v }, "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "beat" => { l.beat = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v },
+        "rich" => { l.rich = v }, "vents" => { l.vents = v }, "round" => { l.round = v }, "heat" => { l.heat = v }, "dry" => { l.dry = v }, "rot" => { l.rot = v }, "day" => { l.day = v },
+        "flow" => { l.flow = v }, "live" => { l.live = v }, "each" => { l.each = v }, "beat" => { l.beat = v }, "toil" => { l.toil = v }, "crawl" => { l.crawl = v }, "creep" => { l.creep = v }, "grip" => { l.grip = v }, "cling" => { l.cling = v },
         "tail" => { l.tail = v }, "draw" => { l.draw = v }, "soft" => { l.soft = v }, "slip" => { l.slip = v }, "grow" => { l.grow = v }, "hold" => { l.hold = v },
-        "stalk" => { l.stalk = v }, "keep" => { l.keep = v }, "skill" => { l.skill = v }, "dawn" => { l.dawn = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
+        "stalk" => { l.stalk = v }, "keep" => { l.keep = v }, "skill" => { l.skill = v }, "kin" => { l.kin = v }, "sun" => { l.sun = v }, "bite" => { l.bite = v }, "tool" => { l.tool = v }, "gift" => { l.gift = v }, "err" => { l.err = v }, "harm" => { l.harm = v },
         _ => { return false }
     }
     true
 }
 
 /// What can be taken away, to see if it is of use: an organ, all that draws or drives (`pulls`), or only that it notices strangers with
-/// mouths, strangers without, or kin. Without `limbs` one daughter grows where
+/// mouths, or strangers without. Without `limbs` one daughter grows where
 /// there was a pair or a fan. With `nothing` one sees what chance does.
-pub const WITHOUT: [str; 10] = ["muscles", "limbs", "leaves", "mouths", "senses", "pulls", "killers", "harmless", "kin", "nothing"]
+pub const WITHOUT: [str; 10] = ["muscles", "limbs", "makers", "mouths", "feet", "senses", "pulls", "killers", "harmless", "nothing"]
 
 /// Is something of use? Of all bodies that have it, half, drawn by lot, lose it, and so do their children. Copies have no mistakes from
 /// then on. If a body had too little room in its cells, what it keeps gets the room of what it lost. Says how many of each half there
@@ -83,14 +111,15 @@ pub const WITHOUT: [str; 10] = ["muscles", "limbs", "leaves", "mouths", "senses"
 pub fn Pond.halves(mut p: Pond, what: str, ticks: u64, lot: u64) -> (u64, u64, u64, u64) {
     let r = sanguine.random(p.seed, p.tick, 2 + lot)
     p.law.err = 0.0
-    p.unseen = if what == "killers" { KILLERS } else if what == "harmless" { HARMLESS } else if what == "kin" { KIN } else { 0 }
+    p.unseen = if what == "killers" { KILLERS } else if what == "harmless" { HARMLESS } else { 0 }
     for i in 0..p.bodies.len() {
         let g = p.bodies[i].genes
         for q in p.bodies[i].parts {
             let row = q.kind * ROW
             if what == "muscles" { g[row + FLEX] = 0 }
             if what == "limbs" { for b in 0u64..2 { let at = row + BUDS + 3 * b + 2; if g[at] >= 128 { g[at] = 127 } } }
-            if what == "leaves" { g[row + LEAF] = 0 }
+            if what == "makers" { g[row + MAKER] = 0 }
+            if what == "feet" { g[row + FOOT] = 0 }
             if what == "mouths" { g[row + BITE] = 0 }
             if what == "senses" { g[row + SENSE] = 0 }
             if what == "pulls" { for l in 0..PULLS { g[row + PULL + l] = 128 } }
@@ -125,26 +154,31 @@ pub fn Pond.lots(p: Pond, what: str, ticks: u64) -> str {
     out
 }
 
-/// Does noticing others change where bodies go? In copies of the pond everybody fails to notice killers, harmless strangers or kin for 100
-/// ticks. For each body that had one of them 3 to 15 away, this compares how much farther that one is then than if it is noticed, as a
-/// share of the way it went. Above 0 noticing brings them closer, below it keeps them apart. A line for bodies without mouths, and one for those with.
-pub fn Pond.heeds(p: Pond) -> [[(f32, f32); 3]; 2] {
-    let sums = [[(0.0f32, 0.0f32); 3]; 2]
+/// Does noticing others change where bodies go? In copies of the pond everybody fails to notice killers, or harmless strangers, for 100
+/// ticks. For each body with a nose or an eye that has one of them within its reach, this compares how much farther that one is then than if
+/// it is noticed, as a share of the way it went. Above 0 noticing brings them closer, below it keeps them apart. A line for bodies without
+/// mouths, and one for those with.
+pub fn Pond.heeds(p: Pond) -> [[(f32, f32); 2]; 2] {
+    let sums = [[(0.0f32, 0.0f32); 2]; 2]
     let plain = p.clone()
     for _ in 0..100 { plain.step() }
-    for class in 1u64..4 {
+    for class in 1u64..3 {
         let q = p.clone()
         q.unseen = class
         q.everyone = true
         for _ in 0..100 { q.step() }
         for b in p.bodies {
-            let (near, other) = (15.0f32, 0u64)
+            let (organ, c) = (b.organs(), b.cells[b.keen()])
+            let (nose, eye) = (organ[NOSE], organ[EYE])
+            if nose == 0.0 && eye == 0.0 { continue }
+            let (near, other) = (99.0f32, 0u64)
             for o in p.bodies {
-                if o.id == b.id || p.law.sort_of(b.scent, Told { scent: o.scent, bite: o.teeth() }) != class { continue }
-                let d = p.gap(b, o)
-                if d < near { near = d; other = o.id }
+                if (o.teeth() >= 0.2) != (class == KILLERS) || p.law.kindred(b.scent, o.scent) { continue }
+                let (dx, dy) = (across(c.x, o.cells[0].x, p.wide), across(c.y, o.cells[0].y, p.high))
+                let d = (dx * dx + dy * dy).sqrt() - c.r() - o.cells[0].r()
+                if d < near && d < (REACH[NOSE] * nose).max(REACH[EYE] * eye * p.light(o.cells[0].y)) { near = d; other = o.id }
             }
-            if other == 0 || near < 3.0 { continue }
+            if other == 0 { continue }
             if plain.pair(b.id, other) is .Some((d, x, y)) { if q.pair(b.id, other) is .Some((e, _, _)) {
                 let (dx, dy) = (across(b.cells[0].x, x, p.wide), across(b.cells[0].y, y, p.high))
                 let k = if b.teeth() >= 0.2 { 1u64 } else { 0u64 }

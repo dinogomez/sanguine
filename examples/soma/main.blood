@@ -1,7 +1,7 @@
 /// soma SEED TICKS [NAME=NUMBER..]: runs a pond from one cell and prints a table. NAME is one of `Law`.
 /// With `without=muscles`, or another word of `WITHOUT`, or several, half of the bodies that have it then lose it, each in its own copy of the
-/// pond, and it tells who is left 4,000 ticks later.
-/// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO..: films it, one shot after another, a picture for every tick. See `Shot`. The film is raw RGB
+/// pond, and it tells who is left 4,000 ticks later. At the end come the five commonest builds, see `Body.build`.
+/// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO[:EVERY]..: films it, one shot after another, a picture for every tick or for `EVERY` ticks. See `Shot`. The film is raw RGB
 /// pictures of 1920 by 1080, for a pipe into ffmpeg.
 ///
 ///     soma 3 50000
@@ -15,7 +15,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let good = args.len() > 1
     for i in 1..args.len() {
         let a = args[i]
-        if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + shots[shots.len() - 1].frames); shots.push(move s); continue }
+        if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + shots[shots.len() - 1].frames * shots[shots.len() - 1].every); shots.push(move s); continue }
         if i == 1 && (a.parse_u64() ?? 0) > 0 { ticks = a.parse_u64() ?? 0; continue }
         if a.starts_with("without=") {
             let known = false
@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         good = good && law.set(a)
     }
     if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) || without.len() > 0 && ticks == 0 {
-        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|limbs|leaves|mouths|senses|pulls|killers|harmless|kin|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO.. > film, WHO one of first, swim, most, leaf, bite")
+        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|limbs|makers|mouths|feet|senses|pulls|killers|harmless|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO[:EVERY].. > film, WHO one of all, first, swim, most, leaf, bite")
         return 2
     }
     let p = pond(args[0].parse_u64() ?? 0, 40, 23, law)
@@ -38,18 +38,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if p.tick % std.num.max(ticks / 20, 1) == 0 { std.sys.Stdio.write_out(std.bytes.of_str(p.line()))? }
         if p.bodies.len() == 0 { break }
     }
+    std.sys.Stdio.write_out(std.bytes.of_str(p.builds()))?
     if without.len() > 0 {
         // Twenty looks at where bodies go, 500 ticks apart.
         let q = p.clone()
-        let sums = [[(0.0f32, 0.0f32); 3]; 2]
+        let sums = [[(0.0f32, 0.0f32); 2]; 2]
         for _ in 0..20 {
             let s = q.heeds()
-            for k in 0u64..2 { for c in 0u64..3 { let ((a, b), (x, y)) = (sums[k][c], s[k][c]); sums[k][c] = (a + x, b + y) } }
+            for k in 0u64..2 { for c in 0u64..2 { let ((a, b), (x, y)) = (sums[k][c], s[k][c]); sums[k][c] = (a + x, b + y) } }
             for _ in 0..500 { q.step() }
         }
         for k in 0u64..2 {
             let line = if k == 0 { "without mouths" } else { "with mouths" }
-            for (c, name) in [(0u64, "killers"), (1, "harmless"), (2, "kin")] { let (a, b) = sums[k][c]; line.push(", $name ${a / b.max(1.0)} (way ${b.to_i64()})") }
+            for (c, name) in [(0u64, "killers"), (1, "harmless")] { let (a, b) = sums[k][c]; line.push(", $name ${a / b.max(1.0)} (way ${b.to_i64()})") }
             line.push("\n")
             std.sys.Stdio.write_out(std.bytes.of_str(line))?
         }
@@ -80,11 +81,12 @@ fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Ta
             if found == p.bodies.len() { found = near; star = p.bodies[near].id }
             let c = p.bodies[found].cells[p.bodies[found].cells.len() / 2]
             let ease = if started { 0.04 } else { 1.0 }
+            if s.who == "all" { c.x = 0.5 * p.wide; c.y = 0.5 * p.high }
             v.x = around(v.x + ease * across(v.x, c.x, p.wide), p.wide)
             v.y = around(v.y + ease * across(v.y, c.y, p.high), p.high)
             started = true
             std.sys.Stdio.write_out(p.picture(v))?
-            p.step()
+            for _ in 0..s.every { p.step() }
         }
     }
     0

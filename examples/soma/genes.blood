@@ -1,101 +1,101 @@
 /// What is inherited, and the body that it describes.
 ///
-/// A body has up to `KINDS` kinds of cell, and begins with one of kind 0. Each kind has a row of `ROW` genes: what it looks like to others,
-/// how large it is, how it bends, which cells grow from it, how strongly it is drawn to what it notices, and how much of it is
-/// leaf, mouth and sense organ.
+/// A body has up to `KINDS` kinds of cell, and begins with one of kind 0. Each kind has a row of `ROW` genes: how large it is, how it bends,
+/// which cells grow from it, how strongly it is drawn to what it notices, and how much of it is maker, mouth, foot and sense organ.
 namespace soma
 
-pub const KINDS: u64 = 6
-/// Ways to look. Crumbs from the springs look like 0, what is left of plants like 1 and of animals like 2, and cells like one of the others.
-pub const LOOKS: u64 = 8
-pub const FOODS: u64 = 3
+pub const KINDS: u64 = 8
 /// No body has more cells than that.
 pub const MOST: u64 = 40
 
-pub const LOOK: u64 = 0
-pub const SIZE: u64 = 1
+pub const SIZE: u64 = 0
 /// How far the joint to its mother swings, and by how much it is behind her. The first cell has no mother, and swings a tail.
-pub const FLEX: u64 = 2
-pub const LAG: u64 = 3
+pub const FLEX: u64 = 1
+pub const LAG: u64 = 2
 /// Two sorts of daughters: of which kind, in which direction, and how many: none, one, a mirrored pair, or a fan of 4, 6 or 8 that
 /// opens as wide as the direction says, from a bundle to a star.
-pub const BUDS: u64 = 4
+pub const BUDS: u64 = 3
 const MANY: [u32; 8] = [0, 0, 1, 1, 2, 4, 6, 8]
-/// How many times a kind may bud itself in a row.
-pub const RUN: u64 = 10
-/// How it is drawn to each look, from 11 on, and then to what smells of mouth, what moves, what is larger than its body, and what is
-/// smaller. 128 is not at all, less is driven away.
-pub const PULL: u64 = 11
-pub const TEETH: u64 = 8
-pub const MOVES: u64 = 9
-pub const LARGE: u64 = 10
-pub const SMALL: u64 = 11
-pub const PULLS: u64 = 12
-/// How much of it lives on light, and how much bites. With what it needs for bending, that shares the room there is in a cell.
-pub const LEAF: u64 = 23
-pub const BITE: u64 = 24
-/// How much of it is a sense organ, and which: a nose, an eye, an ear, or one that calls and listens to the echo.
-pub const SENSE: u64 = 25
-pub const WHICH: u64 = 26
-pub const ROW: u64 = 27
+/// How many times a kind may come again among its own daughters and theirs.
+pub const RUN: u64 = 9
+/// How it is drawn to makers and what is left of them, to other flesh, dead or alive, and to mouths. 128 is not at all, less is driven away.
+pub const PULL: u64 = 10
+pub const PLANT: u64 = 0
+pub const MEAT: u64 = 1
+pub const TEETH: u64 = 2
+pub const PULLS: u64 = 3
+/// How much of it makes food, bites, holds the floor, and is a sense organ. With what it needs for bending, they share the room there is in a cell.
+pub const MAKER: u64 = 13
+pub const BITE: u64 = 14
+pub const FOOT: u64 = 15
+pub const SENSE: u64 = 16
+/// Which sense organ: a nose or an eye.
+pub const WHICH: u64 = 17
 pub const NOSE: u64 = 0
 pub const EYE: u64 = 1
-pub const EAR: u64 = 2
-pub const ECHO: u64 = 3
+pub const ROW: u64 = 18
 /// How fast all joints swing.
-pub const BEAT: u64 = 162
-/// What it digests best: 0 is plants, 255 is meat, and crumbs are halfway.
-pub const GUT: u64 = 163
+pub const BEAT: u64 = 144
+/// What it digests best: 0 is makers, 255 is other flesh.
+pub const GUT: u64 = 145
 /// How much faster its joints swing when something draws it, and when something drives it away. 128 is no change, less is slower.
-pub const CHASE: u64 = 164
-pub const FLEE: u64 = 165
+pub const CHASE: u64 = 146
+pub const FLEE: u64 = 147
 /// How far, and to which side, its muscles lean when it notices something beside it. 128 is not at all, and it swims straight on.
-pub const STEER: u64 = 166
-pub const GENES: u64 = 167
+pub const STEER: u64 = 148
+/// What its makers live on: 0 is warmth, 255 is light.
+pub const TUNE: u64 = 149
+/// How much of the room for food it keeps full before it grows or breeds.
+pub const SPARE: u64 = 150
+pub const GENES: u64 = 151
 
 /// A cell of the grown body: its kind, its mother (the first cell is its own), the angle at which it stands on her, which side of a mirrored
-/// pair it is on, how far it is behind in the swing, its radius, how far it swings, and how much of it is leaf and mouth, of 1.
-@derive(Copy)
-pub struct Part { pub kind: u64 = 0, pub up: u64 = 0, pub way: f32 = 0.0, pub side: f32 = 1.0, pub lag: f32 = 0.0, pub r: f32 = 0.0, pub flex: f32 = 0.0, pub leaf: f32 = 0.0, pub bite: f32 = 0.0, pub sense: f32 = 0.0, pub which: u64 = 0 }
+/// pair it is on, how far it is behind in the swing, its radius, how far it swings, and how much of it is maker, mouth, foot and sense, of 1.
+@derive(Copy, Eq)
+pub struct Part { pub kind: u64 = 0, pub up: u64 = 0, pub way: f32 = 0.0, pub side: f32 = 1.0, pub lag: f32 = 0.0, pub r: f32 = 0.0, pub flex: f32 = 0.0, pub maker: f32 = 0.0, pub bite: f32 = 0.0, pub foot: f32 = 0.0, pub sense: f32 = 0.0, pub which: u64 = 0 }
 
-/// One cell that is drawn to food, and does nothing else. It has the beat, and the time that a signal takes from cell to cell,
-/// of a body that could swim, but no joint, and no strength to bend one.
-pub fn first() -> [u8; 167] {
-    let g = [0u8; 167]
-    g[GUT] = 128
-    for k in 0..KINDS { g[k * ROW + SIZE] = 100; g[k * ROW + LAG] = 70; for c in 0..PULLS { g[k * ROW + PULL + c] = 128 } }
-    g[CHASE] = 128
-    g[FLEE] = 128
-    g[STEER] = 128
-    g[PULL] = 255
-    g[PULL + 1] = 255
-    g[BEAT] = 170
+/// One cell that lives on warmth and holds on a little. It notices nothing. What it does not have yet would work at once if a mistake gave it:
+/// a mouth finds a use, a nose leads to food, and muscles swing.
+pub fn first() -> [u8; 151] {
+    let g = [0u8; 151]
+    for k in 0..KINDS { for (at, v) in [(SIZE, 100u8), (LAG, 70u8), (PULL + PLANT, 255u8), (PULL + MEAT, 255u8), (PULL + TEETH, 128u8)] { g[k * ROW + at] = v } }
+    for (at, v) in [(MAKER, 178u8), (FOOT, 77u8), (BEAT, 170u8), (GUT, 128u8), (CHASE, 128u8), (FLEE, 128u8), (STEER, 255u8), (SPARE, 85u8)] { g[at] = v }
     g
 }
 
-/// The grown body, mothers before their daughters. A kind buds only itself, `RUN` times, and later kinds, so every body is finished
-/// some time.
-pub fn plan(g: [u8; 167]) -> Vec<Part> {
-    let (flex, leaf, bite, sense) = share(g, 0)
-    let parts: Vec<Part> = [Part { r: size(g, 0), flex: 0.8 * flex.sqrt(), leaf: leaf, bite: bite, sense: sense, which: which(g, 0) }]
-    let runs: Vec<u32> = [0]
+/// A cell of kind `kind` with nothing said yet about where it is.
+fn part(g: [u8; 151], kind: u64) -> Part {
+    let at = kind * ROW
+    let of = [0.0f32; 5]
+    for (k, gene) in [(0u64, FLEX), (1, MAKER), (2, BITE), (3, FOOT), (4, SENSE)] { of[k] = g[at + gene].to_f32() / 255.0 }
+    // Whoever wants more than there is gets less of each.
+    let all = (of[0] + of[1] + of[2] + of[3] + of[4]).max(1.0)
+    Part { kind: kind, r: size(g, kind), flex: 0.8 * (of[0] / all).sqrt(), maker: of[1] / all, bite: of[2] / all, foot: of[3] / all, sense: of[4] / all, which: g[at + WHICH].to_u64() % 2 }
+}
+
+/// The grown body, mothers before their daughters. Any kind may bud any other, but along a line from the first cell outwards none comes again
+/// more often than `RUN` says, so every body is finished some time.
+pub fn plan(g: [u8; 151]) -> Vec<Part> {
+    let parts: Vec<Part> = [part(g, 0)]
     let i = 0u64
     while i < parts.len() {
         let p = parts[i]
-        let row = p.kind * ROW
         for b in 0u64..2 {
-            let (at, many) = (row + BUDS + 3 * b, MANY[g[row + BUDS + 3 * b + 2].to_u64() / 32])
-            let kind = g[at].to_u64() % KINDS
-            if many == 0 || kind < p.kind || kind == p.kind && runs[i] >= g[row + RUN].to_u32() / 32 { continue }
-            if parts.len() + many.to_u64() > MOST { continue }
+            let at = p.kind * ROW + BUDS + 3 * b
+            let (kind, many) = (g[at].to_u64() % KINDS, MANY[g[at + 2].to_u64() / 32])
+            if many == 0 || parts.len() + many.to_u64() > MOST { continue }
+            let (again, k) = (if p.kind == kind { 1u32 } else { 0 }, i)
+            while k > 0 { k = parts[k].up; if parts[k].kind == kind { again += 1 } }
+            if again > g[kind * ROW + RUN].to_u32() / 32 { continue }
             // Every direction is as likely as any other, but not back into its mother.
             let w = (g[at + 1].to_f32() - 128.0) / 128.0 * if i == 0 { 3.14159 } else { 2.4 }
             for n in 0..many {
-                let side = if n % 2 == 1 { 0.0 - p.side } else { p.side }
-                let (q, (flex, leaf, bite, sense)) = (kind * ROW, share(g, kind))
-                let way = if many == 1 { w } else if many == 2 { w.abs() } else { w.abs() * (2 * (n / 2) + 1).to_f32() / many.to_f32() }
-                parts.push(Part { kind: kind, up: i, way: way * side, side: side, lag: p.lag + g[q + LAG].to_f32() / 255.0 * 3.2, r: size(g, kind), flex: 0.8 * flex.sqrt(), leaf: leaf, bite: bite, sense: sense, which: which(g, kind) })
-                runs.push(if kind == p.kind { runs[i] + 1 } else { 0 })
+                let (q, side) = (part(g, kind), if n % 2 == 1 { 0.0 - p.side } else { p.side })
+                q.up = i
+                q.side = side
+                q.way = side * if many == 1 { w } else if many == 2 { w.abs() } else { w.abs() * (2 * (n / 2) + 1).to_f32() / many.to_f32() }
+                q.lag = p.lag + g[kind * ROW + LAG].to_f32() / 255.0 * 3.2
+                parts.push(q)
             }
         }
         i += 1
@@ -103,40 +103,51 @@ pub fn plan(g: [u8; 167]) -> Vec<Part> {
     parts
 }
 
-/// How a cell of that kind is shared out between bending, leaf, mouth and sense organ. Whoever wants more than there is gets less of each.
-fn share(g: [u8; 167], kind: u64) -> (f32, f32, f32, f32) {
-    let (a, b, c, d) = (g[kind * ROW + FLEX].to_f32() / 255.0, g[kind * ROW + LEAF].to_f32() / 255.0, g[kind * ROW + BITE].to_f32() / 255.0, g[kind * ROW + SENSE].to_f32() / 255.0)
-    let all = (a + b + c + d).max(1.0)
-    (a / all, b / all, c / all, d / all)
-}
-fn which(g: [u8; 167], kind: u64) -> u64 { g[kind * ROW + WHICH].to_u64() % 4 }
-
-/// How much of 1 a gut gets out of food: 0 is a plant, 1 is meat, and crumbs are 0.5.
-pub fn digest(g: [u8; 167], food: f32) -> f32 { 1.0 - (g[GUT].to_f32() / 255.0 - food).abs() }
+/// How much of 1 a gut gets out of food: 0 is a maker, and 1 is other flesh.
+pub fn digest(g: [u8; 151], food: f32) -> f32 { 1.0 - (g[GUT].to_f32() / 255.0 - food).abs() }
 
 /// The radius of a cell of that kind: 0.35 to 1.4.
-pub fn size(g: [u8; 167], kind: u64) -> f32 { 0.35 * (g[kind * ROW + SIZE].to_f32() / 127.5).exp2() }
-pub fn look(g: [u8; 167], kind: u64) -> u64 { FOODS + g[kind * ROW + LOOK].to_u64() % (LOOKS - FOODS) }
+pub fn size(g: [u8; 151], kind: u64) -> f32 { 0.35 * (g[kind * ROW + SIZE].to_f32() / 127.5).exp2() }
 /// From -2 to 2.
-pub fn pull(g: [u8; 167], kind: u64, look: u64) -> f32 { (g[kind * ROW + PULL + look].to_f32() - 128.0) / 64.0 }
+pub fn pull(g: [u8; 151], kind: u64, what: u64) -> f32 { (g[kind * ROW + PULL + what].to_f32() - 128.0) / 64.0 }
+
+/// Another kind of cell for one place in the body, just like the one that was there: a kind that is not in use becomes a copy of it, and
+/// one sort of daughters is of that kind from now on. The body is the same as before, and the two are free to become different. If the
+/// kind budded itself, only the later ones in the row change.
+fn copied(genes: [u8; 151], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 151] {
+    let (g, free) = (genes, r.below(KINDS))
+    for _ in 0..KINDS { if parts.any({ q => q.kind == free }) { free = (free + 1) % KINDS } }
+    let up = parts[r.below(parts.len())].kind
+    let at = up * ROW + BUDS + 3 * r.below(2)
+    let from = g[at].to_u64() % KINDS
+    if parts.any({ q => q.kind == free }) { return g }
+    for k in 0..ROW { g[free * ROW + k] = g[from * ROW + k] }
+    for b in 0u64..2 { let to = free * ROW + BUDS + 3 * b; if g[to].to_u64() % KINDS == from { g[to] = free.to_u8() } }
+    if from == up { g[free * ROW + RUN] = std.num.max(g[free * ROW + RUN], 32) - 32 }
+    g[at] = free.to_u8()
+    // In a tangle of kinds that bud each other the copy can come out different. Then it is not made.
+    let now = plan(g)
+    if now.len() != parts.len() { return genes }
+    for i in 0..now.len() { let q = now[i]; q.kind = parts[i].kind; if q != parts[i] { return genes } }
+    g
+}
 
 /// The same genes with one mistake in them, though some change nothing. At least half are in kinds that the body has.
-pub fn mistake(genes: [u8; 167], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 167] {
+pub fn mistake(genes: [u8; 151], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 151] {
     let (g, what) = (genes, r.below(20))
+    if what < 2 { return copied(genes, parts, mut r) }
     let kind = if r.below(2) == 0 { parts[r.below(parts.len())].kind } else { r.below(KINDS) }
-    // A kind becomes like another, and is free to change from there on.
-    if what == 0 { let from = r.below(KINDS); for k in 0..ROW { g[kind * ROW + k] = g[from * ROW + k] }; return g }
-    // Other daughters: none, one, a pair or a fan, of its own kind or a later one, in any direction.
-    if what < 4 {
-        let (at, to) = (kind * ROW + BUDS + 3 * r.below(2), kind + r.below(KINDS - kind))
+    // Other daughters: none, one, a pair or a fan, of any kind, in any direction.
+    if what < 5 {
+        let (at, to) = (kind * ROW + BUDS + 3 * r.below(2), r.below(KINDS))
         g[at] = to.to_u8()
         g[at + 1] = r.below(256).to_u8()
         g[at + 2] = r.below(256).to_u8()
         if to == kind { g[kind * ROW + RUN] = r.below(256).to_u8() }
         return g
     }
-    let k = if r.below(12) == 0 { BEAT + r.below(GENES - BEAT) } else { kind * ROW + r.below(ROW) }
-    if what < 8 { g[k] = r.below(256).to_u8(); return g }
+    let k = if r.below(10) == 0 { BEAT + r.below(GENES - BEAT) } else { kind * ROW + r.below(ROW) }
+    if what < 9 { g[k] = r.below(256).to_u8(); return g }
     let much = 1 + r.below(40).to_u32()
     g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()
     g
