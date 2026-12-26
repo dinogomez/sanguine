@@ -31,8 +31,8 @@ the gut is good at, and what draws each cell.
 
 ## How it is tested
 
-This was settled before ponds 201 to 212 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8, and on 101 to 104, whose run was
-stopped because small biters had driven out everybody else.
+This was settled before ponds 301 to 312 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8. Two earlier runs, of ponds 101 to
+104 and 201 to 205, were stopped to change the rules: in the first small biters drove out everybody else, in the second plants drove out the biters.
 
 - **An organ pays** in a pond if those who keep it do better than those who lost it in at least 7 of 8 lots, and 1.25 times better in the middle one,
   with at least 20 bodies on each side. By chance alone about 1 in 30 would pass.
