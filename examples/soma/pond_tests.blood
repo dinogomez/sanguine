@@ -673,6 +673,53 @@ test "whoever loses an organ is marked, and so are its children" {
     assert q.marked(1) + q.marked(2) == 31
 }
 
+test "each maker asks the first vent that warms it, however long its body is" {
+    let (r, asking) = (sanguine.random(3, 0, 0), 0u64)
+    for _ in 0..60 {
+        let g = chain((r.below(3) * 8 + 120).to_u8(), 0, 0, 0)
+        for k in 0..KINDS { g[k * ROW + MAKER] = 255 }
+        let p = alone(g, Law {})
+        p.vents = [(p.wide * r.unit_f32(), p.high * r.unit_f32()) for _ in 0..4]
+        p.share = [1.0f32 for _ in p.vents]
+        p.loose = p.all
+        // A full body would make nothing.
+        p.bodies[0].store = 0
+        p.sort()
+        let turns = p.turns()
+        for t in mut turns {
+            p.feels(mut t)
+            // The slow way: every cell looks at every vent.
+            let asked = [0.0f32 for _ in p.vents]
+            for i in 0..t.body.cells.len() {
+                let (c, q) = (t.body.cells[i], t.body.part(i))
+                for v in 0..p.vents.len() {
+                    let (dx, dy) = (across(c.x, p.vents[v].0, p.wide), across(c.y, p.vents[v].1, p.high))
+                    if dx * dx + dy * dy >= p.law.round * p.law.round { continue }
+                    asked[v] += p.law.sun * (c.mass.to_f32() / UNIT) * (p.loose.to_f32() / p.all.to_f32()) * q.maker.pow(p.law.skill) * (1.0 - g[TUNE].to_f32() / 255.0)
+                    if v > 0 || i > 3 { asking += 1 }
+                    break
+                }
+            }
+            for v in 0..asked.len() { assert (asked[v] - t.asked[v]).abs() < 0.00001 + 0.001 * asked[v] }
+        }
+    }
+    assert asking > 50
+}
+
+test "guards are the mouths of those who live on warmth or light, and are counted" {
+    let p = alone(plain(), Law {})
+    // Half live on light, and a third of all have no mouth.
+    for k in 0..30 { let g = plain(); if k % 3 != 0 { g[BITE] = 100 }; p.puts(g, k.to_f32(), 5.0); p.bodies[k + 1].fed[if k % 2 == 0 { LIGHT } else { GRAZED }] = 100 }
+    let line = p.line()
+    let (names, all) = ([w.clone() for w in head().split(",")], [w.clone() for w in line.split(",")])
+    let seen = false
+    for i in 0..names.len() { if names[i] == "armed" { seen = true; assert ((std.num.parse_f32(all[i]) ?? 0.0) - 66.6667).abs() < 0.01 } }
+    assert seen
+    let (kept, lost, _, _) = p.halves("guards", 0, 0)
+    assert kept + lost == 10 && kept > 1 && lost > 1
+    for b in p.bodies { assert if b.mark == 2 { b.teeth() == 0.0 && b.fed[LIGHT] > 0 } else { b.mark == 0 || b.teeth() > 0.0 } }
+}
+
 test "without limbs a body is a chain" {
     let g = chain(64, 0, 0, 0)
     g[BUDS + 2] = 255
