@@ -63,7 +63,7 @@ begins with the commands that set up a game of your own.
 | `examples/thalassa_window` | the same sea in a browser |
 | `examples/luca` | a flat sea in which everything that lives comes from one cell |
 | `examples/luca_window` | the same sea in a browser |
-| `examples/soma` | a pond in which one cell evolves into many-celled bodies that swim |
+| `examples/soma` | a pond in which one cell evolves into many-celled bodies that swim, live on light and bite |
 | `bench/` | benchmarks: `blood bench`, and `blood run --release bench.main -- pictures` |
 
 ## How fast it is

@@ -1,60 +1,68 @@
 # Soma
 
-A small pond for a close look. It begins with one cell. Cells can stay joined, joints can swing, and the water is thick, so a body
-that bends in the right way swims. The name is Greek for body. This is the first of three steps, and only about moving: there is one
-kind of food, and nobody eats anybody.
+A small pond for a close look. It begins with one cell in dark water. Cells can stay joined, joints can swing, and a cell can be partly
+leaf and partly mouth. Nobody is labelled a plant or an animal: what a body lives on is counted from what it ate. The name is Greek for
+body. This is the second of three steps: moving, then food. Weapons, shells and better senses are for the third.
 
 ```bash
 blood build --release examples/soma -o out/soma
-out/soma 4 160000                       # pond 4: a table
-out/soma 4 160000 without=muscles       # and then half of all bodies lose their muscles
-out/soma 4 0:420:60:first 50000:450:46:swim | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
+out/soma 8 200000                                       # pond 8: a table
+out/soma 8 200000 without=leaves without=nothing        # and then half of the bodies that have leaves lose them
+out/soma 8 90000:300:24:leaf 185000:450:26:bite | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - -pix_fmt yuv420p out/soma.mp4
 ```
 
 The rules stand at the top of [`pond.blood`](pond.blood), and what is inherited in [`genes.blood`](genes.blood).
 
 ## What evolves, and what is given
 
-Given: that joints can swing at all, one after another and in one beat for the body, that cells can be drawn to food and to each
-other, and what the water does. The first cell already has a beat and a delay from cell to cell, but no joint and no strength to
-bend one.
+Given:
 
-Evolved: how many cells a body has, how they are arranged, how large they are, which joints bend and how far, the beat, and what
-draws each cell.
+- What a joint, a leaf, a mouth and a gut can do, and what the water does. The first cell has a beat and a delay from cell to cell, but no
+  joint, leaf or mouth.
+- **Nobody can be good at everything.** Muscle, leaf and mouth share the room in a cell, half a leaf is worth less than half, and a gut
+  that is good at plants is bad at meat.
+- **One half of the pond stays dark, and there is no light at all for the first 40,000 ticks.** When light was there from the start, plants
+  filled the pond before anybody could swim.
+- **Living flesh smells of what it is made of**, so whoever is drawn to the remains of plants is drawn to plants too.
+- **Close kin do not bite each other.** They know each other by a scent that is handed down. Without this the first mouth eats its own children.
 
-## Do they swim, and does it matter?
+Evolved: how many cells a body has and how they are arranged, how large they are, which joints bend, which cells are leaf or mouth, what
+the gut is good at, and what draws each cell.
 
-160,000 ticks each. The numbers of the world were settled on ponds 1 to 8. Ponds 101 to 108 were run once, afterwards.
-`Went` is how far a body goes in 100 ticks, on average. In the last columns a half of the bodies, drawn by lot, lost its muscles,
-and all copies were exact from then on: how many there were of each half, and 4,000 ticks later.
+## What came of it
 
-| Pond | Bodies that bend | Cells | Went | With muscles | Without |
-|---|---|---|---|---|---|
-| 1 | 91 % | 9.1 | 4.9 | 123 → 239 | 154 → 12 |
-| 2 | 6 % | 1.9 | 0.5 | 291 → 444 | 280 → 233 |
-| 3 | 91 % | 5.7 | 4.3 | 135 → 262 | 140 → 18 |
-| 4 | 92 % | 9.0 | 5.4 | 137 → 304 | 134 → 6 |
-| 5 | 95 % | 8.3 | 5.5 | 90 → 142 | 85 → 13 |
-| 6 | 4 % | 2.5 | 0.4 | 301 → 396 | 301 → 255 |
-| 7 | 91 % | 7.2 | 3.5 | 138 → 278 | 150 → 40 |
-| 8 | 88 % | 7.7 | 5.6 | 135 → 240 | 125 → 5 |
-| 101 | 8 % | 2.1 | 0.6 | 303 → 250 | 306 → 328 |
-| 102 | 5 % | 2.1 | 0.5 | 335 → 270 | 351 → 422 |
-| 103 | 83 % | 7.6 | 6.6 | 122 → 217 | 108 → 13 |
-| 104 | 1 % | 1.6 | 0.5 | 305 → 469 | 298 → 242 |
-| 105 | 89 % | 6.2 | 5.5 | 109 → 204 | 111 → 4 |
-| 106 | 4 % | 1.7 | 0.5 | 262 → 425 | 231 → 265 |
-| 107 | 86 % | 7.6 | 4.2 | 190 → 374 | 175 → 29 |
-| 108 | 90 % | 5.7 | 4.1 | 173 → 270 | 130 → 39 |
+200,000 ticks each. The numbers of the world were settled while looking at ponds 1 to 7. Ponds 8 to 12 were run once, afterwards.
+`Lives on` is how many of 100 bodies got more than half of their food from light / crumbs / remains and flesh of plants / of animals. In the last
+columns a half of the bodies that have the organ, drawn by lot, lost it: how many kept it, and how many of those were there 4,000 ticks
+later, then the same for those who lost it. `Nothing` is the same lot without a loss, and shows what chance does.
 
-- **Swimming evolved in 10 of 16 ponds:** 6 of the 8 the numbers were settled on, and 4 of the 8 fresh ones. In the other six, bodies
-  still crawled after 160,000 ticks. No pond died out.
-- **Swimmers go about ten times as far as crawlers.**
-- **Where bodies swim, muscles are why they live.** Without them their half shrank to between 4 and 30 % of what it was, and the other half
-  grew. In the ponds of crawlers hardly anybody has muscles to lose, so there the two halves show what chance does: up to twice as
-  many of one half as of the other.
-- **Nearly all swimmers are built like worms.** Colours, lengths and beats differ, but side branches do not last. With one kind of
-  food and one way to get it, there is one good answer.
+| Pond | Bend | Cells | Lives on | Killed | Leaves | Muscles | Mouths | Nothing |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 95 % | 7.8 | 1 / 97 / 0 / 3 | 3482 | 4 → 1, 1 → 0 | 96 → 163, 68 → 1 | 101 → 75, 71 → 81 | 102 → 80, 71 → 90 |
+| 2 | 0 % | 4.5 | 72 / 23 / 1 / 0 | 246 | 147 → 255, 129 → 33 | 2 → 1, 2 → 1 | 94 → 96, 70 → 85 | 147 → 158, 130 → 129 |
+| 3 | 22 % | 9.3 | 77 / 19 / 1 / 0 | 1271 | 123 → 223, 135 → 50 | 34 → 19, 23 → 17 | 3 → 1, 8 → 23 | 123 → 134, 135 → 130 |
+| 4 | died out before tick 40,000 | | | | | | | |
+| 5 | 3 % | 2.9 | 55 / 37 / 1 / 1 | 2296 | 204 → 312, 165 → 47 | 94 → 79, 84 → 81 | 205 → 243, 167 → 180 | 206 → 145, 169 → 198 |
+| 6 | 1 % | 2.9 | 61 / 31 / 2 / 0 | 3348 | 231 → 391, 234 → 136 | 49 → 35, 35 → 53 | 69 → 145, 60 → 54 | 232 → 244, 238 → 224 |
+| 7 | 29 % | 3.0 | 73 / 23 / 1 / 1 | 2825 | 199 → 354, 208 → 7 | 129 → 254, 132 → 94 | 214 → 229, 218 → 198 | 242 → 226, 245 → 245 |
+| 8 | 13 % | 7.6 | 79 / 14 / 4 / 1 | 540 | 271 → 531, 264 → 32 | 36 → 87, 44 → 2 | 45 → 80, 47 → 11 | 278 → 258, 269 → 223 |
+| 9 | 1 % | 4.0 | 69 / 27 / 1 / 1 | 945 | 144 → 262, 151 → 12 | 2 → 1, 4 → 3 | 140 → 108, 143 → 189 | 164 → 185, 172 → 128 |
+| 10 | 0 % | 3.0 | 73 / 19 / 1 / 1 | 1812 | 229 → 350, 228 → 37 | 7 → 4, 5 → 11 | 233 → 277, 230 → 211 | 237 → 200, 236 → 320 |
+| 11 | 1 % | 2.4 | 71 / 25 / 1 / 0 | 1603 | 291 → 415, 294 → 148 | 115 → 154, 105 → 135 | 283 → 289, 289 → 326 | 292 → 354, 294 → 291 |
+| 12 | died out before tick 30,000 | | | | | | | |
+
+- **Plants evolved in 9 of 12 ponds, and leaves are why they live.** Those who lost them became fewer in all nine, those who kept them more.
+- **Two ponds died out** while they still consisted of a few small bodies. Pond 1 never got plants, and is full of swimmers.
+- **Swimmers live beside plants in ponds 3, 7 and 8.** In 7 and 8 those who lost their muscles fell behind. Swimmers alone fill pond 1. In the
+  other six hardly anybody bends.
+- **Mouths evolve almost everywhere, but they clearly pay only in pond 8**, and perhaps in 6. Elsewhere the difference is no larger than chance.
+- **There are no true plant-eaters or hunters yet.** At most 4 of 100 bodies live mainly on plants and 3 on meat, and that counts what they
+  find dead. Of all that those alive at the end of ponds 7 to 11 had eaten, 3 parts of
+  100 at most were bitten off.
+- **Shapes differ more than with one kind of food.** Pond 8 alone has large lobed plants, rods, small three-cornered ones, and worms with and
+  without teeth.
+
+With one kind of food only, swimming evolved in 10 of 16 ponds, and nearly all were built like worms (commit 02320f6).
 
 ## What went wrong on the way
 
