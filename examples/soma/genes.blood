@@ -17,8 +17,10 @@ pub const SIZE: u64 = 1
 /// How far the joint to its mother swings, and by how much it is behind her. The first cell has no mother, and swings a tail.
 pub const FLEX: u64 = 2
 pub const LAG: u64 = 3
-/// Two sorts of daughters: of which kind, in which direction, and how many (none, one, or a mirrored pair).
+/// Two sorts of daughters: of which kind, in which direction, and how many: none, one, a mirrored pair, or a fan of 4, 6 or 8 that
+/// opens as wide as the direction says, from a bundle to a star.
 pub const BUDS: u64 = 4
+const MANY: [u32; 8] = [0, 0, 1, 1, 2, 4, 6, 8]
 /// How many times a kind may bud itself in a row.
 pub const RUN: u64 = 10
 /// How it is drawn to each look, from 11 on, and then to what smells of mouth, what moves, what is larger than its body, and what is
@@ -82,16 +84,16 @@ pub fn plan(g: [u8; 167]) -> Vec<Part> {
         let p = parts[i]
         let row = p.kind * ROW
         for b in 0u64..2 {
-            let (at, many) = (row + BUDS + 3 * b, g[row + BUDS + 3 * b + 2].to_u32() / 86)
+            let (at, many) = (row + BUDS + 3 * b, MANY[g[row + BUDS + 3 * b + 2].to_u64() / 32])
             let kind = g[at].to_u64() % KINDS
             if many == 0 || kind < p.kind || kind == p.kind && runs[i] >= g[row + RUN].to_u32() / 32 { continue }
             if parts.len() + many.to_u64() > MOST { continue }
-            let w = (g[at + 1].to_f32() - 128.0) / 128.0
+            // Every direction is as likely as any other, but not back into its mother.
+            let w = (g[at + 1].to_f32() - 128.0) / 128.0 * if i == 0 { 3.14159 } else { 2.4 }
             for n in 0..many {
-                let side = if n == 1 { 0.0 - p.side } else { p.side }
+                let side = if n % 2 == 1 { 0.0 - p.side } else { p.side }
                 let (q, (flex, leaf, bite, sense)) = (kind * ROW, share(g, kind))
-                // Small angles are as likely as large ones, so that straight chains are easy to find.
-                let way = if many == 2 { 2.4 * w.abs() } else { 2.4 * w * w.abs() }
+                let way = if many == 1 { w } else if many == 2 { w.abs() } else { w.abs() * (2 * (n / 2) + 1).to_f32() / many.to_f32() }
                 parts.push(Part { kind: kind, up: i, way: way * side, side: side, lag: p.lag + g[q + LAG].to_f32() / 255.0 * 3.2, r: size(g, kind), flex: 0.8 * flex.sqrt(), leaf: leaf, bite: bite, sense: sense, which: which(g, kind) })
                 runs.push(if kind == p.kind { runs[i] + 1 } else { 0 })
             }
@@ -124,11 +126,11 @@ pub fn mistake(genes: [u8; 167], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 
     let kind = if r.below(2) == 0 { parts[r.below(parts.len())].kind } else { r.below(KINDS) }
     // A kind becomes like another, and is free to change from there on.
     if what == 0 { let from = r.below(KINDS); for k in 0..ROW { g[kind * ROW + k] = g[from * ROW + k] }; return g }
-    // Other daughters: none, one or a pair, of its own kind or a later one, more often straight on than to the side.
+    // Other daughters: none, one, a pair or a fan, of its own kind or a later one, in any direction.
     if what < 4 {
         let (at, to) = (kind * ROW + BUDS + 3 * r.below(2), kind + r.below(KINDS - kind))
         g[at] = to.to_u8()
-        g[at + 1] = (128.0 + 50.0 * r.normal_f32()).clamp(0.0, 255.0).to_u8()
+        g[at + 1] = r.below(256).to_u8()
         g[at + 2] = r.below(256).to_u8()
         if to == kind { g[kind * ROW + RUN] = r.below(256).to_u8() }
         return g

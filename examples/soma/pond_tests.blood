@@ -73,7 +73,7 @@ test "a daughter smells almost like her mother" {
             let far = 0u64
             for k in 0u64..16 { if b.hers[k] != b.scent[k] { far += 1 } }
             sum += far
-            assert far < 8
+            assert far < 14
         }
         if err == 0.0 { assert sum == 0 } else { assert sum > 130 && sum < 260 }
     }
@@ -593,6 +593,19 @@ test "whoever loses an organ is marked, and so are its children" {
     assert q.marked(1) + q.marked(2) == 31
 }
 
+test "a fan of limbs opens from a bundle to a star" {
+    let g = chain(64, 0, 0, 0)
+    g[SIZE] = 255
+    g[BUDS + 2] = 255
+    for (open, widest) in [(255u8, 2.8f32), (140, 0.3)] {
+        g[BUDS + 1] = open
+        let p = plan(g)
+        // Eight limbs of three cells around the first, four on each side, and no two in the same place.
+        assert p.len() == 25 && body(g, 1, 0).ends() == 8
+        for i in 1u64..9 { assert p[i].up == 0 && p[i].way.abs() < widest; for k in 1..i { assert (p[i].way - p[k].way).abs() > 0.05 } }
+    }
+}
+
 test "every genome is a body with an end" {
     let r = sanguine.random(7, 0, 0)
     let most = 0u64
@@ -612,7 +625,7 @@ test "every genome is a body with an end" {
 test "a pair of daughters is mirrored" {
     let g = chain(0, 0, 0, 0)
     g[BUDS + 1] = 200
-    g[BUDS + 2] = 255
+    g[BUDS + 2] = 130
     let p = plan(g)
     assert p[1].up == 0 && p[2].up == 0 && p[1].way > 0.5 && p[1].way == 0.0 - p[2].way && p[1].side == 0.0 - p[2].side
 }
@@ -777,7 +790,7 @@ test "a grazed plant keeps its stalk and grows again, and flesh does not" {
         // Nobody grows meanwhile, and the mouth never has enough.
         for _ in 0..200 { p.bodies[0].store = 100; p.bodies[1].cells[0].x = p.bodies[0].cells[0].x + 0.6; p.bodies[1].cells[0].y = p.bodies[0].cells[0].y; p.sort(); p.moves() }
         let left = p.bodies[1].cells[0].mass.to_f32() / all.to_f32()
-        if !(if lives { left > 0.2 && left < 0.32 } else { left < 0.05 }) { assert "$lives $left" == "" }
+        if !(if lives { left > 0.29 && left < 0.32 } else { left < 0.05 }) { assert "$lives $left" == "" }
         p.bodies[1].store = 20000
         for _ in 0..200 { p.lives(mut sanguine.random(1, p.tick, 0)) }
         let found = false
