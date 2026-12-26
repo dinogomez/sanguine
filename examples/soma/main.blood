@@ -1,6 +1,6 @@
 /// soma SEED TICKS [NAME=NUMBER..]: runs a pond from one cell and prints a table. NAME is one of `Law`.
 /// With `without=muscles`, `without=pulls` or `without=nothing` half of the bodies then lose that, and it tells who is left 4,000 ticks later.
-/// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO..: films it, one shot after another, two ticks to a picture. See `Shot`. The film is raw RGB
+/// soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO..: films it, one shot after another, a picture for every tick. See `Shot`. The film is raw RGB
 /// pictures of 1920 by 1080, for a pipe into ffmpeg.
 ///
 ///     soma 3 50000
@@ -14,7 +14,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let good = args.len() > 1
     for i in 1..args.len() {
         let a = args[i]
-        if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + 2 * shots[shots.len() - 1].frames); shots.push(move s); continue }
+        if shot(a) is .Some(s) { good = good && (shots.len() == 0 || s.at >= shots[shots.len() - 1].at + shots[shots.len() - 1].frames); shots.push(move s); continue }
         if i == 1 && (a.parse_u64() ?? 0) > 0 { ticks = a.parse_u64() ?? 0; continue }
         if a == "without=muscles" || a == "without=pulls" || a == "without=nothing" { good = good && without.len() == 0; without = a[8..].clone(); continue }
         good = good && law.set(a)
@@ -61,7 +61,6 @@ fn film(mut p: Pond, shots: Vec<Shot>) -> u8 needs { std.sys.Stdio, std.tasks.Ta
             v.y = around(v.y + ease * across(v.y, c.y, p.high), p.high)
             started = true
             std.sys.Stdio.write_out(p.picture(v))?
-            p.step()
             p.step()
         }
     }
