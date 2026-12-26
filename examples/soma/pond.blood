@@ -13,7 +13,7 @@
 ///     by the one it loses by the other.
 ///  6. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
 ///     scent is handed down, and every mistake changes a mark. It takes one bite in a tick, from the closest that has something to give.
-///     The stalk of a maker is too tough to bite, so a grazed plant is not dead, and grows again. A gut digests best what it is made for:
+///     A cell that was bitten grows again, if enough is left of the body. A gut digests best what it is made for:
 ///     makers or other flesh. The rest dissolves. What the bitten one had stored comes along, and needs no digesting.
 ///  7. A muscle swings its joint. This is thick water, like mud: it resists a cell of a body more across than along, so a body that bends in
 ///     the right way swims. If the first cell has muscle it swings a tail, which pushes a small body well and a large one hardly.
@@ -38,6 +38,8 @@ pub const SIGHT: f32 = 6.0
 const FEEL: f32 = 3.0
 /// How far the largest nose and the largest eye notice something.
 pub const REACH: [f32; 2] = [5.0, 10.0]
+/// How small a cell must be so that no mouth finds anything to bite in it.
+const CRUMB: f32 = 0.1
 /// The matter in a speck.
 pub const SPECK: i64 = 3000
 
@@ -70,9 +72,9 @@ pub struct Law {
     /// How much of its own weight a maker makes in a tick, at best, if everything is dissolved, how much a mouth of radius 1
     /// bites off, and how much more a cell costs that is all tool.
     pub sun: f32 = 0.012, pub bite: f32 = 0.08, pub tool: f32 = 0.2,
-    /// How much of the flesh of others the best gut keeps, how much of a maker is stalk, how many marks of two scents
+    /// How much of the flesh of others the best gut keeps, how many marks of two scents
     /// differ if they are no close kin, and how much worse it is to do two things than one: at 1 not at all.
-    pub keep: f32 = 0.9, pub stalk: f32 = 0.3, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
+    pub keep: f32 = 0.9, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
     /// How many of 1 copies have a mistake, and how many bodies die by accident in a tick.
     pub err: f32 = 0.5, pub harm: f32 = 0.0001,
 }
@@ -113,9 +115,9 @@ pub const GRAZED: u64 = 3
 pub const HUNTED: u64 = 4
 
 /// Anything that is somewhere: speck number `who`, of kind `what`, or a cell of body `who`, and then `what` is `ALIVE`. `fang` is how much of it is
-/// a mouth that is made for flesh, and below the radius `least` nothing can be bitten off.
+/// a mouth that is made for flesh.
 @derive(Copy)
-priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, what: u64 = 0, who: u32 = 0, cell: u32 = 0, maker: f32 = 0.0, bite: f32 = 0.0, fang: f32 = 0.0, least: f32 = 0.0 }
+priv struct Spot { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, what: u64 = 0, who: u32 = 0, cell: u32 = 0, maker: f32 = 0.0, bite: f32 = 0.0, fang: f32 = 0.0 }
 const ALIVE: u64 = 2
 
 /// What others can notice of a body: its scent, and how much mouth it has.
@@ -128,7 +130,7 @@ pub struct Speck { pub x: f32 = 0.0, pub y: f32 = 0.0, pub kind: u64 = 0 }
 
 /// Body `who` bites cell `cell` of body `prey`.
 @derive(Copy)
-priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0, least: i64 = 0 }
+priv struct Bite { who: u32 = 0, prey: u32 = 0, cell: u32 = 0, much: i64 = 0 }
 
 /// What a body does in a tick, apart from what others do at the same time: the specks it touches, whom it bites, how much its makers ask of
 /// each vent, and how much more is dissolved than before.
@@ -226,9 +228,7 @@ fn Pond.sort(mut p: Pond) {
     for b in 0..p.bodies.len() { for i in 0..p.bodies[b].cells.len() {
         // A daughter has no tools before she is on her own.
         let (c, q) = (p.bodies[b].cells[i], p.bodies[b].part(i))
-        // A mouth can leave no less than that of a cell.
-        let least = (q.r * (p.law.stalk * q.maker).sqrt()).max(0.1)
-        all.push(Spot { x: c.x, y: c.y, r: c.r(), least: least, what: ALIVE, who: b.to_u32(), cell: i.to_u32(), maker: q.maker, bite: q.bite, fang: q.bite * p.bodies[b].genes[GUT].to_f32() / 255.0 })
+        all.push(Spot { x: c.x, y: c.y, r: c.r(), what: ALIVE, who: b.to_u32(), cell: i.to_u32(), maker: q.maker, bite: q.bite, fang: q.bite * p.bodies[b].genes[GUT].to_f32() / 255.0 })
     } }
     for i in 0..p.specks.len() { let s = p.specks[i]; all.push(Spot { x: s.x, y: s.y, what: s.kind, who: i.to_u32() }) }
     let n = (p.wide / SIGHT).to_u64() * (p.high / SIGHT).to_u64()
@@ -287,7 +287,7 @@ fn Body.eats(mut b: Body, much: i64, food: f32, keep: f32, from: u64) -> i64 {
 /// Flesh goes from one to the other. A little is left of the cell, and it can grow again.
 fn Pond.bitten(mut p: Pond, b: Bite) {
     let (prey, i) = (b.prey.to_u64(), b.cell.to_u64())
-    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - b.least)
+    let much = std.num.min(b.much, p.bodies[prey].cells[i].mass - heavy(CRUMB))
     if much <= 0 { return }
     // What the prey has stored is in its flesh, and goes with it.
     let fat = (p.bodies[prey].store.to_f32() * much.to_f32() / (p.bodies[prey].matter() - p.bodies[prey].store).to_f32()).to_i64()
@@ -350,9 +350,9 @@ fn Pond.feels(p: Pond, mut t: Turn) {
                     continue
                 }
                 let d = d2.sqrt()
-                if part.bite > 0.0 && s.r > s.least + 0.001 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
+                if part.bite > 0.0 && s.r > CRUMB + 0.001 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
                     close = d - touch
-                    prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64(), least: heavy(s.least) }
+                    prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64() }
                 }
                 if d < touch {
                     // Two that are joined push each other just as hard along their joint, and nothing comes of it.
@@ -406,7 +406,13 @@ fn Pond.feels(p: Pond, mut t: Turn) {
     b.oy += slide * vy
     let tune = b.genes[TUNE].to_f32() / 255.0
     let wet = p.loose.to_f32().max(0.0) / p.all.to_f32()
-    let (warm, sun) = (0.0f32, 0.0f32)
+    let (warm, sun, long, vents) = (0.0f32, 0.0f32, l.round, Vec<u64>.new())
+    // Looking at every vent for each cell would take most of the time, so first those that no cell of this body can feel are left out.
+    for i in 1..n { let (dx, dy) = (across(b.cells[0].x, b.cells[i].x, p.wide), across(b.cells[0].y, b.cells[i].y, p.high)); long = long.max(l.round + (dx * dx + dy * dy).sqrt() + 0.01) }
+    for v in 0..p.vents.len() {
+        let (dx, dy) = (across(b.cells[0].x, p.vents[v].0, p.wide), across(b.cells[0].y, p.vents[v].1, p.high))
+        if dx * dx + dy * dy < long * long { vents.push(v) }
+    }
     for i in 0..n {
         let (c, q) = (b.cells[i], b.part(i))
         let m = c.mass.to_f32() / UNIT
@@ -415,7 +421,7 @@ fn Pond.feels(p: Pond, mut t: Turn) {
         let makes = l.sun * m * wet * q.maker.pow(l.skill)
         // A day brings as much light as if it were always the same.
         sun += makes * tune * p.light(c.y) * if l.day > 0.0 { 3.1415927 } else { 1.0 }
-        for v in 0..p.vents.len() {
+        for v in vents {
             let (dx, dy) = (across(c.x, p.vents[v].0, p.wide), across(c.y, p.vents[v].1, p.high))
             if dx * dx + dy * dy < l.round * l.round {
                 let much = makes * (1.0 - tune)
@@ -454,11 +460,11 @@ pub const HARMLESS: u64 = 2
 @inline
 fn Pond.blind(p: Pond, b: Body, other: u32) -> bool { p.unseen != 0 && (p.everyone || b.mark == 2) && (p.told[other.to_u64()].bite >= 0.2) == (p.unseen == KILLERS) }
 
-/// How much something draws whoever has these pulls. What is eaten bare smells of nothing, or a grazer would sit by a stump.
+/// How much something draws whoever has these pulls.
 @inline
 fn Spot.draws(s: Spot, pulls: [f32; 3]) -> f32 {
     if s.what < ALIVE { return pulls[s.what] }
-    (1.0 - s.least * s.least / (s.r * s.r)).max(0.0) * (s.maker * pulls[PLANT] + (1.0 - s.maker - s.bite) * pulls[MEAT]) + s.fang * pulls[TEETH]
+    s.maker * pulls[PLANT] + (1.0 - s.maker - s.bite) * pulls[MEAT] + s.fang * pulls[TEETH]
 }
 
 /// The cell with the most sense organ. That is where the body notices things from.

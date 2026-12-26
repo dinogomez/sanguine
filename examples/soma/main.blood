@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         good = good && law.set(a)
     }
     if args.len() == 0 || (args[0].parse_u64() ?? 0) == 0 || !good || (ticks == 0) == (shots.len() == 0) || without.len() > 0 && ticks == 0 {
-        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|limbs|makers|mouths|feet|senses|pulls|killers|harmless|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO[:EVERY].. > film, WHO one of all, first, swim, most, leaf, bite")
+        std.sys.Stdio.eprintln("use: soma SEED TICKS [NAME=NUMBER..] [without=muscles|limbs|makers|mouths|guards|feet|senses|pulls|killers|harmless|nothing..], or soma SEED [NAME=NUMBER..] AT:FRAMES:ZOOM:WHO[:EVERY].. > film, WHO one of all, first, swim, most, leaf, bite")
         return 2
     }
     let p = pond(args[0].parse_u64() ?? 0, 80, 46, law)

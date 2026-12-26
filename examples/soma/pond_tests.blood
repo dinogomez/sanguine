@@ -460,17 +460,16 @@ test "what is closer is noticed more, a small nose reaches less far, and the fir
     }
 }
 
-test "nobody notices kin, or what is eaten bare, and only a mouth made for flesh smells of danger" {
-    for (what, maker, bite, gut, kin, bare, seen) in [(MEAT, 0u8, 0u8, 0u8, false, false, true), (MEAT, 0, 0, 0, true, false, false), (PLANT, 255, 0, 0, false, false, true), (PLANT, 255, 0, 0, false, true, false),
-        (PLANT, 0, 0, 0, false, false, false), (MEAT, 255, 0, 0, false, false, false), (TEETH, 0, 255, 255, false, false, true), (TEETH, 0, 255, 0, false, false, false), (TEETH, 0, 255, 255, false, true, true)] {
+test "nobody notices kin, and only a mouth made for flesh smells of danger" {
+    for (what, maker, bite, gut, kin, seen) in [(MEAT, 0u8, 0u8, 0u8, false, true), (MEAT, 0, 0, 0, true, false), (PLANT, 255, 0, 0, false, true),
+        (PLANT, 0, 0, 0, false, false), (MEAT, 255, 0, 0, false, false), (TEETH, 0, 255, 255, false, true), (TEETH, 0, 255, 0, false, false)] {
         let (p, o) = (alone(drawn(NOSE, what, 255), Law {}), plain())
         o[MAKER] = maker
         o[BITE] = bite
         o[GUT] = gut
         p.puts(o, 22.0, 24.0)
         if !kin { for k in 0u64..16 { p.bodies[1].scent[k] = 77 } }
-        if bare { p.bodies[1].cells[0].mass = heavy((p.bodies[1].parts[0].r * (0.3 * p.bodies[1].parts[0].maker).sqrt()).max(0.1)) }
-        if (p.stirs() > 0.0) != seen { assert "$what $maker $bite $gut $kin $bare" == "" }
+        if (p.stirs() > 0.0) != seen { assert "$what $maker $bite $gut $kin" == "" }
     }
 }
 
@@ -529,9 +528,9 @@ fn Pond.seeks(p: Pond, b: Body) -> f32 {
         let f = 0.0f32
         for o in 0u64..2 {
             let far = [5.0f32, 10.0][o] * area[o].min(1.0).sqrt() * if o == EYE { p.light(s.y) } else { 1.0 }
-            // What a cell is besides a maker and a mouth is flesh, and what is left of it once it is eaten down to the stalk is nothing.
-            let (left, flesh) = (1.0 - (s.least / s.r) * (s.least / s.r), 1.0 - s.maker - s.bite)
-            let draws = if s.what < ALIVE { pulls[s.what] } else { left.max(0.0) * (s.maker * pulls[PLANT] + flesh * pulls[MEAT]) + s.fang * pulls[TEETH] }
+            // What a cell is besides a maker and a mouth is flesh.
+            let flesh = 1.0 - s.maker - s.bite
+            let draws = if s.what < ALIVE { pulls[s.what] } else { s.maker * pulls[PLANT] + flesh * pulls[MEAT] + s.fang * pulls[TEETH] }
             if gap < far { f += (1.0 - gap / far) * draws }
         }
         if f.abs() > best.abs() { best = f }
@@ -901,12 +900,12 @@ test "a tail pushes one cell on, a large body hardly, and turns it to what it wa
     }
 }
 
-test "a grazed plant keeps its stalk and grows again, and flesh does not" {
+test "a mouth can eat all of a cell, and a body that loses only a limb grows it again" {
     let lawn = plain()
     lawn[MAKER] = 255
     let g = plain()
     g[BITE] = 255
-    for (prey, lives) in [(lawn, true), (plain(), false)] {
+    for prey in [lawn, plain()] {
         let p = alone(g, Law {})
         p.puts(prey, 21.1, 24.0)
         for k in 0u64..16 { p.bodies[1].scent[k] = 77 }
@@ -915,11 +914,16 @@ test "a grazed plant keeps its stalk and grows again, and flesh does not" {
         // Nobody grows meanwhile, and the mouth never has enough.
         for _ in 0..200 { p.bodies[0].store = 100; p.bodies[1].cells[0].x = p.bodies[0].cells[0].x + 0.6; p.bodies[1].cells[0].y = p.bodies[0].cells[0].y; p.sort(); p.moves() }
         let left = p.bodies[1].cells[0].mass.to_f32() / all.to_f32()
-        if !(if lives { left > 0.29 && left < 0.32 } else { left < 0.05 }) { assert "$lives $left" == "" }
-        p.bodies[1].store = 20000
-        for _ in 0..200 { p.lives(mut sanguine.random(1, p.tick, 0)) }
-        let found = false
-        for b in p.bodies { if b.scent[0] == 77 && b.cells[0].mass > all * 9 / 10 { found = true } }
-        if found != lives { assert "$lives $left ${p.bodies.len()} ${p.bodies[p.bodies.len() - 1].store} ${p.bodies[p.bodies.len() - 1].cells[0].mass} $all" == "" }
+        assert left < 0.05
+        // Nothing is left to grow again from.
+        p.lives(mut sanguine.random(1, p.tick, 0))
+        assert p.bodies.len() == 1 && p.killed == 1
     }
+    // But whoever only loses a limb gets it back.
+    let p = alone(chain(128, 0, 0, 0), Law { live: 0.0, each: 0.0, harm: 0.0 })
+    let last = p.bodies[0].cells.len() - 1
+    let all = p.bodies[0].cells[last].mass
+    p.bodies[0].cells[last].mass = heavy(CRUMB)
+    for _ in 0..500 { p.bodies[0].store = 90000; p.lives(mut sanguine.random(1, p.tick, 0)) }
+    assert last > 3 && p.bodies[0].cells[last].mass > all * 9 / 10
 }
