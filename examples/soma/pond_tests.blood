@@ -320,7 +320,7 @@ fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
     g[GUT] = gut
     prey[GUT] = gut
     prey[LEAF] = leaf
-    let p = alone(g, Law { flow: 0.0 })
+    let p = alone(g, Law { flow: 0.0, bite: 0.1 })
     p.puts(prey, 21.2, 24.0)
     for k in 0..apart { p.bodies[1].scent[k] = 77 }
     p.bodies[0].store = 100
@@ -348,15 +348,19 @@ fn organ(which: u64, pull: u64) -> [u8; 167] {
 }
 
 test "each organ notices from afar what it is made for, and nobody else does" {
-    // By organ: what draws it, if it is dark, and how fast the other one moves. Light is at the edge of the pond, and the dark in the middle.
-    for (which, pull, dark, pace, seen) in [
-        (NOSE, 2u64, true, 0.0f32, true), (NOSE, TEETH, true, 0.0, false), (NOSE, 3, true, 0.0, false),
-        (EYE, 3, false, 0.0, true), (EYE, 3, true, 0.0, false), (EYE, 2, false, 0.0, false),
-        (EAR, MOVES, true, 1.0, true), (EAR, MOVES, true, 0.0, false),
-        (ECHO, SMALL, true, 0.0, true), (ECHO, LARGE, true, 0.0, false)] {
+    // By organ: what draws it, if it is dark, how fast the other one moves, and its size, where its own is 200. Light is at the edge of
+    // the pond, and the dark in the middle.
+    for (which, pull, dark, pace, size, seen) in [
+        (NOSE, 2u64, true, 0.0f32, 100u8, true), (NOSE, TEETH, true, 0.0, 100, false), (NOSE, 3, true, 0.0, 100, false),
+        (EYE, 3, false, 0.0, 100, true), (EYE, 3, true, 0.0, 100, false), (EYE, 2, false, 0.0, 100, false),
+        (EAR, MOVES, true, 1.0, 100, true), (EAR, MOVES, true, 0.0, 100, false),
+        (ECHO, SMALL, true, 0.0, 100, true), (ECHO, LARGE, true, 0.0, 100, false), (ECHO, LARGE, true, 0.0, 255, true), (ECHO, SMALL, true, 0.0, 255, false),
+        (ECHO, LARGE, true, 0.0, 200, false), (ECHO, SMALL, true, 0.0, 200, false)] {
         let p = alone(organ(which, pull), Law { flow: 0.0 })
         p.tick = 100000
-        p.puts(drawn(0, 128), 26.0, if dark { 24.0 } else { 0.0 })
+        let other = drawn(0, 128)
+        other[SIZE] = size
+        p.puts(other, 26.0, if dark { 24.0 } else { 0.0 })
         p.bodies[0].cells[0].y = p.bodies[1].cells[0].y
         p.bodies[1].pace = pace
         // It stands still, and is only said to move, so say it again in every tick.
@@ -369,6 +373,19 @@ test "each organ notices from afar what it is made for, and nobody else does" {
         p.bodies[0].becomes(g)
         p.bodies[1].pace = pace
         assert p.nears(6.0).abs() < 0.01
+    }
+}
+
+test "an organ does not go numb when what it is after comes close" {
+    let last = 0.0f32
+    for k in 0..40 {
+        let p = alone(organ(EAR, MOVES), Law { flow: 0.0 })
+        p.puts(drawn(0, 128), 28.0 - 0.15 * k.to_f32(), 24.0)
+        p.bodies[1].pace = 1.0
+        p.sort()
+        p.moves()
+        assert p.bodies[0].stir > last
+        last = p.bodies[0].stir
     }
 }
 
@@ -385,7 +402,7 @@ test "the smallest organ reaches farther than none, and a caller is heard by all
 
 test "what the organs notice is the same as in a plain search through everything" {
     let r = sanguine.random(8, 0, 0)
-    for (w, h) in [(3u64, 4u64), (7, 8), (9, 6)] {
+    for (w, h) in [(3u64, 4u64), (7, 8), (9, 6), (12, 11)] {
         let p = pond(2, w, h, Law {})
         p.tick = 100000
         p.bodies = []
@@ -418,7 +435,7 @@ fn Pond.seeks(p: Pond, b: Body, who: u32, pulls: [f32; 12]) -> f32 {
         let (dx, dy) = (across(c.x, s.x, p.wide), across(c.y, s.y, p.high))
         let d = (dx * dx + dy * dy).sqrt()
         let gap = d - c.r() - s.r
-        if s.look >= FOODS && s.who == who || gap < 3.0 { continue }
+        if s.look >= FOODS && s.who == who || gap <= 0.0 { continue }
         let f = 0.0f32
         for o in 0u64..4 {
             let area = 0.0f32
@@ -473,18 +490,34 @@ test "a mouth takes one bite at a time, from the closest who is no kin" {
     assert ((had - p.bodies[1].store).to_f32() / had.to_f32() - part).abs() < 0.01 && p.matter() == much
 }
 
+test "a mouth passes over what has nothing left to give" {
+    let g = drawn(0, 128)
+    g[BITE] = 255
+    let p = alone(g, Law { flow: 0.0 })
+    let r = p.bodies[0].cells[0].r()
+    p.puts(drawn(0, 128), 20.0 + r + 0.1, 24.0)
+    p.puts(drawn(0, 128), 20.0, 24.0 + 2.0 * r + 0.1)
+    for k in 0u64..16 { p.bodies[1].scent[k] = 77; p.bodies[2].scent[k] = 77 }
+    p.bodies[1].cells[0].mass = heavy(0.1)
+    p.bodies[0].store = 100
+    let before = p.bodies[2].cells[0].mass
+    p.sort()
+    p.moves()
+    assert p.bodies[1].cells[0].mass == heavy(0.1) && p.bodies[2].cells[0].mass < before
+}
+
 test "a mouth bites others but not close kin, and the gut decides what it is worth" {
     let (lost, plant, meat) = bites(255, 0, 255, 16)
-    assert lost > 300 && meat == 0 && (plant - lost * 9 / 10).abs() < 3
+    assert lost > 200 && meat == 0 && (plant - lost * 9 / 10).abs() < 3
     let (lost, plant, meat) = bites(255, 0, 0, 16)
-    assert lost > 300 && plant == 0 && meat == 0
+    assert lost > 200 && plant == 0 && meat == 0
     let (lost, plant, meat) = bites(255, 255, 0, 16)
     assert plant == 0 && (meat - lost * 9 / 10).abs() < 3
     let (lost, plant, _) = bites(255, 128, 255, 16)
     assert plant > lost * 4 / 10 && plant < lost / 2
     for (bite, apart) in [(255u8, 7u64), (0, 16)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
     let (lost, _, _) = bites(255, 0, 0, 8)
-    assert lost > 300
+    assert lost > 200
 }
 
 test "a bitten body heals, and one that is nearly gone dies" {
@@ -595,6 +628,28 @@ test "a picture is the same on one thread and on many, and shows the body where 
     assert one[rim + 1].to_u32() > one[water + 1].to_u32() + 50
 }
 
+test "organs and tails are drawn where they are" {
+    // The cell looks to the right. By organ: how many radii ahead of its middle there is something to see. A picture without it has nothing there.
+    let v = View { x: 20.0, y: 24.0, zoom: 20.0, wide: 201, high: 201 }
+    let r = alone(first(), Law {}).bodies[0].cells[0].r() * 20.0
+    for (what, from, to, behind) in [(NOSE, 1.3f32, 2.6f32, false), (EYE, 0.0, 0.6, true), (EAR, 1.0, 1.9, true), (ECHO, 1.2, 3.4, true), (TAIL, -3.2, -1.2, false)] {
+        let g = first()
+        if what == TAIL { g[FLEX] = 128 } else { g[SENSE] = 200; g[WHICH] = what.to_u8() }
+        let (p, q) = (alone(g, Law {}), alone(first(), Law {}))
+        p.specks = []
+        q.specks = []
+        let one = provide { std.tasks.PoolTasks } { p.picture(v) }
+        let none = provide { std.tasks.PoolTasks } { q.picture(v) }
+        let (here, there) = (0u64, 0u64)
+        for y in 0u64..201 { for x in 0u64..201 {
+            let (ahead, side, at) = ((x.to_f32() - 100.0) / r, (y.to_f32() - 100.0) / r, (y * 201 + x) * 3)
+            if side.abs() > 1.3 || (one[at].to_i64() - none[at].to_i64()).abs() < 40 { continue }
+            if ahead > from && ahead < to { here += 1 } else if ahead > 0.0 - to && ahead < 0.0 - from { there += 1 }
+        } }
+        if here < 12 || (there > 6) != behind { assert "$what $here $there" == "" }
+    }
+}
+
 test "a body over the edge of the pond is drawn in one piece" {
     let p = alone(chain(64, 0, 0, 0), Law {})
     let v = View { x: 20.0, y: 24.0, zoom: 20.0, wide: 200, high: 100 }
@@ -617,29 +672,38 @@ test "words that make no sense are refused" {
 
 fn share_of(v: (f32, f32)) -> f32 { let (a, b) = v; a / b.max(0.001) }
 
-/// Forty who are drawn as told to flesh, or to teeth, on a grid. Every fourth is a stranger, with a mouth or without.
-fn crowd(smell: u64, how: u8, bite: u8) -> Pond {
+/// Forty who are drawn as told to flesh, or to teeth, on a grid. One in `every` is a stranger, with a mouth or without.
+fn crowd(smell: u64, how: u8, bite: u8, every: u64) -> Pond {
     let p = alone(first(), Law { flow: 0.0, err: 0.0, bite: 0.0 })
     p.bodies = []
     for k in 0u64..40 {
         let g = drawn(0, 128)
-        if k % 4 == 0 { g[BITE] = bite } else { g[PULL + smell] = how; g[SENSE] = 200; g[SIZE] = 200 }
+        if k % every == 0 { g[BITE] = bite } else { g[PULL + smell] = how; g[SENSE] = 200; g[SIZE] = 200 }
         p.puts(g, (k % 8 * 6).to_f32() + 0.1 * (k % 3).to_f32(), (k / 8 * 9).to_f32())
-        if k % 4 == 0 { for c in 0u64..16 { p.bodies[k].scent[c] = 9 } }
+        if k % every == 0 { for c in 0u64..16 { p.bodies[k].scent[c] = 9 } }
         // Enough to live on, and not enough to breed.
         p.bodies[k].store = 2000
     }
     p
 }
 
+test "in an experiment only the half that lost it fails to notice, and only those it is about" {
+    let p = crowd(TEETH, 0, 255, 4)
+    let (kept, lost, _, _) = p.halves("killers", 0, 0)
+    // The ten with mouths take no part.
+    assert kept + lost == 30 && kept > 5 && lost > 5
+    p.sort()
+    for b in p.bodies { assert p.blind(b, 0) == (b.mark == 2) && !p.blind(b, 1) }
+}
+
 test "only who notices others is seen to heed them, and it tells whom" {
     // Nothing draws them, so it makes no difference what they notice.
-    for row in crowd(2, 128, 255).heeds() { for (much, _) in row { assert much == 0.0 } }
+    for row in crowd(2, 128, 255, 4).heeds() { for (much, _) in row { assert much == 0.0 } }
     // By what they smell and how they take it: do they keep from killers, go to the harmless, go to kin?
-    let flee = crowd(TEETH, 0, 255).heeds()[0]
+    let flee = crowd(TEETH, 0, 255, 4).heeds()[0]
     if !(share_of(flee[0]) < -0.1 && share_of(flee[2]).abs() < 0.05) { assert "${share_of(flee[0])} ${share_of(flee[1])} ${share_of(flee[2])}" == "" }
-    let follow = crowd(2, 255, 0).heeds()[0]
-    if !(share_of(follow[1]) > 0.05 && share_of(follow[2]) > 0.05) { assert "${share_of(follow[0])} ${share_of(follow[1])} ${share_of(follow[2])}" == "" }
+    // Everybody heeds only what draws it most, so it takes a crowd where the closest are strangers, and one where they are kin.
+    assert share_of(crowd(2, 255, 0, 2).heeds()[0][1]) > 0.05 && share_of(crowd(2, 255, 0, 4).heeds()[0][2]) > 0.05
 }
 
 /// How far a worm with an ear in its head is after 200 ticks from a noisy body that was 7 away, on average of 8 directions.
@@ -672,7 +736,7 @@ test "a tail pushes one cell on, a large body hardly, and turns it to what it wa
     let g = first()
     g[FLEX] = 128
     let went = far(g, Law { flow: 0.0, harm: 0.0 }, 100)
-    assert went > 1.0 && far(g, Law { flow: 0.0, harm: 0.0, slip: 1.0 }, 100) < 0.01
+    assert went > 0.7 && far(g, Law { flow: 0.0, harm: 0.0, slip: 1.0 }, 100) < 0.01
     let long = chain(192, 0, 0, 170)
     long[FLEX] = 128
     assert far(long, Law { flow: 0.0, harm: 0.0 }, 100) < 0.4 * went
@@ -694,6 +758,6 @@ test "a tail pushes one cell on, a large body hardly, and turns it to what it wa
             let (dx, dy) = (across(c.x, d.x, p.wide), across(c.y, d.y, p.high))
             least = least.min((dx * dx + dy * dy).sqrt())
         }
-        if (least < 1.5) != near { assert "$steer $least" == "" }
+        if (least < 1.8) != near { assert "$steer $least" == "" }
     }
 }

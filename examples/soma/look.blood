@@ -14,7 +14,7 @@ pub fn Pond.line(p: Pond) -> str {
     for b in p.bodies {
         for k in 0u64..4 { for q in b.parts { if q.which == k && q.sense > 0.1 { organs[k + 1] += 1.0; break } } }
         if b.parts[0].flex > 0.1 { organs[0] += 1.0 }
-        if (b.genes[STEER].to_f32() - 128.0).abs() > 16.0 { organs[5] += 1.0 }
+        if (b.genes[STEER].to_f32() - 128.0).abs() > 16.0 { for q in b.parts { if q.flex > 0.1 { organs[5] += 1.0; break } } }
         parts += b.parts.len().to_f32()
         most = std.num.max(most, b.parts.len())
         for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
@@ -85,7 +85,6 @@ pub fn Pond.halves(mut p: Pond, what: str, ticks: u64, lot: u64) -> (u64, u64, u
             if what == "pulls" { for l in 0..PULLS { g[row + PULL + l] = 128 } }
         }
         let has = what == "nothing" || g != p.bodies[i].genes
-        if what == "muscles" { let bends = false; for q in p.bodies[i].parts { if q.flex > 0.0 { bends = true } }; has = bends }
         if p.unseen != 0 { has = (p.bodies[i].teeth() >= 0.2) == (what == "harmless") }
         let lame = has && r.below(2) == 0
         p.bodies[i].mark = if lame { 2 } else if has { 1 } else { 0 }

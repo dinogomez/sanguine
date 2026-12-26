@@ -18,7 +18,7 @@
 ///     other is dark. At first the water is murky, and it slowly gets light after `dawn` thousand ticks.
 /// 10. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
 ///     scent is handed down, and every mistake changes a mark. Otherwise the first that bites would eat its own children. It takes one bite
-///     in a tick, from whoever is closest. A bitten body can heal, until four fifths of it are gone.
+///     in a tick, from the closest that has something to give. A bitten body can heal, until four fifths of it are gone.
 /// 11. A gut digests best what it is made for: plants, meat, or crumbs, which are halfway. The rest dissolves. A body is as much of a
 ///     plant as it is leaf, and so are its remains. What the bitten one had stored comes along with the flesh, and needs no digesting.
 /// 12. Leaf, mouth, muscle and sense organ share the room in a cell, and one that does two things does both worse. All but the muscle cost
@@ -26,7 +26,7 @@
 /// 13. A sense organ notices farther away, up to `REACH` more, and the body heeds only the strongest of what its organs notice.
 ///     A nose smells what things are made of, but not very far. Living flesh smells too: leaves like dead plants, the rest like dead
 ///     animals, and mouths like mouths. An eye sees farthest, but only where there is light. An ear hears what moves, worse while the body
-///     itself is moving. An echo tells who is larger and who is smaller, also in the dark, but costs twice as much and everybody hears it.
+///     itself is moving. An echo tells who is larger and who is smaller, also in the dark, but costs twice as much and all ears hear the call.
 ///
 /// Nobody is called a plant, a plant eater or a meat eater. That is what comes out, see `Pond.line`.
 namespace soma
@@ -58,12 +58,12 @@ pub struct Law {
     pub beat: f32 = 0.3, pub toil: f32 = 0.002, pub crawl: f32 = 0.004,
     /// How strongly a cell of radius 1 can follow what draws it, and push with a tail, how much joints give way,
     /// and how many times harder it is to go across than along.
-    pub draw: f32 = 0.02, pub tail: f32 = 0.03, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
+    pub draw: f32 = 0.02, pub tail: f32 = 0.015, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
     /// How much a body puts into growing in a tick, how much it can hold for each unit of itself, and how much a daughter gets of that.
     pub grow: f32 = 0.03, pub hold: f32 = 2.0, pub gift: f32 = 0.35,
     /// How much of its own weight a leaf takes up in a tick in full light if everything is dissolved, how much a mouth of radius 1
     /// bites off, and how much more a cell costs that is all leaf or all mouth.
-    pub sun: f32 = 0.006, pub bite: f32 = 0.25, pub tool: f32 = 0.2,
+    pub sun: f32 = 0.009, pub bite: f32 = 0.04, pub tool: f32 = 0.2,
     /// After how many thousand ticks it slowly gets light, how much of the flesh of others the best gut keeps, how many marks of two scents
     /// differ if they are no close kin, and how much worse it is to do two things than one: at 1 not at all.
     pub dawn: f32 = 40.0, pub keep: f32 = 0.9, pub kin: f32 = 8.0, pub skill: f32 = 1.5,
@@ -302,7 +302,7 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
                         lost += if s.look == 0 { b.eats(SPECK, 0.5, 1.0, 1) } else { b.eats(SPECK, s.look.to_f32() - 1.0, l.keep, s.look + 1) }
                         continue
                     }
-                } else if part.bite > 0.0 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
+                } else if part.bite > 0.0 && s.r > 0.101 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
                     close = d - touch
                     prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64() }
                 }
@@ -359,7 +359,15 @@ fn Pond.feels(p: Pond, mut b: Body, who: u32, mut taken: Vec<bool>, mut bites: V
 }
 
 /// How loud it is, from 0 to 1: whoever moves is heard, and so is whoever calls.
-fn Body.loud(b: Body) -> f32 { for i in 0..std.num.min(b.cells.len(), b.parts.len()) { if b.parts[i].which == ECHO && b.parts[i].sense > 0.05 { return 1.0 } }; (b.pace / LOUD).min(1.0) }
+fn Body.loud(b: Body) -> f32 { b.organs()[ECHO].max(b.pace / LOUD).min(1.0) }
+
+/// How large its organs of each sort are, all together: 1 for a whole cell of radius 1, but the first bit counts most.
+fn Body.organs(b: Body) -> [f32; 4] {
+    let all = [0.0f32; 4]
+    for i in 0..std.num.min(b.cells.len(), b.parts.len()) { let q = b.parts[i]; all[q.which] += q.sense * b.cells[i].mass.to_f32() / UNIT }
+    for k in 0u64..4 { all[k] = all[k].min(1.0).sqrt() }
+    all
+}
 
 /// How much of its cell that is most mouth.
 pub fn Body.teeth(b: Body) -> f32 { let most = 0.0f32; for q in b.parts { most = most.max(q.bite) }; most }
@@ -381,18 +389,17 @@ fn Pond.notices(p: Pond, sense: u64, s: Spot, who: u32, pulls: [f32; 12]) -> f32
     if sense == EYE { return pulls[s.look] }
     if s.who == who { return 0.0 }
     let (me, other) = (p.told[who.to_u64()].mass, p.told[s.who.to_u64()])
-    if sense == EAR { other.loud * pulls[MOVES] } else if other.mass > me { pulls[LARGE] } else { pulls[SMALL] }
+    if sense == EAR { other.loud * pulls[MOVES] } else if other.mass > 1.1 * me { pulls[LARGE] } else if me > 1.1 * other.mass { pulls[SMALL] } else { 0.0 }
 }
 
 /// What its organs notice farther away draws the first cell, or drives it away: only the one thing that does so most. What one cell
 /// notices the whole body knows. An eye reaches far, but only to what stands in the light. A nose reaches less far, and works in the
 /// dark. An ear hears what moves, and better if it keeps still itself. An echo comes from everything, but not from far, and all can hear the call.
 fn Pond.scans(p: Pond, mut b: Body, who: u32, pulls: [f32; 12]) -> (f32, f32) {
-    let (organ, any) = ([0.0f32; 4], false)
-    for i in 0..std.num.min(b.cells.len(), b.parts.len()) { let q = b.parts[i]; if q.sense > 0.0 { organ[q.which] += q.sense * b.cells[i].mass.to_f32() / UNIT; any = true } }
-    if !any { return (0.0, 0.0) }
+    let organ = b.organs()
+    if organ == [0.0f32; 4] { return (0.0, 0.0) }
     let reach = [0.0f32; 4]
-    for k in 0u64..4 { if organ[k] > 0.0 { reach[k] = FEEL + REACH * organ[k].min(1.0).sqrt() * if k == EYE { 1.0 } else if k == EAR { 1.0 / (1.0 + b.pace / LOUD) } else { 0.5 } } }
+    for k in 0u64..4 { if organ[k] > 0.0 { reach[k] = FEEL + REACH * organ[k] * if k == EYE { 1.0 } else if k == EAR { 1.0 / (1.0 + b.pace / LOUD) } else { 0.5 } } }
     let widest = reach[0].max(reach[1]).max(reach[2]).max(reach[3])
     // As many boxes on each side as it reaches, and never one box twice.
     let (most, side) = (widest + b.cells[0].r() + 1.4, ((widest + b.cells[0].r() + 1.4) / SIGHT).to_u64() + 1)
@@ -407,9 +414,9 @@ fn Pond.scans(p: Pond, mut b: Body, who: u32, pulls: [f32; 12]) -> (f32, f32) {
             let d2 = dx * dx + dy * dy
             if d2 > most * most { continue }
             let d = d2.sqrt()
-            // From rim to rim. What is closer than `FEEL` every cell notices anyway.
+            // From rim to rim. What is close is felt all the more, or it would lose its prey just before it has it.
             let gap = d - c.r() - s.r
-            if gap < FEEL { continue }
+            if gap <= 0.0 { continue }
             let f = 0.0f32
             for o in 0u64..4 {
                 let far = if o == EYE { reach[o] * p.light(s.y) } else { reach[o] }

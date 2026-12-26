@@ -31,12 +31,16 @@ the gut is good at, and what draws each cell.
 
 ## How it is tested
 
-This was settled before ponds 101 to 112 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8.
+This was settled before ponds 201 to 212 were run, once, for 200,000 ticks. All tuning was done on ponds 1 to 8, and on 101 to 104, whose run was
+stopped because small biters had driven out everybody else.
 
-- **An organ pays** in a pond if those who keep it do better than those who lost it in at least 7 of 8 lots, and 1.25 times better in the middle one.
-- **Bodies flee, or keep together,** if noticing others changes where they go. In copies of the pond nobody notices strangers with mouths (or strangers
-  without, or kin) for 100 ticks. It counts as fleeing if bodies stay farther from killers because they notice them, by at least 0.10 of the way they
-  went, and at least 0.05 more than from the harmless. It counts as herding if they stay closer to kin by as much. The bodies must have gone 500 in all.
+- **An organ pays** in a pond if those who keep it do better than those who lost it in at least 7 of 8 lots, and 1.25 times better in the middle one,
+  with at least 20 bodies on each side. By chance alone about 1 in 30 would pass.
+- **Bodies flee, or herd,** if noticing others changes how far apart they are. In copies of the pond nobody notices strangers with mouths (or strangers
+  without, or kin) for 100 ticks. For bodies whose closest such neighbour was 3 to 15 away it counts as fleeing if noticing killers takes them apart by at
+  least 0.10 of the way they went, and by 0.05 more than noticing the harmless. It counts as herding if noticing kin brings them closer by as much.
+  Both the bodies compared must have gone 500 in all. Bodies with and without mouths are counted apart. This says nothing about tight clumps,
+  and what chance alone would give is not known, so one or two ponds would prove little.
 
 ## What came of it
 
