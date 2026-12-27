@@ -412,6 +412,7 @@ fn bites(bite: u8, gut: u8, leaf: u8, apart: u64) -> (i64, i64, i64) {
     for k in 0..apart { p.bodies[1].scent[k] = 77 }
     p.bodies[0].store = 100
     p.bodies[1].store = 10
+    if leaf > 0 { p.bodies[1].fed[LIGHT] = 1 }
     let (much, before) = (p.matter(), p.bodies[1].cells[0].mass)
     p.sort()
     p.moves()
@@ -668,6 +669,9 @@ test "a mouth bites others but not close kin, and the gut decides what it is wor
     let (lost, plant, _) = bites(255, 128, 255, 16)
     // Half a gut does less than half: 0.35 of it, of which nine tenths are kept.
     assert plant > lost * 30 / 100 && plant < lost * 33 / 100
+    // A gut for flesh lives on what is no maker in a plant, but that is no hunting.
+    let (_, plant, meat) = bites(255, 255, 128, 16)
+    assert plant > 0 && meat == 0
     for (bite, apart) in [(255u8, 7u64), (0, 16)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
     let (lost, _, _) = bites(255, 0, 0, 8)
     assert lost > 200

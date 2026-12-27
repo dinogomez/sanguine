@@ -36,14 +36,18 @@ what its gut is good for is inherited.
 The marks were written down and pushed before ponds 921 to 928 were run, once each, for 100,000 ticks (commit `39e352a`, `PROOF.md`). All tuning was done on other ponds. **One
 mark of four was met.**
 
+What the third mark counted turned out to be mostly no hunters. It took whoever lives on flesh that is no maker for one, but a third of a plant is no maker either: feet, and room for
+stores. In ponds 921, 923, 924 and 925 those it counted took 75 to 96 % of their bites from plants, at looks with 20 or more of them, and 2 to 20 % from others that bite. They are plant
+eaters with a gut for the third of a plant that grazers leave. Since then what counts is what the prey lives on. The numbers in the table are by the old count.
+
 | | Mark | Came out |
 |---|---|---|
 | Life lasts | 7 of 8 ponds | **7**, met |
 | 20 or more makers and 20 or more biters at once, at half of the looks in the second half | 6 of 8 | 5, missed |
-| 20 or more hunters, who live on flesh that is no maker and have a gut for it, at half of the looks in the second half | 5 of 8 | 2, missed |
+| 20 or more hunters, by the old count, at half of the looks in the second half | 5 of 8 | 2, missed, and most were no hunters |
 | One body of 10 has a nose or an eye at half of the looks in the second half, and whoever keeps it does better | 5 of 8 | 0, missed |
 
-| Pond | First biters | First hunters | Most hunters | Hunters at the end | Most biters | Live on warmth / light / bites | Cells | Organs kept: lots won, times |
+| Pond | First biters | First stalk eaters | Most of them | Of them at the end | Most biters | Live on warmth / light / bites | Cells | Organs kept: lots won, times |
 |---|---|---|---|---|---|---|---|---|
 | 921 | 20,000 | 25,000 | 257 | 10 | 793 | 11 / 81 / 3 % | 7.5 | 5, 1.2 |
 | 922 | 10,000 | 30,000 | 51 | 6 | 627 | 8 / 84 / 5 % | 6.8 | 4, 1.0 |
@@ -54,19 +58,20 @@ mark of four was met.**
 | 927 | 15,000 | never | 6 | 0 | 189 | 46 / 48 / 1 % | 5.6 | 2, 0.8 |
 | 928 | died out before tick 5,000 | | | | | | | |
 
-`First` is the first look, one every 5,000 ticks, with 20 or more of them. Hunters at the end, shares and cells are averages of the last five looks. For the last column half of those
+`First` is the first look, one every 5,000 ticks, with 20 or more of them. Stalk eaters at the end, shares and cells are averages of the last five looks. For the last column half of those
 with an organ lose it, drawn by lot, in eight copies of the pond, and 4,000 ticks later the two halves are counted: in how many of the 8 lots those who kept it did better, and how
 many times better in the middle one.
 
 - **From one cell to many** wherever life lasted: a grown body has 5 to 14 cells in the end.
-- **Hunters come by themselves, but seldom stay.** Six of eight ponds had 20 or more at some look. They come after the grazers, and mostly fade while there are still grazers to eat. Why is
-  not known. Only in 921 and 924 did they last through most of the second half. In 924 nearly every biter was a hunter in the end.
-- **Hunting pays for one who is made for it.** 24 hunters with a tail, a nose and a large mouth, put among the grazers of ponds 811 and 814, were 527 and 93 after 16,000 ticks.
-- **Senses do not spread.** Never more than 7 of 100 bodies had one. In those hands-on trials whoever kept its nose did better in 7 and 8 of 8 lots in two ponds, but not in
-  the other two. So a nose is worth something to a good hunter, and not to what evolves here before that.
+- **Two kinds of plant eaters.** Grazers with a gut for makers come first. In six of eight ponds others with a gut for the rest of the plant came after them, 20 or more at some look. Only in
+  921 and 924 did they last through most of the second half, and in 924 nearly every biter was one of them in the end.
+- **Hunters hardly show up.** By the new count, up to tick 40,000, pond 921 had 18 and 22 at two looks and few after that, and 925 had none; the others were not counted again. Why should
+  anybody hunt: plants are many, stand still, and can be eaten with a gut for flesh too.
+- **Senses do not spread.** Never more than 7 of 100 bodies had one. Biters with a tail, a nose and a large mouth put in by hand did better with the
+  nose in 7 and 8 of 8 lots in two ponds, but not in two others.
 - **No fleeing and no herding.** Almost nobody has an organ to do it with.
 
-Under the laws before these, in ponds 601 to 608 (commit `80813f4`), limbs were of use in 8 of 8 ponds, grazers stayed in 7, and there were no hunters.
+Under the laws before these, in ponds 601 to 608 (commit `80813f4`), limbs were of use in 8 of 8 ponds, grazers stayed in 7, and there were no hunters either.
 
 ## What was tried and dropped
 
@@ -85,7 +90,9 @@ Evolution finds mistakes in the physics before anybody else does. In the first v
 other. Bodies could also pull themselves along by their own cells. A test now makes random bodies by mistakes alone, and nobody without muscles, or in water that resists the
 same in all directions, may go anywhere. Another found that a body with only an eye saw what it touched, even in the dark.
 
-A first try at hunters, ponds 901 to 904, failed outright: never more than one. What had looked like hunters were grazers that bit each other. Three things stood in the way. Prey with a
-mouth bit back, and killed most hunters within 100 ticks. A gut half for plants and half for flesh had half of both, and stored food needed no gut at all, so nobody gained by a
+A first try at hunters, ponds 901 to 904, failed outright: never more than one. What had looked like hunters were grazers that bit each other. Three things that stood in the way were changed.
+Prey with a mouth bit back, and killed most hunters within 100 ticks. A gut half for plants and half for flesh had half of both, and stored food needed no gut at all, so nobody gained by a
 gut for flesh. And a mistake hit the gut so seldom that no pond got there. Noses were hidden by faults of their own: they were tiny in a small cell, a faint smell slowed a body down,
 and a mouth smelled of nothing.
+
+The second try, with hunters in six of eight ponds, looked like a success until a film showed the hunters lined up along a mat of plants, biting it.

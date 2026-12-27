@@ -298,7 +298,9 @@ fn Pond.bitten(mut p: Pond, b: Bite) {
     p.bodies[prey].store -= fat
     let (all, who) = (much + fat, b.who.to_u64())
     let plant = (all.to_f32() * p.bodies[prey].green).to_i64()
-    p.loose += p.bodies[who].eats(plant, 0.0, p.law, GRAZED) + p.bodies[who].eats(all - plant, 1.0, p.law, HUNTED)
+    // A third of a plant is no maker, and one with a gut for flesh can live on that. It is no hunter: what counts is what the prey lives on.
+    let from = if (p.bodies[prey].life() ?? HUNTED) <= LIGHT { GRAZED } else { HUNTED }
+    p.loose += p.bodies[who].eats(plant, 0.0, p.law, from) + p.bodies[who].eats(all - plant, 1.0, p.law, from)
 }
 
 /// Do they smell alike?
