@@ -148,7 +148,7 @@ pub fn mistake(genes: [u8; 152], parts: Vec<Part>, mut r: std.rand.Rng) -> [u8; 
         if to == kind { g[kind * ROW + RUN] = r.below(256).to_u8() }
         return g
     }
-    let k = if r.below(10) == 0 { BEAT + r.below(GENES - BEAT) } else { kind * ROW + r.below(ROW) }
+    let k = if r.below(3) == 0 { BEAT + r.below(GENES - BEAT) } else { kind * ROW + r.below(ROW) }
     if what < 9 { g[k] = r.below(256).to_u8(); return g }
     let much = 1 + r.below(40).to_u32()
     g[k] = if r.below(2) == 0 { std.num.min(g[k].to_u32() + much, 255) } else { std.num.max(g[k].to_u32(), much) - much }.to_u8()

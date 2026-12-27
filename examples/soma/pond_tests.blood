@@ -98,10 +98,13 @@ test "matter stays the same, joints hold, and the same seed gives the same pond,
     for k in 0..60 { let g = chain((k * 4).to_u8(), 200, 60, 200); if k % 2 == 0 { g[MAKER] = 200; g[TUNE] = (k * 4).to_u8() } else { g[BITE] = 40; g[GUT] = (k * 4).to_u8() }; p.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()); q.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()) }
     for i in 1..p.bodies.len() { p.bodies[i].store = 9000; q.bodies[i].store = 9000 }
     much = p.matter()
-    for _ in 0..1500 { p.step(); assert p.matter() == much; if p.tick % 100 == 0 { assert p.whole() } }
-    provide { std.tasks.PoolTasks } { for _ in 0..1500 { q.step_wide() } }
     let fed = [0i64; 5]
-    for b in p.bodies { for k in 0u64..5 { fed[k] += b.fed[k] } }
+    for _ in 0..1500 {
+        p.step()
+        assert p.matter() == much
+        if p.tick % 100 == 0 { assert p.whole(); for b in p.bodies { for k in 0u64..5 { fed[k] += b.fed[k] } } }
+    }
+    provide { std.tasks.PoolTasks } { for _ in 0..1500 { q.step_wide() } }
     assert p.ids > 80 && p.deaths > 10
     if fed.any({ f => f == 0 }) { assert "${fed[0]} ${fed[1]} ${fed[2]} ${fed[3]} ${fed[4]}" == "" }
     assert p.line() == q.line()
@@ -610,6 +613,35 @@ test "a mouth takes one bite at a time, from the closest who is no kin" {
     assert ((had - p.bodies[1].store).to_f32() / had.to_f32() - part).abs() < 0.01 && p.matter() == much
 }
 
+test "where two mouths meet only the larger one bites, and what is stored is digested like flesh" {
+    // How large the mouth of the other one is in its cell, how large that cell is, and who bites.
+    for (bite, size, first_bites, other_bites) in [(0u8, 255u8, true, false), (120, 100, true, false), (255, 100, false, true), (120, 255, false, true)] {
+        let (g, o) = (plain(), plain())
+        for (at, v) in [(SIZE, 100u8), (BITE, 180), (GUT, 255)] { g[at] = v }
+        for (at, v) in [(SIZE, size), (BITE, bite), (GUT, 255)] { o[at] = v }
+        let p = alone(g, Law {})
+        p.puts(o, 20.0 + 0.95 * (p.bodies[0].cells[0].r() + body(o, 0, 0).parts[0].r), 24.0)
+        for k in 0u64..16 { p.bodies[1].scent[k] = 77 }
+        for i in 0u64..2 { p.bodies[i].store = 100 }
+        p.sort()
+        p.moves()
+        if (p.bodies[0].fed[HUNTED] > 0) != first_bites || (p.bodies[1].fed[HUNTED] > 0) != other_bites { assert "$bite $size" == "" }
+    }
+    // Two eat of one that is full of food. Only the one whose gut is for flesh has something of it.
+    for (gut, some) in [(255u8, true), (0, false)] {
+        let g = plain()
+        for (at, v) in [(BITE, 255u8), (GUT, gut)] { g[at] = v }
+        let p = alone(g, Law {})
+        p.puts(plain(), 20.0 + 1.9 * p.bodies[0].cells[0].r(), 24.0)
+        for k in 0u64..16 { p.bodies[1].scent[k] = 77 }
+        p.bodies[0].store = 100
+        p.bodies[1].store = 9000
+        p.sort()
+        p.moves()
+        assert p.bodies[1].store < 9000 && (p.bodies[0].fed[HUNTED] > 0) == some && p.bodies[0].fed[GRAZED] == 0
+    }
+}
+
 test "a mouth passes over what has nothing left to give" {
     let g = plain()
     g[BITE] = 255
@@ -634,7 +666,8 @@ test "a mouth bites others but not close kin, and the gut decides what it is wor
     let (lost, plant, meat) = bites(255, 255, 0, 16)
     assert plant == 0 && (meat - lost * 9 / 10).abs() < 3
     let (lost, plant, _) = bites(255, 128, 255, 16)
-    assert plant > lost * 4 / 10 && plant < lost / 2
+    // Half a gut does less than half: 0.35 of it, of which nine tenths are kept.
+    assert plant > lost * 30 / 100 && plant < lost * 33 / 100
     for (bite, apart) in [(255u8, 7u64), (0, 16)] { let (lost, _, _) = bites(bite, 0, 0, apart); assert lost == 0 }
     let (lost, _, _) = bites(255, 0, 0, 8)
     assert lost > 200

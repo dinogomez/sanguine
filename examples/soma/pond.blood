@@ -12,9 +12,11 @@
 ///  5. A maker makes food of what is dissolved, the faster the more there is, by warmth or by light. One gene tunes it: what it gains
 ///     by the one it loses by the other.
 ///  6. A mouth bites what it touches, if that is another body and not close kin: fewer than `kin` of the 16 marks of their scents differ. A
-///     scent is handed down, and every mistake changes a mark. It takes one bite in a tick, from the closest that has something to give.
+///     scent is handed down, and every mistake changes a mark. It takes one bite in a tick, from the closest that has something to give. Where
+///     two mouths meet only the larger one bites.
 ///     A cell that was bitten grows again, if enough is left of the body. A gut digests best what it is made for:
-///     makers or other flesh. The rest dissolves. What the bitten one had stored comes along, and needs no digesting.
+///     makers or other flesh. One that is for both does less than half of each. The rest dissolves. What the bitten one had stored
+///     is in its flesh, and is digested like it.
 ///  7. A muscle swings its joint. This is thick water, like mud: it resists a cell of a body more across than along, so a body that bends in
 ///     the right way swims. If the first cell has muscle it swings a tail, which pushes a small body well and a large one hardly.
 ///  8. The current carries everything along, but a foot holds the floor against it, and creeps to where the body wants, or about
@@ -264,7 +266,7 @@ fn Pond.ends(mut p: Pond, move turns: Vec<Turn>) {
             let k = s.to_u64()
             if taken[k] || t.body.store >= room { continue }
             taken[k] = true
-            p.loose += t.body.eats(SPECK, p.specks[k].kind.to_f32(), p.law.keep, REMAINS)
+            p.loose += t.body.eats(SPECK, p.specks[k].kind.to_f32(), p.law, REMAINS)
         }
         p.bodies.push(std.mem.take(mut t.body))
     }
@@ -277,8 +279,8 @@ fn Pond.ends(mut p: Pond, move turns: Vec<Turn>) {
 }
 
 /// Food that it digests goes into its store, and it remembers where it came from. Says what is left over.
-fn Body.eats(mut b: Body, much: i64, food: f32, keep: f32, from: u64) -> i64 {
-    let good = (much.to_f32() * digest(b.genes, food) * keep).to_i64()
+fn Body.eats(mut b: Body, much: i64, food: f32, l: Law, from: u64) -> i64 {
+    let good = (much.to_f32() * digest(b.genes, food).pow(l.skill) * l.keep).to_i64()
     b.store += good
     b.fed[from] += good
     much - good
@@ -294,14 +296,9 @@ fn Pond.bitten(mut p: Pond, b: Bite) {
     let fat = std.num.min(std.num.max(fat, 0), std.num.max(p.bodies[prey].store, 0))
     p.bodies[prey].cells[i].mass -= much
     p.bodies[prey].store -= fat
-    let plant = (much.to_f32() * p.bodies[prey].green).to_i64()
-    let who = b.who.to_u64()
-    let left = p.bodies[who].eats(plant, 0.0, p.law.keep, GRAZED) + p.bodies[who].eats(much - plant, 1.0, p.law.keep, HUNTED)
-    // That is digested already, and every gut keeps the same of it.
-    let good = (fat.to_f32() * p.law.keep).to_i64()
-    p.bodies[who].store += good
-    p.bodies[who].fed[if p.bodies[prey].green > 0.5 { GRAZED } else { HUNTED }] += good
-    p.loose += left + fat - good
+    let (all, who) = (much + fat, b.who.to_u64())
+    let plant = (all.to_f32() * p.bodies[prey].green).to_i64()
+    p.loose += p.bodies[who].eats(plant, 0.0, p.law, GRAZED) + p.bodies[who].eats(all - plant, 1.0, p.law, HUNTED)
 }
 
 /// Do they smell alike?
@@ -353,7 +350,7 @@ fn Pond.feels(p: Pond, mut t: Turn) {
                     continue
                 }
                 let d = d2.sqrt()
-                if part.bite > 0.0 && s.r > CRUMB + 0.001 && d - touch < close && s.who != who && b.store < room && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
+                if part.bite > 0.0 && s.r > CRUMB + 0.001 && d - touch < close && s.who != who && b.store < room && s.bite * s.r * s.r <= part.bite * r * r && !l.kindred(b.scent, p.told[s.who.to_u64()].scent) {
                     close = d - touch
                     prey = Bite { who: who, prey: s.who, cell: s.cell, much: (l.bite * part.bite.pow(l.skill) * r * r * UNIT).to_i64() }
                 }
