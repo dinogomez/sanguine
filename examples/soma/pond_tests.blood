@@ -93,6 +93,8 @@ test "matter stays the same, joints hold, and the same seed gives the same pond,
     // Some are makers, of warmth or of light, some have mouths, and nobody is spared.
     p.law.kin = 0.0
     q.law.kin = 0.0
+    p.law.live = 0.0008
+    q.law.live = 0.0008
     for k in 0..60 { let g = chain((k * 4).to_u8(), 200, 60, 200); if k % 2 == 0 { g[MAKER] = 200; g[TUNE] = (k * 4).to_u8() } else { g[BITE] = 40; g[GUT] = (k * 4).to_u8() }; p.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()); q.puts(g, (k % 8 * 6).to_f32(), (k / 8 * 5).to_f32()) }
     for i in 1..p.bodies.len() { p.bodies[i].store = 9000; q.bodies[i].store = 9000 }
     much = p.matter()
@@ -178,7 +180,7 @@ test "a cell between two specks goes to the closer one, and does not rest betwee
     let p = alone(drawn(NOSE, PLANT, 255), Law {})
     p.bodies[0].store = 0
     p.specks = [Speck { x: 17.8, y: 24.0 }, Speck { x: 22.1, y: 24.0 }]
-    for _ in 0..1000 { p.sort(); p.moves(); p.bodies[0].store = 0 }
+    for _ in 0..1000 { if p.specks.len() == 2 { p.sort(); p.moves(); p.bodies[0].store = 0 } }
     assert p.specks.len() == 1 && p.specks[0].x == 17.8
 }
 
@@ -436,28 +438,57 @@ test "each organ notices what it is made for, and a cell without one not even wh
     }
 }
 
-test "what is closer is noticed more, a small nose reaches less far, and the first bit counts most" {
-    let last = 0.0f32
+test "of two it goes to the closer one, a small nose reaches less far, and the first bit counts most" {
     let g = drawn(NOSE, MEAT, 255)
-    for k in 0..30 {
+    for (left, right, way) in [(1.8f32, 2.4f32, -1.0f32), (2.4, 1.8, 1.0)] {
         let p = alone(g, Law {})
-        p.puts(plain(), 23.4 - 0.1 * k.to_f32(), 24.0)
-        for m in 0u64..16 { p.bodies[1].scent[m] = 77 }
-        let now = p.stirs()
-        assert now >= last
-        last = now
+        for (n, x) in [(1u64, 20.0 - left), (2, 20.0 + right)] { p.puts(plain(), x, 24.0); for m in 0u64..16 { p.bodies[n].scent[m] = 77 } }
+        p.sort()
+        let b = p.bodies[0].clone()
+        assert way * p.scans(mut b).0 > 0.0
     }
-    assert last > 1.9
     g[FOOT] = 0
     let small = 0.0f32
-    for (sense, least, most) in [(25u8, 0.7f32, 1.2f32), (100, 1.5, 2.2), (255, 2.7, 3.1)] {
+    for (sense, least, most) in [(25u8, 1.8f32, 2.8f32), (100, 4.4, 4.9), (255, 4.9, 5.1)] {
         g[SENSE] = sense
         let p = alone(g, Law {})
         p.bodies[0].becomes(g)
         let far = REACH[NOSE] * p.bodies[0].organs()[NOSE]
-        assert far > least && far < most && far > small
+        if !(far > least && far < most && far > small) { assert "$sense $far" == "" }
         small = far
     }
+}
+
+/// How far a cell with a nose goes in 50 ticks, if something that it wants is so far away, or if there is nothing.
+fn nears(away: f32) -> f32 {
+    let g = drawn(NOSE, MEAT, 255)
+    g[FOOT] = 150
+    g[ROAM] = 128
+    let p = alone(g, Law {})
+    if away > 0.0 { p.puts(plain(), 20.0 + away, 24.0); for m in 0u64..16 { p.bodies[1].scent[m] = 77 } }
+    p.goes(50)
+}
+
+test "whoever notices something far away goes there as fast as if it was close, and not slower than one who notices nothing" {
+    let (close, far, blind) = (nears(2.5), nears(4.5), nears(0.0))
+    if !((close - far).abs() < 0.02 * close && far > 1.05 * blind && blind > 0.0) { assert "$close $far $blind" == "" }
+}
+
+test "to one that eats flesh a grazer smells better than a maker" {
+    let g = drawn(NOSE, MEAT, 255)
+    let (maker, grazer) = (plain(), plain())
+    maker[MAKER] = 178
+    maker[FOOT] = 77
+    grazer[BITE] = 190
+    grazer[FOOT] = 65
+    grazer[MAKER] = 0
+    let p = alone(g, Law {})
+    p.puts(maker, 17.6, 24.0)
+    p.puts(grazer, 22.4, 24.0)
+    for n in 1u64..3 { for m in 0u64..16 { p.bodies[n].scent[m] = 77 } }
+    p.sort()
+    let b = p.bodies[0].clone()
+    assert p.scans(mut b).0 > 1.0
 }
 
 test "nobody notices kin, and only a mouth made for flesh smells of danger" {
@@ -508,14 +539,15 @@ test "what the organs notice is the same as in a plain search through everything
             let best = p.seeks(b)
             let (fx, fy) = p.scans(mut b)
             assert ((fx * fx + fy * fy).sqrt() - best.abs()).abs() < 0.001
+            assert (b.stir - best).abs() < 0.001
             if best != 0.0 { hits += 1 }
         } }
         assert hits > 15
     }
 }
-/// The strongest thing that the organs of a body notice, the slow way.
+/// How strongly what the organs of a body notice most draws it, the slow way.
 fn Pond.seeks(p: Pond, b: Body) -> f32 {
-    let (at, area, best) = (0u64, [0.0f32; 2], 0.0f32)
+    let (at, area, best, full) = (0u64, [0.0f32; 2], 0.0f32, 0.0f32)
     for i in 0..b.cells.len() {
         area[b.parts[i].which] += b.parts[i].sense * b.cells[i].r() * b.cells[i].r()
         if b.parts[i].sense * b.cells[i].mass.to_f32() > b.parts[at].sense * b.cells[at].mass.to_f32() { at = i }
@@ -525,17 +557,17 @@ fn Pond.seeks(p: Pond, b: Body) -> f32 {
         let (dx, dy) = (across(c.x, s.x, p.wide), across(c.y, s.y, p.high))
         let gap = ((dx * dx + dy * dy).sqrt() - c.r() - s.r).max(0.0)
         if s.what == ALIVE && p.law.kindred(b.scent, p.told[s.who.to_u64()].scent) { continue }
-        let f = 0.0f32
+        let (f, much) = (0.0f32, 0.0f32)
         for o in 0u64..2 {
-            let far = [5.0f32, 10.0][o] * area[o].min(1.0).sqrt() * if o == EYE { p.light(s.y) } else { 1.0 }
-            // What a cell is besides a maker and a mouth is flesh.
-            let flesh = 1.0 - s.maker - s.bite
+            let far = [5.0f32, 10.0][o] * (area[o] / 0.16).min(1.0).sqrt() * if o == EYE { p.light(s.y) } else { 1.0 }
+            // What a cell is besides a maker is flesh.
+            let flesh = 1.0 - s.maker
             let draws = if s.what < ALIVE { pulls[s.what] } else { s.maker * pulls[PLANT] + flesh * pulls[MEAT] + s.fang * pulls[TEETH] }
-            if gap < far { f += (1.0 - gap / far) * draws }
+            if gap < far { f += (1.0 - gap / far) * draws; much = draws }
         }
-        if f.abs() > best.abs() { best = f }
+        if f.abs() > best.abs() { best = f; full = much }
     }
-    best
+    full
 }
 
 test "a body that is drawn or driven away swims faster or slower, as its genes say" {
@@ -929,11 +961,12 @@ test "a tail pushes one cell on, a large body hardly, and turns it to what it wa
     g[SENSE] = 255
     g[SIZE] = 160
     g[PULL + MEAT] = 255
-    for (steer, near) in [(255u8, true), (128, false), (0, false)] {
+    // Beside it, and straight behind it.
+    for (steer, bx, by, near) in [(255u8, -0.6f32, 2.3f32, true), (255, -2.5, 0.0, true), (128, -0.6, 2.3, false), (0, -0.6, 2.3, false)] {
         g[STEER] = steer
         let p = alone(g, Law { bite: 0.0 })
         let c = p.bodies[0].cells[0]
-        p.puts(plain(), c.x - 0.6, c.y + 2.3)
+        p.puts(plain(), c.x + bx, c.y + by)
         for k in 0u64..16 { p.bodies[1].scent[k] = 77 }
         let least = 9.0f32
         for _ in 0..500 {

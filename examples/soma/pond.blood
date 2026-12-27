@@ -21,7 +21,7 @@
 ///     by chance if it notices nothing.
 ///     Holding on takes strength, so a hungry body lets go, and may come to a better place.
 ///  9. A plain cell notices nothing. A nose smells what is close, and an eye sees twice as far, but only what stands in light. The body heeds
-///     only the one thing that its organs notice most, and not kin. Its genes say what draws it and what drives it away, how it leans
+///     only the one thing that its organs notice most, and not kin. A mouth smells of flesh, and one made for flesh of danger. Its genes say what draws it and what drives it away, how it leans
 ///     to that side, and how much faster its joints swing then.
 /// 10. A body grows cell by cell, as its genes say, from what it can spare. Mothers and daughters stay joined, and each joint has an angle that
 ///     it comes back to. A grown body buds a cell with a copy of its genes, sometimes with mistakes, and lets go of it. That is a new body.
@@ -56,7 +56,7 @@ pub struct Law {
     /// How fast the water moves.
     pub flow: f32 = 0.03,
     /// What each unit of matter costs in a tick, and what a cell costs however small it is.
-    pub live: f32 = 0.0008, pub each: f32 = 0.0001,
+    pub live: f32 = 0.0004, pub each: f32 = 0.00005,
     /// How fast joints swing, what it costs to move the water by that, and to pull or creep.
     pub beat: f32 = 0.3, pub toil: f32 = 0.002, pub crawl: f32 = 0.004,
     /// How fast a body that is all foot creeps, and how fast a current it can hold against.
@@ -65,7 +65,7 @@ pub struct Law {
     pub cling: f32 = 1.5,
     /// How strongly a cell of radius 1 can pull at others of its body, and push with a tail, how much joints give way,
     /// and how many times harder it is to go across than along.
-    pub draw: f32 = 0.02, pub tail: f32 = 0.015, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
+    pub draw: f32 = 0.02, pub tail: f32 = 0.06, pub soft: f32 = 0.6, pub slip: f32 = 4.0,
     /// How much a body puts into growing in a tick, how much it can hold for each unit of itself, and how much a daughter gets of that. Room
     /// without a tool holds twice as much.
     pub grow: f32 = 0.03, pub hold: f32 = 2.0, pub gift: f32 = 0.35,
@@ -329,7 +329,10 @@ fn Pond.feels(p: Pond, mut t: Turn) {
         (much * turn.cos(), much * turn.sin())
     }
     let go = (gx * gx + gy * gy).sqrt()
-    b.lean += 0.1 * ((b.hx * ay - b.hy * ax) / (1.0 + want) - b.lean)
+    // It leans most to what is beside it, and just as much to what is behind it. Otherwise it would swim away from what it wants.
+    let (aside, ahead) = (b.hx * ay - b.hy * ax, b.hx * ax + b.hy * ay)
+    let aside = if ahead >= 0.0 { aside } else if aside < 0.0 { 0.0 - want } else { want }
+    b.lean += 0.1 * (aside / (1.0 + want) - b.lean)
     let (w, h, room, firm, hard) = ((p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), b.room(l), 0.0f32, 0.0f32)
     for i in 0..n {
         let (c, part) = (b.cells[i], b.part(i))
@@ -443,10 +446,10 @@ fn Pond.feels(p: Pond, mut t: Turn) {
 /// How strongly a cell of that kind is drawn to each sort of thing.
 fn Body.pulls(b: Body, kind: u64) -> [f32; 3] { [pull(b.genes, kind, PLANT), pull(b.genes, kind, MEAT), pull(b.genes, kind, TEETH)] }
 
-/// How large its organs of each sort are, all together: 1 for a whole cell of radius 1, but the first bit counts most.
+/// How large its organs of each sort are, all together: 1 for a whole cell of radius 0.4 or more, but the first bit counts most.
 fn Body.organs(b: Body) -> [f32; 2] {
     let all = [0.0f32; 2]
-    for i in 0..std.num.min(b.cells.len(), b.parts.len()) { let q = b.parts[i]; all[q.which] += q.sense * b.cells[i].mass.to_f32() / UNIT }
+    for i in 0..std.num.min(b.cells.len(), b.parts.len()) { let q = b.parts[i]; all[q.which] += q.sense * b.cells[i].mass.to_f32() / (0.16 * UNIT) }
     [all[0].min(1.0).sqrt(), all[1].min(1.0).sqrt()]
 }
 
@@ -460,11 +463,11 @@ pub const HARMLESS: u64 = 2
 @inline
 fn Pond.blind(p: Pond, b: Body, other: u32) -> bool { p.unseen != 0 && (p.everyone || b.mark == 2) && (p.told[other.to_u64()].bite >= 0.2) == (p.unseen == KILLERS) }
 
-/// How much something draws whoever has these pulls.
+/// How much something draws whoever has these pulls. A mouth is flesh too, so most of a grazer smells of food to a hunter.
 @inline
 fn Spot.draws(s: Spot, pulls: [f32; 3]) -> f32 {
     if s.what < ALIVE { return pulls[s.what] }
-    s.maker * pulls[PLANT] + (1.0 - s.maker - s.bite) * pulls[MEAT] + s.fang * pulls[TEETH]
+    s.maker * pulls[PLANT] + (1.0 - s.maker) * pulls[MEAT] + s.fang * pulls[TEETH]
 }
 
 /// The cell with the most sense organ. That is where the body notices things from.
@@ -474,7 +477,8 @@ fn Body.keen(b: Body) -> u64 {
     at
 }
 
-/// Which way from its first cell it is drawn, and how strongly: to the one thing that its organs notice most, or away from it.
+/// Which way from its first cell it is drawn, or driven: to the one thing that its organs notice most, or away from it. What is close is noticed more,
+/// but the body goes there as fast as its genes say however faint it is, or it would be slower than one that notices nothing.
 fn Pond.scans(p: Pond, mut b: Body) -> (f32, f32) {
     b.stir = 0.0
     let organ = b.organs()
@@ -483,7 +487,7 @@ fn Pond.scans(p: Pond, mut b: Body) -> (f32, f32) {
     let (c, o, pulls) = (b.cells[at], b.cells[0], b.pulls(b.parts[at].kind))
     // As many boxes on each side as it reaches, and never one box twice.
     let most = nose.max(eye) + c.r() + 1.4
-    let (side, w, h, best, bx, by) = ((most / SIGHT).to_u64() + 1, (p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), 0.0f32, 0.0f32, 0.0f32)
+    let (side, w, h, best, full, bx, by) = ((most / SIGHT).to_u64() + 1, (p.wide / SIGHT).to_u64(), (p.high / SIGHT).to_u64(), 0.0f32, 0.0f32, 0.0f32, 0.0f32)
     let (cx, cy) = ((c.x / SIGHT).to_u64(), (c.y / SIGHT).to_u64())
     for gy in 0..std.num.min(h, 2 * side + 1) { for gx in 0..std.num.min(w, 2 * side + 1) {
         let g = (cy + 3 * h + gy - side) % h * w + (cx + 3 * w + gx - side) % w
@@ -494,16 +498,18 @@ fn Pond.scans(p: Pond, mut b: Body) -> (f32, f32) {
             if d2 > most * most { continue }
             // From rim to rim. What is close is felt all the more, or it would lose its prey just before it has it.
             let (gap, far) = ((d2.sqrt() - c.r() - s.r).max(0.0), eye * p.light(s.y))
-            let f = (if gap < nose { 1.0 - gap / nose } else { 0.0 } + if gap < far { 1.0 - gap / far } else { 0.0 }) * s.draws(pulls)
+            let much = s.draws(pulls)
+            let f = (if gap < nose { 1.0 - gap / nose } else { 0.0 } + if gap < far { 1.0 - gap / far } else { 0.0 }) * much
             if f.abs() <= best.abs() || s.what == ALIVE && (p.blind(b, s.who) || p.law.kindred(b.scent, p.told[s.who.to_u64()].scent)) { continue }
             let (ux, uy) = unit(across(o.x, s.x, p.wide), across(o.y, s.y, p.high))
             best = f
+            full = much
             bx = ux
             by = uy
         }
     } }
-    b.stir = best
-    (best * bx, best * by)
+    b.stir = full
+    (full * bx, full * by)
 }
 
 /// How fast its joints swing: 0.25 to 2.
