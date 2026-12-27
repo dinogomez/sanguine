@@ -752,6 +752,19 @@ test "guards are the mouths of those who live on warmth or light, and are counte
     for b in p.bodies { assert if b.mark == 2 { b.teeth() == 0.0 && b.fed[LIGHT] > 0 } else { b.mark == 0 || b.teeth() > 0.0 } }
 }
 
+test "hunters have a gut for flesh and live on it, and biters with an organ are keen" {
+    let p = alone(plain(), Law {})
+    // By what it ate, its gut and its nose: a hunter, one more with a nose, a grazer that bit a grazer, one that grazes, one that lives on light.
+    for (k, food, gut, nose) in [(1u64, HUNTED, 200u8, 0u8), (2, HUNTED, 200, 90), (3, HUNTED, 100, 90), (4, GRAZED, 200, 0), (5, LIGHT, 200, 90)] {
+        let g = plain()
+        g[GUT] = gut
+        g[SENSE] = nose
+        p.puts(g, k.to_f32(), 5.0)
+        p.bodies[k].fed[food] = 100
+    }
+    assert p.line().ends_with(",2,50.0\n")
+}
+
 test "without limbs a body is a chain" {
     let g = chain(64, 0, 0, 0)
     g[BUDS + 2] = 255

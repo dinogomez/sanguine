@@ -5,8 +5,10 @@ namespace soma
 /// 100 ticks (mean, and the best tenth), bodies that ever lived, how many of 100 got more than half of what they ever ate from warmth,
 /// light, remains, grazing and hunting, how many from nothing that much, how many of 100 parts of all matter are dissolved, how many bodies
 /// were killed, and how many of 100 parts of all that those alive ever ate was bitten off. The youngest, who have not eaten, are left out of the six.
-/// Last, how many of 100 bodies have a tail, a nose, an eye and a foot, how many of 100 that live on warmth or light have a mouth to bite back with, and how many bodies have limbs: three ends or more.
-pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,ids,warmth,light,remains,grazed,hunted,mixed,loose,killed,bitten,tail,nose,eye,foot,armed,limbs\n" }
+/// Then how many of 100 bodies have a tail, a nose, an eye and a foot, how many of 100 that live on warmth or light have a mouth to bite back
+/// with, and how many bodies have limbs: three ends or more. Last, how many hunters there are, who live on flesh that is no maker and have a
+/// gut for it, not only a bite now and then at another grazer, and how many of 100 that live on what they bite have a nose or an eye.
+pub fn head() -> str { "tick,bodies,specks,parts,most,bend,went,fast,ids,warmth,light,remains,grazed,hunted,mixed,loose,killed,bitten,tail,nose,eye,foot,armed,limbs,hunters,keen\n" }
 /// How many cells have only one neighbour in the grown body: 2 in a worm, and one for each limb in a star.
 pub fn Body.ends(b: Body) -> u64 {
     let near = [0u64 for _ in b.parts]
@@ -18,6 +20,7 @@ pub fn Body.ends(b: Body) -> u64 {
 pub fn Pond.line(p: Pond) -> str {
     let (n, parts, most, bend, went, far) = (p.bodies.len().to_f32().max(1.0), 0.0f32, 0u64, 0.0f32, 0.0f32, Vec<f32>.new())
     let (lives, food, bit, organs) = ([0.0f32; 6], 0.0f32, 0.0f32, [0.0f32; 6])
+    let (hunters, keen) = (0u64, 0.0f32)
     for b in p.bodies {
         for k in 0u64..2 { if b.parts.any({ q => q.which == k && q.sense > 0.1 }) { organs[k + 1] += 1.0 } }
         if b.parts.any({ q => q.foot > 0.1 }) { organs[3] += 1.0 }
@@ -28,7 +31,11 @@ pub fn Pond.line(p: Pond) -> str {
         for q in b.parts[1..] { if q.flex > 0.1 { bend += 1.0; break } }
         went += b.went
         far.push(b.went)
-        if b.life() is .Some(k) { lives[k] += 1.0; if k <= LIGHT && b.teeth() > 0.1 { organs[4] += 1.0 } }
+        if b.life() is .Some(k) { lives[k] += 1.0
+            if k <= LIGHT && b.teeth() > 0.1 { organs[4] += 1.0 }
+            if k == HUNTED && b.genes[GUT] >= 170 { hunters += 1 }
+            if (k == GRAZED || k == HUNTED) && b.parts.any({ q => q.sense > 0.1 }) { keen += 1.0 }
+        }
         for f in b.fed { food += f.to_f32() }
         bit += (b.fed[GRAZED] + b.fed[HUNTED]).to_f32()
     }
@@ -39,7 +46,7 @@ pub fn Pond.line(p: Pond) -> str {
     organs[4] *= n / (lives[WARMTH] + lives[LIGHT]).max(1.0)
     for k in organs { last.push(",${100.0 * k / n}") }
     for k in lives { fed.push(",${k / ate}") }
-    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${p.ids}$fed,${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}$last\n"
+    "${p.tick},${p.bodies.len()},${p.specks.len()},${parts / n},$most,${100.0 * bend / n},${went / n},$fast,${p.ids}$fed,${100.0 * p.loose.to_f32() / p.all.to_f32()},${p.killed},${100.0 * bit / food.max(1.0)}$last,$hunters,${100.0 * keen / (lives[GRAZED] + lives[HUNTED]).max(1.0)}\n"
 }
 
 /// What it has lived on, one of `WARMTH` to `HUNTED`, or 5 if none of them gave it more than half.
