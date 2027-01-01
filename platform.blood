@@ -10,6 +10,7 @@ pub extern service Desk {
     fn mouse(mut x: f32, mut y: f32) -> i32 = "plat_mouse"
     fn clicked(button: i32) -> i32 = "plat_clicked"
     fn pressing(button: i32) -> i32 = "plat_pressing"
+    fn wheel() -> f32 = "plat_wheel"
     fn hand(on: i32) = "plat_hand"
     fn full(on: i32) -> i32 = "plat_full"
     fn pad_hit(button: i32) -> i32 = "plat_pad_hit"

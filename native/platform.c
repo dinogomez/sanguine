@@ -9,7 +9,7 @@
 #define STBTT_STATIC
 #include "stb_truetype.h"
 
-static SDL_Window *win; static SDL_Gamepad *pad; static SDL_AudioStream *snd; static uint8_t pressed[SDL_SCANCODE_COUNT], padhit[32], clicked[8]; static int quit, resized;
+static SDL_Window *win; static SDL_Gamepad *pad; static SDL_AudioStream *snd; static uint8_t pressed[SDL_SCANCODE_COUNT], padhit[32], clicked[8]; static int quit, resized; static float wheel;
 SDL_Window *plat_window(void) { return win; }
 /* 1 fills the screen, 0 goes back to a window, and -1 only asks. Says which it is. */
 int32_t plat_full(int32_t on) { if (win && on >= 0) { SDL_SetWindowFullscreen(win, on); SDL_SyncWindow(win); } return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) ? 1 : 0; }
@@ -21,13 +21,14 @@ int32_t plat_open(const char *title, int32_t w, int32_t h) {
 }
 /* 0 goes on, 1 the window was closed, 2 its size changed */
 int32_t plat_poll(void) {
-    SDL_Event e; memset(pressed, 0, sizeof pressed); memset(padhit, 0, sizeof padhit); memset(clicked, 0, sizeof clicked); resized = 0;
+    SDL_Event e; memset(pressed, 0, sizeof pressed); memset(padhit, 0, sizeof padhit); memset(clicked, 0, sizeof clicked); resized = 0; wheel = 0;
     while (SDL_PollEvent(&e)) switch (e.type) {
         case SDL_EVENT_QUIT: quit = 1; break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: resized = 1; break;
         case SDL_EVENT_KEY_DOWN: if (!e.key.repeat) pressed[e.key.scancode] = 1;
             if (e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat) plat_full(!plat_full(-1)); break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN: if (e.button.button < 8) clicked[e.button.button] = 1; break;
+        case SDL_EVENT_MOUSE_WHEEL: wheel += e.wheel.y; break;
         case SDL_EVENT_GAMEPAD_ADDED: if (!pad) pad = SDL_OpenGamepad(e.gdevice.which); break;
         case SDL_EVENT_GAMEPAD_REMOVED: if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = NULL; } break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: if (e.gbutton.button < 32) padhit[e.gbutton.button] = 1; break;
@@ -43,6 +44,8 @@ int32_t plat_mouse(float *x, float *y) {
     return win && SDL_GetMouseFocus() == win;
 }
 int32_t plat_clicked(int32_t b) { return clicked[b & 7]; }
+/* How far the wheel was turned since the last poll, in notches. Away from the hand is more than 0. */
+float plat_wheel(void) { return wheel; }
 int32_t plat_pressing(int32_t b) { return (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(b)) != 0; }
 /* The pointer as a hand, over what can be pressed, or as an arrow. */
 void plat_hand(int32_t on) {
