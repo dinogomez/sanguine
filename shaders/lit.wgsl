@@ -140,23 +140,76 @@ struct S { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32>, @locati
     let at = frame.view_proj * vec4(p, 1.0);
     return S(at, vec2(o.x + 0.5, 0.5 - o.y), i, at.w);
 }
+// Shapes drawn by sums: a sweeping crescent (6), a forked bolt (7), a cut crystal (8), a shaft of light (9) and a circle of
+// rings and squares (10). Of a plain ring (3) k.y is how fine it is. Here it is how far the crescent has swept, 0 to 1, and at.w a seed for the bolt and the shaft.
+fn drawn(s: Spark, uv: vec2<f32>, shape: u32) -> vec4<f32> {
+    var c = s.color; let p = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0); let g = s.k.y; let seed = s.at.w; let t = frame.eye.w;
+    let most = vec3(max(c.r, max(c.g, c.b)));
+    if shape == 6u {
+        let a = atan2(p.y, p.x) / 2.1; let head = mix(-1.1, 1.1, smoothstep(0.0, 0.45, g)); let tail = mix(-1.3, 1.1, smoothstep(0.1, 1.0, g));
+        if a > head || a < tail || abs(a) >= 1.0 { return vec4(0.0); }
+        let along = (a - tail) / max(head - tail, 0.001); let wide = 0.34 * sqrt(1.0 - a * a) * (0.3 + 0.7 * along);
+        let d = (0.96 - length(p)) / max(wide, 0.001);
+        if d < 0.0 || d > 1.0 { return vec4(0.0); }
+        let worn = 0.6 + 0.4 * rough(vec2(length(p) * 26.0, a * 3.0 + seed));
+        let hot = pow(1.0 - d, 5.0) * along;
+        return vec4(mix(c.rgb, most, hot), c.a * smoothstep(0.0, 0.07, d) * pow(max(1.0 - d, 0.0), 1.1) * worn * (0.15 + 0.85 * along) * smoothstep(0.0, 0.1, head - a) * (1.0 - g * g));
+    }
+    if shape == 7u {
+        var a = 0.0; var hot = 0.0;
+        for (var k = 0u; k < 3u; k++) {
+            let n = seed + f32(k) * 7.7; let from_ = f32(k) * 0.24; let y = uv.y - from_;
+            if y < 0.0 { continue; }
+            let reach = select(1.0 - smoothstep(0.25, 0.45, y), 1.0, k == 0u);
+            let base = (rough(vec2(uv.y * 5.0, seed)) - 0.5) * 1.1 + (rough(vec2(uv.y * 19.0, seed + 3.0)) - 0.5) * 0.3;
+            let side = select((rough(vec2(y * 9.0, n)) - 0.5) * 0.5 + y * select(-1.3, 1.3, k == 1u), 0.0, k == 0u);
+            let d = abs(p.x - (base + side) * (1.0 - pow(uv.y, 5.0)));
+            let w = select(0.018, 0.034, k == 0u);
+            hot = max(hot, smoothstep(w, w * 0.3, d) * reach); a = max(a, (w * 0.5 / (d + w) ) * reach);
+        }
+        let edge = smoothstep(1.0, 0.6, abs(p.x));
+        return vec4(mix(c.rgb, most * 1.6, hot), c.a * clamp(a * a * 1.2 + hot, 0.0, 1.0) * edge);
+    }
+    if shape == 8u {
+        let wide = select((1.0 - uv.y) / 0.16, uv.y / 0.84, uv.y < 0.84); let x = p.x / max(wide, 0.001);
+        if abs(x) >= 1.0 { return vec4(0.0); }
+        let ridge = 0.25 * sin(uv.y * 9.0 + seed); let side = select(0.42, 1.0, x < ridge);
+        let line = smoothstep(0.12, 0.0, abs(x - ridge)) + smoothstep(0.78, 1.0, abs(x));
+        return vec4(c.rgb * (side + line * 1.4), c.a * smoothstep(1.0, 0.9, abs(x)));
+    }
+    if shape == 9u {
+        let soft = pow(max(1.0 - abs(p.x), 0.0), 2.2); let worn = 0.45 + 0.55 * rough(vec2(p.x * 7.0 + seed, uv.y * 1.3 + t * 1.6)) + 0.35 * rough(vec2(p.x * 19.0 + seed, uv.y * 0.9 + t * 2.3));
+        return vec4(mix(c.rgb, most, pow(soft, 4.0) * 0.5), c.a * soft * worn * smoothstep(0.0, 0.5, uv.y) * smoothstep(1.0, 0.93, uv.y));
+    }
+    let r = length(p); let a = atan2(p.y, p.x); var k = 0.0; let w = 0.014;
+    for (var i = 0u; i < 4u; i++) { k = max(k, smoothstep(w, w * 0.3, abs(r - array<f32, 4>(0.97, 0.92, 0.72, 0.34)[i]))); }
+    let cell = floor(a * 48.0 / 6.2831853); let band = fract(a * 48.0 / 6.2831853);
+    if r > 0.755 && r < 0.885 { k = max(k, 0.8 * step(0.45, hash2(vec2(cell + seed, floor((r - 0.755) * 38.0)))) * step(0.18, band) * step(band, 0.82)); }
+    for (var i = 0u; i < 2u; i++) {
+        let b = f32(i) * 0.7853982; let q = vec2(p.x * cos(b) - p.y * sin(b), p.x * sin(b) + p.y * cos(b));
+        k = max(k, smoothstep(w, w * 0.3, abs(max(abs(q.x), abs(q.y)) - 0.509)) * step(r, 0.72));
+    }
+    return vec4(c.rgb, c.a * (k + 0.05 * smoothstep(1.0, 0.0, r)));
+}
 @fragment fn spark_fs(i: S) -> @location(0) vec4<f32> {
     let s = sparks[i.i]; let far = i.far; let px = i.at.xy;
     var c = s.color; let shape = u32(s.k.x); let r = length(i.uv - 0.5) * 2.0;
-    // k: shape (0 dot, 1 flame sheet, 2 bank of mist, 3 ring), sharpness or frame, 1 covers and 0 glows, metres it fades over
+    // k: shape (0 dot, 1 flame sheet, 2 bank of mist, 3 ring, 4 and 5 water, 6 to 10 see drawn, 11 a flame that thins out at its foot), sharpness or frame, 1 covers and 0 glows, metres it fades over
     if shape == 0u { c.a *= pow(max(1.0 - r, 0.0), s.k.y); }
-    if shape == 1u {
+    if shape == 1u || shape == 11u {
         // two frames at once, so the flame flows
         let f = floor(s.k.y); let g = f + 1.0; let t = u32(s.at.w);
         let a = textureSampleGrad(textures[t], smp, (i.uv * 0.236 + 0.007 + vec2(f % 4.0, floor(f / 4.0) % 4.0) * 0.25), dpdx(i.uv) * 0.236, dpdy(i.uv) * 0.236);
         let b = textureSampleGrad(textures[t], smp, (i.uv * 0.236 + 0.007 + vec2(g % 4.0, floor(g / 4.0) % 4.0) * 0.25), dpdx(i.uv) * 0.236, dpdy(i.uv) * 0.236);
         c *= mix(a, b, fract(s.k.y));
+        if shape == 11u { c *= smoothstep(1.0, 0.62, i.uv.y); }
     }
     if shape == 2u { let y = 1.0 - abs(i.uv.y * 2.0 - 1.0); c.a *= y * y * (3.0 - 2.0 * y) * min(1.0 - abs(i.uv.x * 2.0 - 1.0), 0.35) / 0.35; }
-    if shape == 3u { let k = max(1.0 - abs(r - 0.8) / 0.2, 0.0); c.a *= k * k; }
-    if shape >= 4u { c = falling(s, i.uv, far); }
+    if shape == 3u { let w = 0.4 / s.k.y; let k = max(1.0 - abs(r - 1.0 + w) / w, 0.0); c.a *= k * k; }
+    if shape == 4u || shape == 5u { c = falling(s, i.uv, far); }
+    if shape >= 6u && shape < 11u { c = drawn(s, i.uv, shape); }
     if s.k.w > 0.0 && frame.box_max.w == 0.0 { c.a *= clamp((textureLoad(far_map, vec2<i32>(px), 0).r - far) / s.k.w, 0.0, 1.0); }
     // a bank of mist hides what is behind it, but not the lit dust in front of it
-    if shape == 2u || shape >= 4u { c = vec4(dusty(c.rgb, px, far), c.a); }
+    if shape == 2u || shape == 4u || shape == 5u { c = vec4(dusty(c.rgb, px, far), c.a); }
     return vec4(c.rgb * c.a, c.a * s.k.z);
 }
