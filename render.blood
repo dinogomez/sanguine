@@ -6,7 +6,6 @@ pub const MAX_MAPS: u64 = 64
 pub const MAX_SPARKS: u64 = 4096
 const MAX_CARDS: u64 = 8192
 const TEXTURES: u32 = 256
-const GLOW_STEPS: u64 = 6
 
 /// A camera: from where, toward where, and how tall the view is in degrees.
 @derive(Copy)
@@ -30,12 +29,17 @@ pub struct Mood {
 }
 /// Standing water: its height, colours, and where streams fall into it (x, z, width). The first `behind` sparks are drawn before it.
 pub struct Water { y: f32, deep: math.Vec3, body: math.Vec3, clear: f32, mirror: f32, waves: f32, haze: math.Vec4, falls: Vec<math.Vec3>, foam: f32, behind: u32 }
-struct Pipes { skin: u32, depth: u32, depth_room: u32, depth_holed: u32, shadow: u32, shadow_holed: u32, copy: u32, back: u32, solid: u32, holed: u32, thin: u32, spark: u32, metres: u32, corners: u32, calm: u32, tiles: u32, air: u32, join: u32, down: u32, up: u32, finish: u32, cards: u32, cards_light: u32, water: u32, mirror: u32, mirror_back: u32, mirror_spark: u32 }
+struct Pipes { skin: u32, depth: u32, depth_room: u32, depth_holed: u32, shadow: u32, shadow_holed: u32, copy: u32, wipe: u32, back: u32, room: u32, solid: u32, holed: u32, thin: u32, spark: u32, metres: u32, corners: u32, calm: u32, tiles: u32, air: u32, join: u32, down: u32, up: u32, finish: u32, finish_small: u32, enlarge: u32, cards: u32, cards_light: u32, water: u32, mirror: u32, mirror_back: u32, mirror_spark: u32 }
 struct Layouts { water: u32, plain: u32, skin: u32, geo: u32, eye: u32, lit: u32, air: u32, far: u32, corners: u32, finish: u32, many: u32, pair: u32, copy: u32, cards: u32 }
 pub struct Renderer {
     dir: str,
+    /// The window.
     w: u32,
     h: u32,
+    /// What is drawn of it, before the words go on top.
+    pub dw: u32,
+    pub dh: u32,
+    pub q: sanguine.quality.Quality,
     format: u32,
     hdr: u32,
     l: Layouts,
@@ -61,8 +65,12 @@ pub struct Renderer {
     plain_group: u32,
     skin_group: u32,
     geo_group: u32,
+    /// Every picture a surface can have, in the order the shaders count them.
+    textures: Vec<u32>,
     atlas: u32,
     still_atlas: u32,
+    /// What belongs to the quality and is made anew when that changes.
+    fitted: Vec<u32>,
     dust: u32,
     film: u32,
     smp: u32,
@@ -91,6 +99,9 @@ pub struct Renderer {
     down_groups: Vec<u32>,
     up_groups: Vec<u32>,
     last_group: u32,
+    /// The finished picture while it is still smaller than the window.
+    small: u32,
+    small_group: u32,
     cards_group: u32,
     moving_points: u32,
     /// What the water's mirror needs: its own camera, its own sorted lights, a picture of half the size.
@@ -109,7 +120,15 @@ pub struct Renderer {
     pub hits: Vec<math.Vec4>,
     /// The places of shadows that were drawn once and kept.
     kept: Vec<u32>,
-    pub names: Vec<str>,
+    /// Which shadow maps hold bodies, or something else than the kept scenery.
+    stained: Vec<bool>,
+    /// The steps of the last frames by name, and the newest one whose times were asked for.
+    names: Vec<str>,
+    past: Vec<Vec<str>>,
+    nth: u32,
+    told: u32,
+    /// The mirror shows nothing yet.
+    blind: bool,
     pub drawn: u32,
     pub map_draws: u32,
     pub kept_maps: u32,
@@ -161,9 +180,9 @@ fn upload(im: image.Image, to_light: Vec<f32>, to_byte: Vec<u8>) -> u32 needs { 
 }
 
 /// Sends a whole world to the card and builds every pipeline. `format` is the window's, `pictures` are extra ones for sparks, `album` those for the screen.
-pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.Image>, font: sanguine.screen.Font, album: sanguine.screen.Album, format: u32) -> Renderer needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
+pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.Image>, font: sanguine.screen.Font, album: sanguine.screen.Album, format: u32, quality: sanguine.quality.Quality) -> Renderer needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
     let g = sanguine.gpu.rows([(1, sanguine.gpu.READ, 0), (2, sanguine.gpu.READ, 0), (3, sanguine.gpu.READ, 0), (4, sanguine.gpu.SMP, 0), (5, sanguine.gpu.TEX_MANY, TEXTURES)])
-    let hdr = sanguine.gpu.RGBA16F
+    let hdr = light_format(quality)
     let l = Layouts {
         water: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.TEX, 0)])),
         plain: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0)])),
@@ -172,7 +191,7 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
         eye: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.UNIFORM, 0)])),
         lit: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.READ, 0), (1, sanguine.gpu.READ, 0), (2, sanguine.gpu.READ, 0), (3, sanguine.gpu.TEX_DEPTH, 0), (4, sanguine.gpu.SMP_SHADOW, 0), (5, sanguine.gpu.TEX_3D, 0), (6, sanguine.gpu.SMP, 0), (7, sanguine.gpu.TEX, 0), (8, sanguine.gpu.TEX_RAW, 0), (9, sanguine.gpu.READ, 0)])),
         air: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.READ, 0), (2, sanguine.gpu.READ, 0), (3, sanguine.gpu.TEX_DEPTH, 0), (4, sanguine.gpu.SMP_SHADOW, 0), (5, sanguine.gpu.WRITE, 0), (6, sanguine.gpu.STORE_3D, sanguine.gpu.RGBA16F)])),
-        far: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.TEX_DEPTH_MS, 0), (2, sanguine.gpu.STORE_2D, sanguine.gpu.R32F)])),
+        far: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, if quality.samples > 1 { sanguine.gpu.TEX_DEPTH_MS } else { sanguine.gpu.TEX_DEPTH }, 0), (2, sanguine.gpu.STORE_2D, sanguine.gpu.R32F)])),
         corners: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX_RAW, 0), (1, sanguine.gpu.TEX, 0), (2, sanguine.gpu.STORE_2D, sanguine.gpu.RGBA8)])),
         finish: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.SMP, 0), (2, sanguine.gpu.TEX_3D, 0)])),
         many: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX_MS, 0)])),
@@ -180,7 +199,7 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
         copy: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX_DEPTH, 0)])),
         cards: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.READ, 0), (2, sanguine.gpu.TEX, 0), (3, sanguine.gpu.SMP, 0), (4, sanguine.gpu.TEX, 0), (5, sanguine.gpu.TEX, 0)])),
     }
-    let p = pipes(dir, l, hdr, format)?
+    let p = pipes(dir, l, hdr, format, quality)?
     let verts = sanguine.gpu.Gpu.buffer((world.still.len() + world.moving.len() / 12 * 8) * 4, sanguine.gpu.B_STORE)
     sanguine.gpu.Gpu.write_words(verts, 0, world.still)
     let index = sanguine.gpu.Gpu.buffer(world.index.len() * 4, sanguine.gpu.B_INDEX)
@@ -212,11 +231,6 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
     for x in world.pictures { many.push(upload(x, to_light, to_byte)) }
     for x in pictures { many.push(upload(x, to_light, to_byte)) }
     while many.len() < TEXTURES.to_u64() { many.push(white) }
-    let geo_group = sanguine.gpu.Gpu.group(l.geo, [1, verts, 2, mats, 3, bodies, 4, sanguine.gpu.Gpu.sampler(2, 16)], 5, many)
-    // shadows
-    let use = sanguine.gpu.T_DRAW | sanguine.gpu.T_READ
-    let atlas = flat_view(sanguine.gpu.Gpu.texture(sanguine.lights.ATLAS_W, sanguine.lights.ATLAS_H, 1, 1, 1, sanguine.gpu.D32, use, 2))
-    let still_atlas = flat_view(sanguine.gpu.Gpu.texture(sanguine.lights.ATLAS_W, sanguine.lights.ATLAS_H, 1, 1, 1, sanguine.gpu.D32, use, 2))
     let (map_bufs, map_groups): (Vec<u32>, Vec<u32>) = ([], [])
     for _ in 0u64..MAX_MAPS {
         let b = sanguine.gpu.Gpu.buffer(64, sanguine.gpu.B_UNIFORM)
@@ -231,52 +245,102 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
     sanguine.gpu.Gpu.fill(letters, 0, 0, font.size, font.size, 1, font.size, font.pixels)
     let album_tex = sanguine.gpu.Gpu.texture(album.w, album.h, 1, 1, 1, sanguine.gpu.RGBA8, sanguine.gpu.T_READ | sanguine.gpu.T_COPY_DST, 2)
     sanguine.gpu.Gpu.fill(album_tex, 0, 0, album.w, album.h, 1, album.w * 4, album.pixels)
-    let dust_tex = sanguine.gpu.Gpu.texture(192, 108, 80, 1, 1, sanguine.gpu.RGBA16F, sanguine.gpu.T_READ | sanguine.gpu.T_STORE, 3)
     let moving_points = (world.moving.len() / 12).to_u32()
     let (frame_under, eye_under) = (sanguine.gpu.Gpu.buffer(384, sanguine.gpu.B_UNIFORM), sanguine.gpu.Gpu.buffer(64, sanguine.gpu.B_UNIFORM))
     let eye_group_under = group(l.eye, [eye_under, frame_under])
-    Renderer {
-        dir: dir.clone(), w: 0, h: 0, format, hdr, l: move l, p: move p, frame, verts, index, rest, joints, job, mats, bodies,
+    let r = Renderer {
+        dir: dir.clone(), w: 0, h: 0, dw: 0, dh: 0, q: quality, format, hdr, l: move l, p: move p, frame, verts, index, rest, joints, job, mats, bodies,
         lights: sanguine.gpu.Gpu.buffer(MAX_LIGHTS * 64, sanguine.gpu.B_STORE),
         maps: sanguine.gpu.Gpu.buffer(MAX_MAPS * 96, sanguine.gpu.B_STORE),
         tiles: sanguine.gpu.Gpu.buffer(16 * 9 * 24 * 16, sanguine.gpu.B_STORE),
         sparks: sanguine.gpu.Gpu.buffer(MAX_SPARKS * 64, sanguine.gpu.B_STORE),
         cards: sanguine.gpu.Gpu.buffer(MAX_CARDS * 80, sanguine.gpu.B_STORE),
-        eye, eye_group: group(l.eye, [eye, frame]), map_bufs: move map_bufs, map_groups: move map_groups, copy_group: group(l.copy, [still_atlas]), plain_group: group(l.plain, [frame]),
-        skin_group: group(l.skin, [rest, joints, verts, job]), geo_group, atlas, still_atlas,
-        dust: sanguine.gpu.Gpu.view(dust_tex, 6, 0, 1, 0, 1), film: sanguine.gpu.Gpu.view(film_tex, 6, 0, 1, 0, 1), smp, smp_shadow, letters: flat_view(letters), album: flat_view(album_tex), live: 0, live_view: 0, live_w: 0, live_h: 0,
-        sized: [], color_ms: 0, depth_ms: 0, joined: 0, glows: [], shot: 0, shot_view: 0, lit_group: 0, air_group: 0, far_group: 0, corners_group: 0, calm_group: 0, finish_group: 0, many_group: 0, down_groups: [], up_groups: [], last_group: 0, cards_group: 0,
+        eye, eye_group: group(l.eye, [eye, frame]), map_bufs: move map_bufs, map_groups: move map_groups, copy_group: 0, plain_group: group(l.plain, [frame]),
+        skin_group: group(l.skin, [rest, joints, verts, job]), geo_group: 0, textures: move many, atlas: 0, still_atlas: 0, fitted: [],
+        dust: 0, film: sanguine.gpu.Gpu.view(film_tex, 6, 0, 1, 0, 1), smp, smp_shadow, letters: flat_view(letters), album: flat_view(album_tex), live: 0, live_view: 0, live_w: 0, live_h: 0,
+        sized: [], color_ms: 0, depth_ms: 0, joined: 0, glows: [], shot: 0, shot_view: 0, lit_group: 0, air_group: 0, far_group: 0, corners_group: 0, calm_group: 0, finish_group: 0, many_group: 0, down_groups: [], up_groups: [], last_group: 0, small: 0, small_group: 0, cards_group: 0,
         moving_points, frame_under, eye_under, eye_group_under, tiles_under: sanguine.gpu.Gpu.buffer(16 * 9 * 24 * 16, sanguine.gpu.B_STORE), sort_group_under: 0, lit_group_under: 0, color_under: 0, depth_under: 0,
-        pool: sanguine.gpu.Gpu.buffer(448, sanguine.gpu.B_UNIFORM), water_group: 0, water: .None, hits: [], kept: [], names: [], drawn: 0, map_draws: 0, kept_maps: 0,
+        pool: sanguine.gpu.Gpu.buffer(448, sanguine.gpu.B_UNIFORM), water_group: 0, water: .None, hits: [], kept: [], stained: [], names: [], past: std.Vec.filled(8u64, []), nth: 0, told: 0, blind: true, drawn: 0, map_draws: 0, kept_maps: 0,
     }
+    r.fit()
+    r
+}
+fn light_format(q: sanguine.quality.Quality) -> u32 needs { sanguine.gpu.Gpu } { if q.small_light && sanguine.gpu.Gpu.small_light() == 1 { sanguine.gpu.RG11B10F } else { sanguine.gpu.RGBA16F } }
+/// Makes what depends on the quality but not on the window: the shadow sheets, the dust, and how finely pictures are read.
+fn Renderer.fit(mut r: Renderer) needs { sanguine.gpu.Gpu } {
+    let (part, d) = (r.q.shadow_part, r.q.dust)
+    let use = sanguine.gpu.T_DRAW | sanguine.gpu.T_READ
+    let a = sanguine.gpu.Gpu.texture(sanguine.lights.ATLAS_W / part, sanguine.lights.ATLAS_H / part, 1, 1, 1, sanguine.gpu.D32, use, 2)
+    let b = sanguine.gpu.Gpu.texture(sanguine.lights.ATLAS_W / part, sanguine.lights.ATLAS_H / part, 1, 1, 1, sanguine.gpu.D32, use, 2)
+    let c = sanguine.gpu.Gpu.texture(d[0], d[1], d[2], 1, 1, sanguine.gpu.RGBA16F, sanguine.gpu.T_READ | sanguine.gpu.T_STORE, 3)
+    let pictures = sanguine.gpu.Gpu.sampler(2, r.q.slant)
+    r.atlas = flat_view(a)
+    r.still_atlas = flat_view(b)
+    r.dust = sanguine.gpu.Gpu.view(c, 6, 0, 1, 0, 1)
+    r.geo_group = sanguine.gpu.Gpu.group(r.l.geo, [1, r.verts, 2, r.mats, 3, r.bodies, 4, pictures], 5, r.textures)
+    r.copy_group = group(r.l.copy, [r.still_atlas])
+    r.sort_group_under = group(r.l.air, [r.frame_under, r.lights, r.maps, r.atlas, r.smp_shadow, r.tiles_under, r.dust])
+    r.air_group = group(r.l.air, [r.frame, r.lights, r.maps, r.atlas, r.smp_shadow, r.tiles, r.dust])
+    r.fitted = [r.geo_group, r.copy_group, r.sort_group_under, r.air_group, r.atlas, r.still_atlas, r.dust, pictures, a, b, c]
+    r.kept.clear()
+}
+/// Changes the quality while the game runs. It builds the shaders anew, which takes a moment, so do it from a menu.
+pub fn Renderer.change(mut r: Renderer, q: sanguine.quality.Quality) needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
+    r.hdr = light_format(q)
+    let depth = if q.samples > 1 { sanguine.gpu.TEX_DEPTH_MS } else { sanguine.gpu.TEX_DEPTH }
+    sanguine.gpu.Gpu.free(r.l.far)
+    r.l.far = sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, depth, 0), (2, sanguine.gpu.STORE_2D, sanguine.gpu.R32F)]))
+    let p = pipes(r.dir, r.l, r.hdr, r.format, q)?
+    for x in r.p.all() { sanguine.gpu.Gpu.free(x) }
+    r.p = move p
+    for x in r.fitted { sanguine.gpu.Gpu.free(x) }
+    r.q = q
+    r.fit()
+    r.remake()
+}
+/// Draws more or less of the window's width and height, between a quarter and all of it. Quick enough to do while playing.
+pub fn Renderer.rescale(mut r: Renderer, scale: f32) needs { sanguine.gpu.Gpu } {
+    r.q.scale = std.num.clamp<f32>(scale, 0.25, 1.0)
+    r.remake()
+}
+fn Renderer.remake(mut r: Renderer) needs { sanguine.gpu.Gpu } {
+    let (w, h) = (r.w, r.h)
+    r.w = 0
+    r.resize(w, h)
 }
 
-fn pipes(dir: str, l: Layouts, hdr: u32, format: u32) -> Pipes needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
-    let geo = sanguine.gpu.shader(dir, ["common", "geo", "lit", "water"])?
-    let skin = sanguine.gpu.shader(dir, ["common", "skin"])?
-    let air = sanguine.gpu.shader(dir, ["common", "air"])?
-    let corners = sanguine.gpu.shader(dir, ["common", "corners"])?
-    let copy = sanguine.gpu.shader(dir, ["copy"])?
-    let finish = sanguine.gpu.shader(dir, ["common", "finish"])?
-    let screen = sanguine.gpu.shader(dir, ["common", "screen"])?
+fn pipes(dir: str, l: Layouts, hdr: u32, format: u32, q: sanguine.quality.Quality) -> Pipes needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
+    let (text, n) = (q.text(false), q.samples.to_i32())
+    let holed_fs = if n > 1 { c"holed_ms_fs" } else { c"holed_fs" }
+    let geo = sanguine.gpu.shader(dir, text, ["common", "geo", "lit", "water"])?
+    let low = sanguine.gpu.shader(dir, q.text(true), ["common", "geo", "lit", "water"])?
+    let skin = sanguine.gpu.shader(dir, text, ["common", "skin"])?
+    let air = sanguine.gpu.shader(dir, text, ["common", "air"])?
+    let corners = sanguine.gpu.shader(dir, text, ["common", "corners"])?
+    let copy = sanguine.gpu.shader(dir, text, ["copy"])?
+    let finish = sanguine.gpu.shader(dir, text, ["common", "finish"])?
+    let screen = sanguine.gpu.shader(dir, text, ["common", "screen"])?
     let d32 = sanguine.gpu.D32.to_i32()
     let (no, color, out) = (0i32, hdr.to_i32(), format.to_i32())
     let none: u32 = sanguine.gpu.Gpu.layout([])
     let seen = [l.geo, l.eye, l.lit]
-    Pipes {
+    let (rule, put) = if q.depth_first { (sanguine.gpu.EQUAL, 0i32) } else { (sanguine.gpu.GREATER, 1i32) }
+    let p = Pipes {
         skin: sanguine.gpu.Gpu.compute_pipe(skin, c"skin", [l.skin]),
-        depth: sanguine.gpu.Gpu.render_pipe(geo, c"depth_vs", c"", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, 4, 0, 0, 0], 0.0),
+        depth: sanguine.gpu.Gpu.render_pipe(geo, c"depth_vs", c"", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, n, 0, 0, 0], 0.0),
         // the room is closed stone: leaving out its back faces also keeps stray lit pixels off its edges
-        depth_room: sanguine.gpu.Gpu.render_pipe(geo, c"depth_vs", c"", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, 4, 1, 0, 0], 0.0),
-        depth_holed: sanguine.gpu.Gpu.render_pipe(geo, c"holed_vs", c"holed_ms_fs", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, 4, 0, 0, 0], 0.0),
+        depth_room: sanguine.gpu.Gpu.render_pipe(geo, c"depth_vs", c"", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, n, 1, 0, 0], 0.0),
+        depth_holed: sanguine.gpu.Gpu.render_pipe(geo, c"holed_vs", holed_fs, [l.geo, l.eye], [no, 0, d32, sanguine.gpu.GREATER, 1, n, 0, 0, 0], 0.0),
         shadow: sanguine.gpu.Gpu.render_pipe(geo, c"depth_vs", c"", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.LESS, 1, 1, 0, 2, 0], 1.5),
         shadow_holed: sanguine.gpu.Gpu.render_pipe(geo, c"holed_vs", c"holed_fs", [l.geo, l.eye], [no, 0, d32, sanguine.gpu.LESS, 1, 1, 0, 2, 0], 1.5),
         copy: sanguine.gpu.Gpu.render_pipe(copy, c"copy_vs", c"copy_fs", [l.copy], [no, 0, d32, sanguine.gpu.ALWAYS, 1, 1, 0, 0, 0], 0.0),
-        back: sanguine.gpu.Gpu.render_pipe(geo, c"back_vs", c"back_fs", seen, [color, 0, d32, sanguine.gpu.GREATER_EQUAL, 0, 4, 0, 0, 0], 0.0),
-        solid: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"lit_fs", seen, [color, 0, d32, sanguine.gpu.EQUAL, 0, 4, 0, 0, 0], 0.0),
-        holed: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"lit_fs", seen, [color, 0, d32, sanguine.gpu.EQUAL, 0, 4, 0, 0, 0], 0.0),
-        thin: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"thin_fs", seen, [color, 1, d32, sanguine.gpu.GREATER, 0, 4, 0, 0, 0], 0.0),
-        spark: sanguine.gpu.Gpu.render_pipe(geo, c"spark_vs", c"spark_fs", seen, [color, 3, d32, sanguine.gpu.GREATER, 0, 4, 0, 0, 0], 0.0),
+        wipe: sanguine.gpu.Gpu.render_pipe(copy, c"wipe_vs", c"", [l.copy], [no, 0, d32, sanguine.gpu.ALWAYS, 1, 1, 0, 0, 0], 0.0),
+        back: sanguine.gpu.Gpu.render_pipe(geo, c"back_vs", c"back_fs", seen, [color, 0, d32, sanguine.gpu.GREATER_EQUAL, 0, n, 0, 0, 0], 0.0),
+        room: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"lit_fs", seen, [color, 0, d32, rule, put, n, put, 0, 0], 0.0),
+        solid: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"lit_fs", seen, [color, 0, d32, rule, put, n, 0, 0, 0], 0.0),
+        holed: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", if q.depth_first { c"lit_fs" } else { c"cut_fs" }, seen, [color, 0, d32, rule, put, n, 0, 0, 0], 0.0),
+        thin: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"thin_fs", seen, [color, 1, d32, sanguine.gpu.GREATER, 0, n, 0, 0, 0], 0.0),
+        spark: sanguine.gpu.Gpu.render_pipe(geo, c"spark_vs", c"spark_fs", seen, [color, 3, d32, sanguine.gpu.GREATER, 0, n, 0, 0, 0], 0.0),
         metres: sanguine.gpu.Gpu.compute_pipe(corners, c"metres", [l.far]),
         corners: sanguine.gpu.Gpu.compute_pipe(corners, c"corners", [l.plain, l.corners]),
         calm: sanguine.gpu.Gpu.compute_pipe(corners, c"smooth_out", [l.plain, l.corners]),
@@ -286,60 +350,75 @@ fn pipes(dir: str, l: Layouts, hdr: u32, format: u32) -> Pipes needs { sanguine.
         down: sanguine.gpu.Gpu.render_pipe(finish, c"full_vs", c"down_fs", [l.finish, none, l.pair], [color, 0, 0, 0, 0, 1, 0, 0, 0], 0.0),
         up: sanguine.gpu.Gpu.render_pipe(finish, c"full_vs", c"up_fs", [l.finish, none, l.pair], [color, 2, 0, 0, 0, 1, 0, 0, 0], 0.0),
         finish: sanguine.gpu.Gpu.render_pipe(finish, c"full_vs", c"finish_fs", [l.finish, none, l.pair], [out, 0, 0, 0, 0, 1, 0, 0, 0], 0.0),
+        finish_small: sanguine.gpu.Gpu.render_pipe(finish, c"full_vs", c"finish_fs", [l.finish, none, l.pair], [sanguine.gpu.RGBA8.to_i32(), 0, 0, 0, 0, 1, 0, 0, 0], 0.0),
+        enlarge: sanguine.gpu.Gpu.render_pipe(finish, c"full_vs", c"enlarge_fs", [l.finish, none, l.pair], [out, 0, 0, 0, 0, 1, 0, 0, 0], 0.0),
         cards: sanguine.gpu.Gpu.render_pipe(screen, c"card_vs", c"card_fs", [l.cards], [out, 1, 0, 0, 0, 1, 0, 0, 0], 0.0),
         cards_light: sanguine.gpu.Gpu.render_pipe(screen, c"card_vs", c"card_fs", [l.cards], [out, 4, 0, 0, 0, 1, 0, 0, 0], 0.0),
-        water: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"water_fs", [l.geo, l.eye, l.lit, l.water], [color, 1, d32, sanguine.gpu.GREATER, 0, 4, 0, 0, 0], 0.0),
-        mirror: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"mirror_fs", seen, [color, 0, d32, sanguine.gpu.GREATER, 1, 1, 0, 0, 0], 0.0),
-        mirror_back: sanguine.gpu.Gpu.render_pipe(geo, c"back_vs", c"back_fs", seen, [color, 0, d32, sanguine.gpu.GREATER_EQUAL, 0, 1, 0, 0, 0], 0.0),
-        mirror_spark: sanguine.gpu.Gpu.render_pipe(geo, c"spark_vs", c"spark_fs", seen, [color, 3, d32, sanguine.gpu.GREATER, 0, 1, 0, 0, 0], 0.0),
+        water: sanguine.gpu.Gpu.render_pipe(geo, c"lit_vs", c"water_fs", [l.geo, l.eye, l.lit, l.water], [color, 1, d32, sanguine.gpu.GREATER, 0, n, 0, 0, 0], 0.0),
+        mirror: sanguine.gpu.Gpu.render_pipe(low, c"lit_vs", c"mirror_fs", seen, [color, 0, d32, sanguine.gpu.GREATER, 1, 1, 0, 0, 0], 0.0),
+        mirror_back: sanguine.gpu.Gpu.render_pipe(low, c"back_vs", c"back_fs", seen, [color, 0, d32, sanguine.gpu.GREATER_EQUAL, 0, 1, 0, 0, 0], 0.0),
+        mirror_spark: sanguine.gpu.Gpu.render_pipe(low, c"spark_vs", c"spark_fs", seen, [color, 3, d32, sanguine.gpu.GREATER, 0, 1, 0, 0, 0], 0.0),
     }
+    for x in [geo, low, skin, air, corners, copy, finish, screen, none] { sanguine.gpu.Gpu.free(x) }
+    p
 }
+fn Pipes.all(p: Pipes) -> Vec<u32> { [p.skin, p.depth, p.depth_room, p.depth_holed, p.shadow, p.shadow_holed, p.copy, p.wipe, p.back, p.room, p.solid, p.holed, p.thin, p.spark, p.metres, p.corners, p.calm, p.tiles, p.air, p.join, p.down, p.up, p.finish, p.finish_small, p.enlarge, p.cards, p.cards_light, p.water, p.mirror, p.mirror_back, p.mirror_spark] }
 
 /// Makes every picture that is as big as the window. Call when its size changes.
 pub fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { sanguine.gpu.Gpu } {
     if (w == r.w && h == r.h) || w == 0 || h == 0 { return }
     for x in r.sized { sanguine.gpu.Gpu.free(x) }
     r.sized.clear()
+    r.blind = true
     r.w = w
     r.h = h
-    let draw = sanguine.gpu.T_DRAW | sanguine.gpu.T_READ
-    let store = sanguine.gpu.T_STORE | sanguine.gpu.T_READ
-    r.color_ms = r.sheet(w, h, 4, r.hdr, draw)
-    r.depth_ms = r.sheet(w, h, 4, sanguine.gpu.D32, draw)
-    let far = r.sheet(w, h, 1, sanguine.gpu.R32F, store)
-    let (hw, hh) = (std.num.max<u32>((w + 1) / 2, 1), std.num.max<u32>((h + 1) / 2, 1))
-    let raw = r.sheet(hw, hh, 1, sanguine.gpu.RGBA8, store)
-    let corners = r.sheet(hw, hh, 1, sanguine.gpu.RGBA8, store)
-    r.joined = r.sheet(w, h, 1, r.hdr, draw)
-    r.glows.clear()
-    for i in 0u32..GLOW_STEPS.to_u32() { r.glows.push(r.sheet(std.num.max<u32>(w >> (i + 1), 1), std.num.max<u32>(h >> (i + 1), 1), 1, r.hdr, draw)) }
     r.shot = sanguine.gpu.Gpu.texture(w, h, 1, 1, 1, r.format, sanguine.gpu.T_DRAW | sanguine.gpu.T_COPY_SRC, 2)
     r.shot_view = flat_view(r.shot)
     r.sized.push(r.shot_view)
     r.sized.push(r.shot)
+    // from here on it is only about the part that is drawn
+    let n = r.q.samples
+    let (w, h) = (std.num.max<u32>((w.to_f32() * r.q.scale).round().to_u32(), 1), std.num.max<u32>((h.to_f32() * r.q.scale).round().to_u32(), 1))
+    let enlarged = w != r.w || n == 1
+    r.dw = w
+    r.dh = h
+    let draw = sanguine.gpu.T_DRAW | sanguine.gpu.T_READ
+    let store = sanguine.gpu.T_STORE | sanguine.gpu.T_READ
+    r.joined = r.sheet(w, h, 1, r.hdr, draw)
+    // with one sample there is nothing to join: the colours go straight where the joined ones would
+    r.color_ms = if n > 1 { r.sheet(w, h, n, r.hdr, draw) } else { r.joined }
+    r.depth_ms = r.sheet(w, h, n, sanguine.gpu.D32, draw)
+    let far = r.sheet(w, h, 1, sanguine.gpu.R32F, store)
+    let (hw, hh) = (std.num.max<u32>((w + 1) / 2, 1), std.num.max<u32>((h + 1) / 2, 1))
+    let raw = r.sheet(hw, hh, 1, sanguine.gpu.RGBA8, store)
+    let corners = r.sheet(hw, hh, 1, sanguine.gpu.RGBA8, store)
+    r.glows.clear()
+    for i in 0u32..r.q.glow_steps { r.glows.push(r.sheet(std.num.max<u32>(w >> (i + 1), 1), std.num.max<u32>(h >> (i + 1), 1), 1, r.hdr, draw)) }
     r.lit_group = r.keep(group(r.l.lit, [r.lights, r.maps, r.tiles, r.atlas, r.smp_shadow, r.dust, r.smp, corners, far, r.sparks]))
-    let wet = r.water is .Some(_)
-    r.color_under = r.sheet(if wet { hw } else { 1 }, if wet { hh } else { 1 }, 1, r.hdr, draw)
-    r.depth_under = r.sheet(if wet { hw } else { 1 }, if wet { hh } else { 1 }, 1, sanguine.gpu.D32, draw)
+    let (uw, uh) = if r.water is .Some(_) { r.under() } else { (1u32, 1u32) }
+    r.color_under = r.sheet(uw, uh, 1, r.hdr, draw)
+    r.depth_under = r.sheet(uw, uh, 1, sanguine.gpu.D32, draw)
     r.lit_group_under = r.keep(group(r.l.lit, [r.lights, r.maps, r.tiles_under, r.atlas, r.smp_shadow, r.dust, r.smp, corners, far, r.sparks]))
     r.water_group = r.keep(group(r.l.water, [r.pool, r.color_under]))
-    if r.sort_group_under == 0 { r.sort_group_under = group(r.l.air, [r.frame_under, r.lights, r.maps, r.atlas, r.smp_shadow, r.tiles_under, r.dust]) }
-    if r.air_group == 0 { r.air_group = group(r.l.air, [r.frame, r.lights, r.maps, r.atlas, r.smp_shadow, r.tiles, r.dust]) }
     r.far_group = r.keep(group(r.l.far, [r.frame, r.depth_ms, far]))
     r.corners_group = r.keep(group(r.l.corners, [far, corners, raw]))
     r.calm_group = r.keep(group(r.l.corners, [far, raw, corners]))
     if r.finish_group == 0 { r.finish_group = group(r.l.finish, [r.frame, r.smp, r.film]) }
-    r.many_group = r.keep(group(r.l.many, [r.color_ms]))
+    r.many_group = if n > 1 { r.keep(group(r.l.many, [r.color_ms])) } else { 0 }
     r.down_groups.clear()
     r.up_groups.clear()
-    for i in 0u64..GLOW_STEPS {
+    for i in 0u64..r.q.glow_steps.to_u64() {
         let src = if i == 0 { r.joined } else { r.glows[i - 1] }
         r.down_groups.push(r.keep(group(r.l.pair, [src, src])))
         r.up_groups.push(r.keep(group(r.l.pair, [r.glows[i], r.glows[i]])))
     }
     r.last_group = r.keep(group(r.l.pair, [r.joined, r.glows[0]]))
+    r.small = if enlarged { r.sheet(w, h, 1, sanguine.gpu.RGBA8, draw) } else { 0 }
+    r.small_group = if enlarged { r.keep(group(r.l.pair, [r.small, r.small])) } else { 0 }
     if r.live == 0 { r.live(1, 1, [0, 0, 0, 0]) }
 }
+/// The size of the water's mirror.
+fn Renderer.under(r: Renderer) -> (u32, u32) { (std.num.max<u32>((r.dw + r.q.mirror_part - 1) / r.q.mirror_part, 1), std.num.max<u32>((r.dh + r.q.mirror_part - 1) / r.q.mirror_part, 1)) }
 fn Renderer.keep(mut r: Renderer, h: u32) -> u32 {
     r.sized.push(h)
     h
@@ -379,7 +458,8 @@ fn Renderer.tell(r: Renderer, e: Eye, mood: Mood, time: f32, lights: u64, under:
     sanguine.lights.push_mat(mut out, view)
     push4(mut out, e.at, time)
     let below = under is .Some(_)
-    let (pw, ph) = if below { (((r.w + 1) / 2).to_f32(), ((r.h + 1) / 2).to_f32()) } else { (r.w.to_f32(), r.h.to_f32()) }
+    let (uw, uh) = if below { r.under() } else { (r.dw, r.dh) }
+    let (pw, ph) = (uw.to_f32(), uh.to_f32())
     push4(mut out, math.Vec3.new(pw, ph, 1.0 / pw), 1.0 / ph)
     push4(mut out, mood.fog, mood.fog_start)
     push4(mut out, math.Vec3.new(mood.fog_end, if below { 0.0 } else { mood.dust }, first), std.num.max<f32>(last, first + 1.0))
@@ -389,6 +469,8 @@ fn Renderer.tell(r: Renderer, e: Eye, mood: Mood, time: f32, lights: u64, under:
     push4(mut out, mood.grade.truncate(), mood.grade.w)
     push4(mut out, mood.shade, mood.glow)
     push4(mut out, math.Vec3.new(tall * aspect, tall, NEAR), under ?? 0.0)
+    let (ww, wh) = (r.w.to_f32(), r.h.to_f32())
+    push4(mut out, math.Vec3.new(ww, wh, 1.0 / ww), 1.0 / wh)
     sanguine.gpu.Gpu.write_words(if below { r.frame_under } else { r.frame }, 0, out)
     let mine: Vec<u32> = []
     sanguine.lights.push_mat(mut mine, m)
@@ -396,19 +478,20 @@ fn Renderer.tell(r: Renderer, e: Eye, mood: Mood, time: f32, lights: u64, under:
     m
 }
 
-fn row(mut out: Vec<u32>, c: sanguine.world.Chunk) {
+fn row(mut out: Vec<u32>, c: sanguine.world.Chunk) { run(mut out, c.first, c.count) }
+fn run(mut out: Vec<u32>, first: u32, count: u32) {
     // neighbours in the index list join into one draw
     let n = out.len()
-    if n > 0 && out[n - 3] + out[n - 4] == c.first { out[n - 4] += c.count } else { for v in [c.count, c.first, 1u32, 0u32] { out.push(v) } }
+    if n > 0 && out[n - 3] + out[n - 4] == first { out[n - 4] += count } else { for v in [count, first, 1u32, 0u32] { out.push(v) } }
 }
 /// The draws a light needs for one map: `still` scenery, moving `bodies`, or both.
-fn casters(world: sanguine.world.World, m: sanguine.lights.Map, l: sanguine.lights.Light, kind: u32, still: bool, bodies: bool) -> Vec<u32> {
+fn casters(world: sanguine.world.World, m: sanguine.lights.Map, l: sanguine.lights.Light, kind: u32, still: bool, bodies: bool, coarse: bool) -> Vec<u32> {
     let out: Vec<u32> = []
     let sides = sanguine.world.Sides.of(m.m)
     for c in world.chunks {
         if !c.casts || c.kind != kind || (c.body == sanguine.world.NOBODY && !still) || (c.body != sanguine.world.NOBODY && !bodies) { continue }
         if !(l.shape is .Sky) && c.center.distance(l.at) > c.radius + l.range { continue }
-        if sides.sees(c.center, c.radius) { row(mut out, c) }
+        if sides.sees(c.center, c.radius) { if coarse { run(mut out, c.coarse, c.coarse_count) } else { row(mut out, c) } }
     }
     out
 }
@@ -441,9 +524,10 @@ fn Renderer.lay(r: Renderer, cards: Vec<u32>, n: u64) needs { sanguine.gpu.Gpu }
 /// Only the cards, on black, for a page that hides the room. `target` is as for `draw`.
 pub fn Renderer.draw_screen(mut r: Renderer, cards: Vec<u32>, target: u32) needs { sanguine.gpu.Gpu } {
     let (w, h) = (r.w.to_f32(), r.h.to_f32())
-    sanguine.gpu.Gpu.write_words(r.frame, 208, [w.to_bits(), h.to_bits(), (1.0 / w).to_bits(), (1.0 / h).to_bits()])
+    sanguine.gpu.Gpu.write_words(r.frame, 352, [w.to_bits(), h.to_bits(), (1.0 / w).to_bits(), (1.0 / h).to_bits()])
     let n = std.num.min<u64>(cards.len() / 20, MAX_CARDS)
     sanguine.gpu.Gpu.write_words(r.cards, 0, cards[0..n * 20])
+    r.nth += 1
     r.names.clear()
     r.names.push("finish")
     sanguine.gpu.Gpu.begin()
@@ -451,17 +535,34 @@ pub fn Renderer.draw_screen(mut r: Renderer, cards: Vec<u32>, target: u32) needs
     r.lay(cards, n)
     sanguine.gpu.Gpu.finish()
     sanguine.gpu.Gpu.end()
+    r.past[r.nth.to_u64() % 8] = r.names.clone()
+}
+/// The lights where they are this frame: swaying, or standing still so that their shadows can be kept.
+fn Renderer.standing(r: Renderer, lights: Vec<sanguine.lights.Light>) -> Vec<sanguine.lights.Light> {
+    let out = lights.clone()
+    let flying: u32 = 0
+    for i in 0u64..out.len() {
+        if r.q.sway && out[i].sway != math.Vec3.ZERO {
+            out[i].at = out[i].at.add(out[i].sway)
+            out[i].moves = true
+        } else if out[i].moves && out[i].shadows {
+            flying += 1
+            if flying > r.q.flying_shadows { out[i].shadows = false }
+        }
+    }
+    out
 }
 /// One whole frame, into `target` (0 keeps it in a picture of our own, for `shot`).
 pub fn Renderer.draw(mut r: Renderer, world: sanguine.world.World, e: Eye, mood: Mood, time: f32, lights: Vec<sanguine.lights.Light>, sparks: Vec<Spark>, cards: Vec<u32>, target: u32) needs { sanguine.gpu.Gpu } {
+    let lights = r.standing(lights)
     let m = r.tell(e, mood, time, lights.len(), .None)
     sanguine.gpu.Gpu.write_words(r.joints, 0, bits(world.joints))
     let tints: Vec<u32> = [0, 0, 0, 0]
     for b in world.bodies { push4(mut tints, b.tint.truncate(), b.tint.w) }
     sanguine.gpu.Gpu.write_words(r.bodies, 0, tints)
-    let maps = sanguine.lights.maps(lights, math.Vec3.new(0.0, 2.0, 2.0), 15.0)
+    let maps = sanguine.lights.maps(lights, math.Vec3.new(0.0, 2.0, 2.0), 15.0, r.q.shadow_part)
     sanguine.gpu.Gpu.write_words(r.lights, 0, sanguine.lights.pack(lights, maps))
-    sanguine.gpu.Gpu.write_words(r.maps, 0, sanguine.lights.pack_maps(maps))
+    sanguine.gpu.Gpu.write_words(r.maps, 0, sanguine.lights.pack_maps(maps, r.q.shadow_part))
     let s: Vec<u32> = std.Vec.with_capacity(sparks.len() * 16)
     let n_sparks = std.num.min<u64>(sparks.len(), MAX_SPARKS)
     for i in 0u64..n_sparks {
@@ -475,6 +576,7 @@ pub fn Renderer.draw(mut r: Renderer, world: sanguine.world.World, e: Eye, mood:
     let n_cards = std.num.min<u64>(cards.len() / 20, MAX_CARDS)
     sanguine.gpu.Gpu.write_words(r.cards, 0, cards[0..n_cards * 20])
 
+    r.nth += 1
     r.names.clear()
     sanguine.gpu.Gpu.begin()
     if r.moving_points > 0 {
@@ -500,58 +602,74 @@ pub fn Renderer.draw(mut r: Renderer, world: sanguine.world.World, e: Eye, mood:
         }
     }
     r.drawn = ((room.len() + solid.len() + holed.len() + thin.len()) / 4).to_u32()
-    r.names.push("depth")
-    sanguine.gpu.Gpu.pass(0, 0, 0, 0.0, 0.0, 0.0, 0.0, r.depth_ms, 1, 0.0)
-    sanguine.gpu.Gpu.index(r.index)
-    sanguine.gpu.Gpu.bind(0, r.geo_group)
-    sanguine.gpu.Gpu.bind(1, r.eye_group)
-    sanguine.gpu.Gpu.pipe(r.p.depth_room)
-    sanguine.gpu.Gpu.draws(room)
-    sanguine.gpu.Gpu.pipe(r.p.depth)
-    sanguine.gpu.Gpu.draws(solid)
-    sanguine.gpu.Gpu.pipe(r.p.depth_holed)
-    sanguine.gpu.Gpu.draws(holed)
-    sanguine.gpu.Gpu.finish()
-
-    r.names.push("corners")
-    let (gw, gh) = (((r.w + 1) / 2 + 7) / 8, ((r.h + 1) / 2 + 7) / 8)
-    sanguine.gpu.Gpu.compute()
-    sanguine.gpu.Gpu.pipe(r.p.metres)
-    sanguine.gpu.Gpu.bind(0, r.far_group)
-    sanguine.gpu.Gpu.dispatch((r.w + 7) / 8, (r.h + 7) / 8, 1)
-    sanguine.gpu.Gpu.finish()
-    r.names.push("corners")
-    sanguine.gpu.Gpu.compute()
-    sanguine.gpu.Gpu.pipe(r.p.corners)
-    sanguine.gpu.Gpu.bind(0, r.plain_group)
-    sanguine.gpu.Gpu.bind(1, r.corners_group)
-    sanguine.gpu.Gpu.dispatch(gw, gh, 1)
-    sanguine.gpu.Gpu.pipe(r.p.calm)
-    sanguine.gpu.Gpu.bind(1, r.calm_group)
-    sanguine.gpu.Gpu.dispatch(gw, gh, 1)
-    sanguine.gpu.Gpu.finish()
+    if r.q.depth_first {
+        r.names.push("depth")
+        sanguine.gpu.Gpu.pass(0, 0, 0, 0.0, 0.0, 0.0, 0.0, r.depth_ms, 1, 0.0)
+        sanguine.gpu.Gpu.index(r.index)
+        sanguine.gpu.Gpu.bind(0, r.geo_group)
+        sanguine.gpu.Gpu.bind(1, r.eye_group)
+        sanguine.gpu.Gpu.pipe(r.p.depth_room)
+        sanguine.gpu.Gpu.draws(room)
+        sanguine.gpu.Gpu.pipe(r.p.depth)
+        sanguine.gpu.Gpu.draws(solid)
+        sanguine.gpu.Gpu.pipe(r.p.depth_holed)
+        sanguine.gpu.Gpu.draws(holed)
+        sanguine.gpu.Gpu.finish()
+        r.metres()
+    }
+    let (gw, gh) = (((r.dw + 1) / 2 + 7) / 8, ((r.dh + 1) / 2 + 7) / 8)
+    if r.q.corner_turns > 0 {
+        r.names.push("corners")
+        sanguine.gpu.Gpu.compute()
+        sanguine.gpu.Gpu.pipe(r.p.corners)
+        sanguine.gpu.Gpu.bind(0, r.plain_group)
+        sanguine.gpu.Gpu.bind(1, r.corners_group)
+        sanguine.gpu.Gpu.dispatch(gw, gh, 1)
+        sanguine.gpu.Gpu.pipe(r.p.calm)
+        sanguine.gpu.Gpu.bind(1, r.calm_group)
+        sanguine.gpu.Gpu.dispatch(gw, gh, 1)
+        sanguine.gpu.Gpu.finish()
+    }
     r.names.push("dust")
     sanguine.gpu.Gpu.compute()
     sanguine.gpu.Gpu.bind(0, r.air_group)
     sanguine.gpu.Gpu.pipe(r.p.tiles)
     sanguine.gpu.Gpu.dispatch(4, 3, 6)
     sanguine.gpu.Gpu.pipe(r.p.air)
-    sanguine.gpu.Gpu.dispatch(24, 14, 1)
+    sanguine.gpu.Gpu.dispatch((r.q.dust[0] + 7) / 8, (r.q.dust[1] + 7) / 8, 1)
     sanguine.gpu.Gpu.finish()
 
     if r.water is .Some(_) && wet.len() > 0 { r.mirror(world, e, mood, time, lights, n_sparks.to_u32()) }
 
     r.names.push("colour")
-    sanguine.gpu.Gpu.pass(r.color_ms, 0, 1, mood.fog.x, mood.fog.y, mood.fog.z, 1.0, r.depth_ms, 2, 0.0)
+    sanguine.gpu.Gpu.pass(r.color_ms, 0, 1, mood.fog.x, mood.fog.y, mood.fog.z, 1.0, r.depth_ms, if r.q.depth_first { 2 } else { 1 }, 0.0)
     sanguine.gpu.Gpu.index(r.index)
     sanguine.gpu.Gpu.bind(0, r.geo_group)
     sanguine.gpu.Gpu.bind(1, r.eye_group)
     sanguine.gpu.Gpu.bind(2, r.lit_group)
-    sanguine.gpu.Gpu.pipe(r.p.solid)
+    if !r.q.depth_first {
+        // what is in front goes first here
+        sanguine.gpu.Gpu.pipe(r.p.solid)
+        sanguine.gpu.Gpu.draws(solid)
+    }
+    sanguine.gpu.Gpu.pipe(r.p.room)
     sanguine.gpu.Gpu.draws(room)
-    sanguine.gpu.Gpu.draws(solid)
+    if r.q.depth_first {
+        sanguine.gpu.Gpu.pipe(r.p.solid)
+        sanguine.gpu.Gpu.draws(solid)
+    }
     sanguine.gpu.Gpu.pipe(r.p.holed)
     sanguine.gpu.Gpu.draws(holed)
+    if !r.q.depth_first {
+        sanguine.gpu.Gpu.finish()
+        r.metres()
+        r.names.push("colour")
+        sanguine.gpu.Gpu.pass(r.color_ms, 0, 0, 0.0, 0.0, 0.0, 1.0, r.depth_ms, 2, 0.0)
+        sanguine.gpu.Gpu.index(r.index)
+        sanguine.gpu.Gpu.bind(0, r.geo_group)
+        sanguine.gpu.Gpu.bind(1, r.eye_group)
+        sanguine.gpu.Gpu.bind(2, r.lit_group)
+    }
     sanguine.gpu.Gpu.pipe(r.p.back)
     sanguine.gpu.Gpu.draw(3, 1, 0)
     let behind: u32 = 0
@@ -573,35 +691,62 @@ pub fn Renderer.draw(mut r: Renderer, world: sanguine.world.World, e: Eye, mood:
     }
     sanguine.gpu.Gpu.finish()
 
-    r.names.push("join")
-    sanguine.gpu.Gpu.pass(r.joined, 0, 1, 0.0, 0.0, 0.0, 1.0, 0, 0, 0.0)
-    sanguine.gpu.Gpu.pipe(r.p.join)
-    sanguine.gpu.Gpu.bind(1, r.many_group)
-    sanguine.gpu.Gpu.draw(3, 1, 0)
-    sanguine.gpu.Gpu.finish()
-    for i in 0u64..GLOW_STEPS {
+    if r.q.samples > 1 {
+        r.names.push("join")
+        sanguine.gpu.Gpu.pass(r.joined, 0, 1, 0.0, 0.0, 0.0, 1.0, 0, 0, 0.0)
+        sanguine.gpu.Gpu.pipe(r.p.join)
+        sanguine.gpu.Gpu.bind(1, r.many_group)
+        sanguine.gpu.Gpu.draw(3, 1, 0)
+        sanguine.gpu.Gpu.finish()
+    }
+    let glows = r.q.glow_steps.to_u64()
+    for i in 0u64..glows {
         r.names.push("glow")
         r.full(r.p.down, r.down_groups[i], r.glows[i], 1)
     }
-    for i in 1u64..GLOW_STEPS {
+    for i in 1u64..glows {
         r.names.push("glow")
-        r.full(r.p.up, r.up_groups[GLOW_STEPS - i], r.glows[GLOW_STEPS - i - 1], 0)
+        r.full(r.p.up, r.up_groups[glows - i], r.glows[glows - i - 1], 0)
     }
-    r.names.push("finish")
+    if r.small != 0 {
+        r.names.push("finish")
+        r.full(r.p.finish_small, r.last_group, r.small, 1)
+    }
+    r.names.push(if r.small != 0 { "enlarge" } else { "finish" })
     sanguine.gpu.Gpu.pass(if target == 0 { r.shot_view } else { target }, 0, 1, 0.0, 0.0, 0.0, 1.0, 0, 0, 0.0)
-    sanguine.gpu.Gpu.pipe(r.p.finish)
+    sanguine.gpu.Gpu.pipe(if r.small != 0 { r.p.enlarge } else { r.p.finish })
     sanguine.gpu.Gpu.bind(0, r.finish_group)
-    sanguine.gpu.Gpu.bind(2, r.last_group)
+    sanguine.gpu.Gpu.bind(2, if r.small != 0 { r.small_group } else { r.last_group })
     sanguine.gpu.Gpu.draw(3, 1, 0)
     r.lay(cards, n_cards)
     sanguine.gpu.Gpu.finish()
     sanguine.gpu.Gpu.end()
+    r.past[r.nth.to_u64() % 8] = r.names.clone()
 }
-/// The room seen from under the water, at half the size, and the numbers the surface is drawn with.
+/// How far away everything in the picture is, for the corners and for what fades where it meets something.
+fn Renderer.metres(mut r: Renderer) needs { sanguine.gpu.Gpu } {
+    r.names.push("metres")
+    sanguine.gpu.Gpu.compute()
+    sanguine.gpu.Gpu.pipe(r.p.metres)
+    sanguine.gpu.Gpu.bind(0, r.far_group)
+    sanguine.gpu.Gpu.dispatch((r.dw + 7) / 8, (r.dh + 7) / 8, 1)
+    sanguine.gpu.Gpu.finish()
+}
+/// What the steps of the newest finished frame took on the graphics card, in milliseconds. Empty if there is nothing new, or if the card cannot tell.
+pub fn Renderer.spent(mut r: Renderer) -> Vec<(str, f32)> needs { sanguine.gpu.Gpu } {
+    let out: Vec<(str, f32)> = []
+    let frame = sanguine.gpu.Gpu.pass_frame()
+    if frame == r.told || frame + 8 <= r.nth { return out }
+    r.told = frame
+    let names = r.past[frame.to_u64() % 8].clone()
+    if names.len() != sanguine.gpu.Gpu.pass_count().to_u64() { return out }
+    for i in 0u64..names.len() { out.push((names[i].clone(), sanguine.gpu.Gpu.pass_ms(i.to_u32()))) }
+    out
+}
+/// The room seen from under the water, smaller, and the numbers the surface is drawn with.
 fn Renderer.mirror(mut r: Renderer, world: sanguine.world.World, e: Eye, mood: Mood, time: f32, lights: Vec<sanguine.lights.Light>, sparks: u32) needs { sanguine.gpu.Gpu } {
     let .Some(w) = r.water else { return }
     let low = Eye { at: math.Vec3.new(e.at.x, 2.0 * w.y - e.at.y, e.at.z), to: math.Vec3.new(e.to.x, 2.0 * w.y - e.to.y, e.to.z), fov: e.fov }
-    let m = r.tell(low, mood, time, lights.len(), .Some(w.y + 0.01))
     let out: Vec<u32> = []
     push4(mut out, math.Vec3.new(w.foam, w.waves, w.mirror), w.clear)
     push4(mut out, w.deep, 1.0)
@@ -632,9 +777,12 @@ fn Renderer.mirror(mut r: Renderer, world: sanguine.world.World, e: Eye, mood: M
     out.append_copy(glow)
     sanguine.gpu.Gpu.write_words(r.pool, 0, out)
 
+    if r.nth % r.q.turns != 0 && !r.blind { return }
+    r.blind = false
+    let m = r.tell(low, mood, time, lights.len(), .Some(w.y + 0.01))
     let sides = sanguine.world.Sides.of(m)
     let seen: Vec<u32> = []
-    for c in world.chunks { if c.kind < sanguine.world.THIN && c.center.y + c.radius > w.y && sides.sees(c.center, c.radius) { row(mut seen, c) } }
+    for c in world.chunks { if c.kind < sanguine.world.THIN && c.center.y + c.radius > w.y && sides.sees(c.center, c.radius) { if r.q.coarse { run(mut seen, c.coarse, c.coarse_count) } else { row(mut seen, c) } } }
     r.names.push("mirror")
     sanguine.gpu.Gpu.compute()
     sanguine.gpu.Gpu.bind(0, r.sort_group_under)
@@ -685,6 +833,7 @@ fn Renderer.shadows(mut r: Renderer, world: sanguine.world.World, eye: math.Mat4
         now.push(maps[i].y)
     }
     r.kept_maps = 0
+    let fresh = false
     for s in maps { if !s.moves { r.kept_maps += 1 } }
     if now != r.kept {
         r.names.push("kept shadows")
@@ -694,16 +843,45 @@ fn Renderer.shadows(mut r: Renderer, world: sanguine.world.World, eye: math.Mat4
         for i in 0u64..maps.len() { if !maps[i].moves { r.map(world, maps[i], i, lights[maps[i].light], true, false) } }
         sanguine.gpu.Gpu.finish()
         r.kept = move now
+        fresh = true
+        r.stained = std.Vec.filled(MAX_MAPS, true)
     }
     r.names.push("shadows")
+    if !r.q.sway {
+        // most lights stand still: a map that holds no bodies and held none stays as it is. Wiping and copying them all costs small chips more than drawing
+        sanguine.gpu.Gpu.pass(0, 0, 0, 0.0, 0.0, 0.0, 0.0, r.atlas, 0, 1.0)
+        sanguine.gpu.Gpu.index(r.index)
+        let seen = sanguine.world.Sides.of(eye)
+        for i in 0u64..maps.len() {
+            if maps[i].corners.len() > 0 && !seen.may_meet(maps[i].corners) { continue }
+            if maps[i].moves {
+                sanguine.gpu.Gpu.rect(maps[i].x.to_f32(), maps[i].y.to_f32(), maps[i].size.to_f32(), maps[i].size.to_f32())
+                sanguine.gpu.Gpu.pipe(r.p.wipe)
+                sanguine.gpu.Gpu.bind(0, r.copy_group)
+                sanguine.gpu.Gpu.draw(3, 1, 0)
+                sanguine.gpu.Gpu.bind(0, r.geo_group)
+                r.map(world, maps[i], i, lights[maps[i].light], true, true)
+                continue
+            }
+            // a bit of each frame's work, rather than all of it in every third
+            if !fresh && (r.nth + i.to_u32()) % r.q.turns != 0 { continue }
+            let full = casters(world, maps[i], lights[maps[i].light], sanguine.world.SOLID, false, true, r.q.coarse).len() + casters(world, maps[i], lights[maps[i].light], sanguine.world.HOLED, false, true, r.q.coarse).len() > 0
+            if !full && !r.stained[i] { continue }
+            r.stained[i] = full
+            r.lay_still(maps[i])
+            if full {
+                sanguine.gpu.Gpu.bind(0, r.geo_group)
+                r.map(world, maps[i], i, lights[maps[i].light], false, true)
+            }
+        }
+        sanguine.gpu.Gpu.finish()
+        return
+    }
     sanguine.gpu.Gpu.pass(0, 0, 0, 0.0, 0.0, 0.0, 0.0, r.atlas, 1, 1.0)
     sanguine.gpu.Gpu.index(r.index)
     for i in 0u64..maps.len() {
         if maps[i].moves { continue }
-        sanguine.gpu.Gpu.rect(maps[i].x.to_f32(), maps[i].y.to_f32(), maps[i].size.to_f32(), maps[i].size.to_f32())
-        sanguine.gpu.Gpu.pipe(r.p.copy)
-        sanguine.gpu.Gpu.bind(0, r.copy_group)
-        sanguine.gpu.Gpu.draw(3, 1, 0)
+        r.lay_still(maps[i])
     }
     sanguine.gpu.Gpu.bind(0, r.geo_group)
     // a lamp looks six ways. The ones that cannot reach anything in view are left out
@@ -711,11 +889,18 @@ fn Renderer.shadows(mut r: Renderer, world: sanguine.world.World, eye: math.Mat4
     for i in 0u64..maps.len() { if maps[i].corners.len() == 0 || seen.may_meet(maps[i].corners) { r.map(world, maps[i], i, lights[maps[i].light], maps[i].moves, true) } }
     sanguine.gpu.Gpu.finish()
 }
+/// Puts the kept scenery into one map, over whatever was there.
+fn Renderer.lay_still(r: Renderer, m: sanguine.lights.Map) needs { sanguine.gpu.Gpu } {
+    sanguine.gpu.Gpu.rect(m.x.to_f32(), m.y.to_f32(), m.size.to_f32(), m.size.to_f32())
+    sanguine.gpu.Gpu.pipe(r.p.copy)
+    sanguine.gpu.Gpu.bind(0, r.copy_group)
+    sanguine.gpu.Gpu.draw(3, 1, 0)
+}
 fn Renderer.map(mut r: Renderer, world: sanguine.world.World, m: sanguine.lights.Map, i: u64, l: sanguine.lights.Light, still: bool, bodies: bool) needs { sanguine.gpu.Gpu } {
     sanguine.gpu.Gpu.rect(m.x.to_f32(), m.y.to_f32(), m.size.to_f32(), m.size.to_f32())
     sanguine.gpu.Gpu.bind(1, r.map_groups[i])
     for kind in [sanguine.world.SOLID, sanguine.world.HOLED] {
-        let rows = casters(world, m, l, kind, still, bodies)
+        let rows = casters(world, m, l, kind, still, bodies, r.q.coarse && bodies)
         if rows.len() == 0 { continue }
         sanguine.gpu.Gpu.pipe(if kind == sanguine.world.SOLID { r.p.shadow } else { r.p.shadow_holed })
         sanguine.gpu.Gpu.draws(rows)

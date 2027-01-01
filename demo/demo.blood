@@ -59,7 +59,7 @@ const MOOD: sanguine.render.Mood = sanguine.render.Mood {
     exposure: 1.0, grade: math.Vec4 { x: 1.0, y: 0.3, z: 0.3, w: 0.02 }, shade: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, glow: 0.05,
 }
 
-fn run(here: str, shot: str, at: f32) needs { sanguine.gpu.Gpu, sanguine.platform.Desk, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+fn run(here: str, shot: str, at: f32, level: sanguine.quality.Level) needs { sanguine.gpu.Gpu, sanguine.platform.Desk, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
     let window = shot.len() == 0
     let (w, h) = (1280u32, 720u32)
     if window && sanguine.platform.Desk.open(c"Sanguine", 1280, 720) == 0 { return }
@@ -73,7 +73,7 @@ fn run(here: str, shot: str, at: f32) needs { sanguine.gpu.Gpu, sanguine.platfor
         sanguine.platform.Desk.size(mut w, mut h)
         format = sanguine.gpu.Gpu.resize(w, h, 1)
     }
-    let r = sanguine.render.Renderer.new(here, world, [], sanguine.screen.Font.new([])?, sanguine.screen.Album.new([]), format)?
+    let r = sanguine.render.Renderer.new(here, world, [], sanguine.screen.Font.new([])?, sanguine.screen.Album.new([]), format, sanguine.quality.of(level))?
     r.resize(w, h)
     let eye = sanguine.render.Eye { at: v(0.0, 5.0, 15.0), to: v(0.0, 1.4, -2.0), fov: 36.0 }
     let first = sanguine.platform.Desk.ns()
@@ -111,16 +111,18 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.I
     let args = std.os.args()
     let (shot, here): (str, str) = ("", ".")
     let at: f32 = 1.0
+    let level = sanguine.quality.Level.High
     for i in 1u64..args.len() {
         match args[i - 1] {
             "--shot" => shot = args[i].clone(),
             "--here" => here = args[i].clone(),
             "--at" => at = std.num.parse_f32(args[i]) ?? 1.0,
+            "--quality" => level = sanguine.quality.named(args[i]) ?? level,
             _ => {},
         }
     }
     provide { sanguine.gpu.Gpu, sanguine.platform.Desk } {
-        try { run(here, shot, at)? } catch {
+        try { run(here, shot, at, level)? } catch {
             image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => std.sys.Stdio.write_out("the picture cannot be written\n")?
             _ => ?
         }

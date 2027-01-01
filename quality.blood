@@ -1,0 +1,100 @@
+/// How much work a frame may be. High is the picture as it was approved; the others leave out what is missed least,
+/// for small graphics chips and for PCs that have none. All numbers that differ between them are in `of`.
+namespace sanguine.quality
+
+@derive(Copy, Eq)
+pub enum Level { High, Medium, Low, Lowest }
+@derive(Copy)
+pub struct Quality {
+    pub level: Level,
+    /// How much of the window's width and height is really drawn. The rest is filled in by `enlarge`. Words stay sharp.
+    pub scale: f32 = 1.0,
+    /// Samples a pixel: 4, or 1 with edges smoothed afterwards.
+    pub samples: u32 = 4,
+    /// Light is kept in half the memory, a little coarser.
+    pub small_light: bool = false,
+    /// The sheet of shadow maps is this many times smaller each way.
+    pub shadow_part: u32 = 1,
+    /// Looks around for what blocks the light, for shadows that soften with distance (0: always the same softness), and looks at the edge.
+    pub shadow_search: u32 = 8,
+    pub shadow_taps: u32 = 16,
+    /// The same two for the water's mirror, which ripples blur anyway.
+    pub mirror_search: u32 = 8,
+    pub mirror_taps: u32 = 16,
+    /// The mirror is this many times smaller each way.
+    pub mirror_part: u32 = 2,
+    /// Flames sway, so everything they light needs new shadows every frame.
+    pub sway: bool = true,
+    /// How many lights that fly about, such as spells, may throw shadows at once. The others only shine.
+    pub flying_shadows: u32 = 64,
+    /// Shadows and the mirror are drawn from shapes with far fewer triangles.
+    pub coarse: bool = false,
+    /// Shadows of bodies and the mirror are only redrawn every so many frames, each map in its turn.
+    pub turns: u32 = 1,
+    /// Depth is drawn before colour, so no light is worked out for what ends up hidden. It costs every triangle twice, which the processor feels more.
+    pub depth_first: bool = true,
+    /// Dark corners: directions, and steps each way. 0 leaves them out.
+    pub corner_turns: u32 = 4,
+    pub corner_steps: u32 = 5,
+    /// The blocks the dusty air is measured in, and how often in each.
+    pub dust: [u32; 3] = [192, 108, 80],
+    pub dust_halves: u32 = 2,
+    pub glow_steps: u32 = 6,
+    /// How sharp pictures stay on surfaces seen from the side.
+    pub slant: u32 = 16,
+    /// Enlarging smooths edges and sharpens, or only stretches.
+    pub careful: bool = true,
+}
+pub fn of(level: Level) -> Quality {
+    match level {
+        .High => Quality { level },
+        .Medium => Quality { level, scale: 0.8, small_light: true, shadow_part: 2, shadow_search: 5, shadow_taps: 8, mirror_search: 0, mirror_taps: 4, sway: false, flying_shadows: 1, corner_turns: 3, corner_steps: 4, dust: [128, 72, 64], dust_halves: 1, glow_steps: 5, slant: 8 },
+        .Low => Quality { level, scale: 0.65, samples: 1, small_light: true, shadow_part: 2, shadow_search: 0, shadow_taps: 4, mirror_search: 0, mirror_taps: 1, mirror_part: 3, sway: false, flying_shadows: 0, coarse: true, turns: 2, corner_turns: 2, corner_steps: 3, dust: [96, 54, 40], dust_halves: 1, glow_steps: 4, slant: 4 },
+        .Lowest => Quality { level, scale: 0.5, samples: 1, small_light: true, shadow_part: 4, shadow_search: 0, shadow_taps: 1, mirror_search: 0, mirror_taps: 1, mirror_part: 4, sway: false, flying_shadows: 0, coarse: true, turns: 3, depth_first: false, corner_turns: 0, corner_steps: 0, dust: [48, 27, 24], dust_halves: 1, glow_steps: 3, slant: 4, careful: false },
+    }
+}
+pub fn named(name: str) -> Option<Level> {
+    match name {
+        "high" => .Some(.High),
+        "medium" => .Some(.Medium),
+        "low" => .Some(.Low),
+        "lowest" => .Some(.Lowest),
+        _ => .None,
+    }
+}
+pub fn Level.name(l: Level) -> str {
+    match l {
+        .High => "high",
+        .Medium => "medium",
+        .Low => "low",
+        .Lowest => "lowest",
+    }
+}
+/// What to start with on a card nobody has chosen for. `kind` is the answer of Gpu.kind.
+pub fn fitting(kind: i32) -> Level {
+    match kind {
+        sanguine.gpu.BUILT_IN => .Low,
+        sanguine.gpu.NO_CARD => .Lowest,
+        _ => .High,
+    }
+}
+/// The numbers the shaders need, as the text that goes in front of them. `mirror` is for the shaders of the water's mirror.
+/// They are fixed when a shader is built, so what a level leaves out costs nothing.
+pub fn Quality.text(q: Quality, mirror: bool) -> str {
+    let (search, taps) = if mirror { (q.mirror_search, q.mirror_taps) } else { (q.shadow_search, q.shadow_taps) }
+    let depth = if q.samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" }
+    "const SEARCH = ${search}u; const TAPS = ${taps}u; const TURNS = ${q.corner_turns}u; const STEPS = ${q.corner_steps}u; const SLICES = ${q.dust[2]}.0; const HALVES = ${q.dust_halves}u; const GLOWS = ${q.glow_steps}.0; const CAREFUL = ${q.careful}; alias DepthPicture = $depth;\n"
+}
+
+test "every level asks for no more than the one above it" {
+    let all = [of(.High), of(.Medium), of(.Low), of(.Lowest)]
+    for i in 1u64..4 {
+        let (a, b) = (all[i - 1], all[i])
+        assert b.scale <= a.scale && b.samples <= a.samples && b.shadow_part >= a.shadow_part && b.shadow_taps <= a.shadow_taps && b.shadow_search <= a.shadow_search
+        assert b.mirror_part >= a.mirror_part && b.corner_turns <= a.corner_turns && b.dust[0] * b.dust[1] * b.dust[2] < a.dust[0] * a.dust[1] * a.dust[2] && b.slant <= a.slant
+        // dark corners are read from a depth that is there before the colour
+        assert b.depth_first || b.corner_turns == 0
+        // the shadow sheet is cut into 512 pixel cells, which must stay whole
+        assert 512 % b.shadow_part == 0
+    }
+}

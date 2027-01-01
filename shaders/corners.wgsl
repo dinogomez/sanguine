@@ -1,6 +1,6 @@
 // Darker corners and grounded feet, from the depth of the picture alone.
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var depth: texture_depth_multisampled_2d;
+@group(0) @binding(1) var depth: DepthPicture;
 @group(0) @binding(2) var far_out: texture_storage_2d<r32float, write>;
 @compute @workgroup_size(8, 8)
 fn metres(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -22,14 +22,14 @@ fn corners(@builtin(global_invocation_id) id: vec3<u32>) {
     let reach = 0.9; let wide = min(reach / (-c.z * frame.lens.y) * frame.size.y * 0.5, 160.0);
     let k = f32((id.x & 3u) + 4u * (id.y & 3u)); let turn = fract(k * 0.61803399); let jump = fract(k * 0.7548777 + 0.3);
     var sum = 0.0;
-    for (var s = 0u; s < 4u; s++) {
-        let a = (f32(s) + turn) * PI / 4.0; let dir = vec2(cos(a), sin(a));
+    for (var s = 0u; s < TURNS; s++) {
+        let a = (f32(s) + turn) * PI / f32(TURNS); let dir = vec2(cos(a), sin(a));
         let v = normalize(-c); let sd = normalize(vec3(dir.x, -dir.y, 0.0) - v * dot(vec3(dir.x, -dir.y, 0.0), v)); let ax = normalize(cross(sd, v));
         let np = n - ax * dot(n, ax); let nl = length(np) + 1e-5; let g = sign(dot(np, sd)) * acos(clamp(dot(np, v) / nl, -1.0, 1.0));
         var h = vec2(-1.0);
         for (var side = 0u; side < 2u; side++) {
-            for (var t = 0u; t < 5u; t++) {
-                let f = (f32(t) + jump) / 5.0; let o = dir * (1.5 + f * f * wide) * select(-1.0, 1.0, side == 1u);
+            for (var t = 0u; t < STEPS; t++) {
+                let f = (f32(t) + jump) / f32(STEPS); let o = dir * (1.5 + f * f * wide) * select(-1.0, 1.0, side == 1u);
                 let e = place(px + vec2<i32>(round(o))) - c; let len = length(e); let fade = clamp(1.0 - len / reach, 0.0, 1.0);
                 let up = mix(-1.0, dot(e / max(len, 1e-4), v), fade);
                 if side == 0u { h.x = max(h.x, up); } else { h.y = max(h.y, up); }
@@ -38,7 +38,7 @@ fn corners(@builtin(global_invocation_id) id: vec3<u32>) {
         let h0 = g + max(-acos(h.x) - g, -PI / 2.0); let h1 = g + min(acos(h.y) - g, PI / 2.0);
         sum += nl * 0.25 * ((cos(g) + 2.0 * h0 * sin(g) - cos(2.0 * h0 - g)) + (cos(g) + 2.0 * h1 * sin(g) - cos(2.0 * h1 - g)));
     }
-    textureStore(out, vec2<i32>(id.xy), vec4(clamp(pow(sum / 4.0, 1.4), 0.0, 1.0)));
+    textureStore(out, vec2<i32>(id.xy), vec4(clamp(pow(sum / f32(TURNS), 1.4), 0.0, 1.0)));
 }
 @compute @workgroup_size(8, 8)
 fn smooth_out(@builtin(global_invocation_id) id: vec3<u32>) {

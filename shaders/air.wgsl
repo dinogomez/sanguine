@@ -55,12 +55,12 @@ fn air(@builtin(global_invocation_id) id: vec3<u32>) {
     var got = vec3(0.0); var left = 1.0;
     for (var z = 0u; z < size.z; z++) {
         var add = vec3(0.0); var thick = 0.0;
-        for (var half = 0u; half < 2u; half++) {
-            let p = frame.eye.xyz + ray * (frame.air.z + (f32(z) + 0.25 + 0.5 * f32(half)) * step);
+        for (var half = 0u; half < HALVES; half++) {
+            let p = frame.eye.xyz + ray * (frame.air.z + (f32(z) + (f32(half) + 0.5) / f32(HALVES)) * step);
             if any(p < frame.box_min.xyz) || any(p > frame.box_max.xyz) { continue; }
             // slow, wide banks: dust is never spread evenly
             let b = 1.0 + 0.28 * sin(p.x * 0.35 + frame.eye.w * 0.11) * sin(p.y * 0.5 - frame.eye.w * 0.07 + p.z * 0.3);
-            thick += 0.5 * b;
+            thick += b / f32(HALVES);
             for (var i = 0u; i < u32(frame.box_min.w); i++) {
                 let l = lights[i]; if l.cone.z <= 0.0 { continue; }
                 let to = l.at.xyz - p; let d2 = dot(to, to); let d = to / sqrt(d2);
@@ -69,7 +69,7 @@ fn air(@builtin(global_invocation_id) id: vec3<u32>) {
                 if power <= 0.0 { continue; }
                 if l.cone.y >= 0.0 { var sh = u32(l.cone.y); if l.color.w < 0.5 { sh += face(-to); } power *= open(sh, p); }
                 let g = 0.25; let c = dot(d, dir); let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5));
-                add += 0.5 * b * l.color.rgb * power * phase * l.cone.z;
+                add += b / f32(HALVES) * l.color.rgb * power * phase * l.cone.z;
             }
         }
         let keep = exp(-thick * frame.air.y * 0.62 * len);

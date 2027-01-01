@@ -1,0 +1,129 @@
+/// Keeps a game smooth on a card nobody has tried: it watches what the card needs for a frame, and asks for fewer pixels when that is
+/// too much, or for more when there is room. Early on it may also ask for another level, which takes a moment to build.
+namespace sanguine.pace
+
+pub struct Pace {
+    /// Milliseconds the card may take.
+    goal: f32,
+    card: Vec<f32>,
+    frame: Vec<f32>,
+    /// Frames still to let pass: the first ones after a change say nothing.
+    wait: u32,
+    looks: u32,
+    /// What was too much before is not tried again.
+    most: f32,
+    fell: bool,
+}
+@derive(Copy, Eq)
+pub enum Wish { Nothing, Scale { to: f32 }, Level { to: sanguine.quality.Level } }
+const LOOK: u64 = 40
+/// Levels are only changed in the first looks, before the player is in the middle of something.
+const EARLY: u32 = 6
+
+/// `goal` is how long a frame may take in all, such as 16.7 for 60 a second.
+pub fn Pace.new(goal: f32) -> Pace { Pace { goal: goal * 0.85, card: [], frame: [], wait: 20, looks: 0, most: 1.0, fell: false } }
+fn middle(mut v: Vec<f32>) -> f32 {
+    v.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    v[v.len() / 2]
+}
+fn twentieths(v: f32) -> f32 { std.f32.floor(v * 20.0 + 0.001) / 20.0 }
+fn lower(l: sanguine.quality.Level) -> Option<sanguine.quality.Level> {
+    match l {
+        .High => .Some(.Medium),
+        .Medium => .Some(.Low),
+        .Low => .Some(.Lowest),
+        .Lowest => .None,
+    }
+}
+/// Call once for every frame the card reported on: `card` is what it took there, `frame` the time from one picture to the next.
+pub fn Pace.look(mut p: Pace, card: f32, frame: f32, q: sanguine.quality.Quality) -> Wish {
+    if p.wait > 0 {
+        p.wait -= 1
+        return .Nothing
+    }
+    p.card.push(card)
+    p.frame.push(frame)
+    if p.card.len() < LOOK { return .Nothing }
+    let (c, f) = (middle(mut p.card), middle(mut p.frame))
+    p.card.clear()
+    p.frame.clear()
+    p.looks += 1
+    let full = sanguine.quality.of(q.level).scale
+    let least = if q.level == .Lowest { 0.35f32 } else { 0.5f32 }
+    // a card with little to do slows itself down, so a long time only counts when pictures really come late
+    if c > p.goal && f > p.goal / 0.85 * 1.04 {
+        p.fell = true
+        let to = std.num.max<f32>(twentieths(std.num.min<f32>(q.scale * (p.goal * 0.9 / c).sqrt(), q.scale - 0.05)), least)
+        // far too slow: a lower level keeps a sharper picture than very few pixels do
+        if p.looks <= EARLY && (to <= least || c > p.goal * 2.0) {
+            if lower(q.level) is .Some(l) {
+                p.again()
+                return .Level { to: l }
+            }
+        }
+        if q.scale <= least + 0.001 { return .Nothing }
+        p.most = q.scale - 0.05
+        p.wait = 10
+        return .Scale { to }
+    }
+    if c < p.goal * 0.6 && q.scale < std.num.min<f32>(full, p.most) - 0.001 {
+        p.wait = 10
+        return .Scale { to: std.num.min<f32>(std.num.min<f32>(full, p.most), q.scale + 0.05) }
+    }
+    // a strong card that is built into the processor can do better than what those start with
+    if c < p.goal * 0.35 && !p.fell && p.looks <= EARLY && q.level == .Low {
+        p.again()
+        return .Level { to: .Medium }
+    }
+    .Nothing
+}
+fn Pace.again(mut p: Pace) {
+    p.wait = 20
+    p.most = 1.0
+}
+
+/// Plays `frames` frames on a card that needs `all` milliseconds for the whole window at High, and a part of that for the other levels.
+fn played(all: f32, start: sanguine.quality.Level, frames: u32) -> (sanguine.quality.Quality, u32) {
+    let (p, q, changes) = (Pace.new(16.7), sanguine.quality.of(start), 0u32)
+    for _ in 0u32..frames {
+        let part: f32 = match q.level {
+            .High => 1.0,
+            .Medium => 0.6,
+            .Low => 0.3,
+            .Lowest => 0.2,
+        }
+        let c = all * part * (0.2 + 0.8 * q.scale * q.scale)
+        match p.look(c, std.num.max<f32>(c, 16.7), q) {
+            .Nothing => {},
+            .Scale { to } => {
+                q.scale = to
+                changes += 1
+            },
+            .Level { to } => {
+                q = sanguine.quality.of(to)
+                changes += 1
+            },
+        }
+    }
+    (q, changes)
+}
+test "a fast card keeps what it has, and nothing ever changes" {
+    let (q, n) = played(5.0, .High, 2000)
+    assert q.level == .High && q.scale == 1.0 && n == 0
+}
+test "a slow card gets fewer pixels or a lower level, then it stays there" {
+    for all in [18.0f32, 25.0, 40.0, 80.0, 150.0, 400.0] {
+        let (q, _) = played(all, .High, 1500)
+        let (again, _) = played(all, .High, 4000)
+        assert q.level == again.level && (q.scale - again.scale).abs() < 0.001
+        assert q.scale >= 0.35
+    }
+    let (q, _) = played(18.0, .High, 1500)
+    assert q.level == .High && q.scale < 1.0 && q.scale > 0.7
+    let (slow, _) = played(150.0, .High, 1500)
+    assert !(slow.level == .High)
+}
+test "a strong built-in card moves up once" {
+    let (q, n) = played(8.0, .Low, 2000)
+    assert q.level == .Medium && n == 1
+}

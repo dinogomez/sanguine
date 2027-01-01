@@ -15,7 +15,7 @@ static uint32_t Hn = 1, freed[MAX], nfreed;
 static WGPUInstance inst; static WGPUAdapter adapter; static WGPUDevice dev; static WGPUQueue queue;
 static WGPUSurface surface; static WGPUSurfaceTexture frame_tex; static uint32_t frame_view, surf_fmt, surf_w, surf_h;
 static WGPUCommandEncoder enc; static WGPURenderPassEncoder rp; static WGPUComputePassEncoder cp;
-static char info[512]; static int errors; static int has_time;
+static char info[512]; static int errors; static int has_time, prefer, kind, small_light;
 SDL_Window *plat_window(void);
 
 static uint32_t put(Kind k, void *p) {
@@ -34,6 +34,12 @@ static void on_error(WGPUDevice const *d, WGPUErrorType t, WGPUStringView m, voi
 static void on_adapter(WGPURequestAdapterStatus s, WGPUAdapter a, WGPUStringView m, void *u, void *b) { if (s == WGPURequestAdapterStatus_Success) *(WGPUAdapter *)u = a; else fprintf(stderr, "gpu: no adapter: %.*s\n", (int)m.length, m.data); }
 static void on_device(WGPURequestDeviceStatus s, WGPUDevice a, WGPUStringView m, void *u, void *b) { if (s == WGPURequestDeviceStatus_Success) *(WGPUDevice *)u = a; else fprintf(stderr, "gpu: no device: %.*s\n", (int)m.length, m.data); }
 
+/* before gpu_init. 0: the fastest card, 1: the one that saves power, 2: none, the processor draws */
+void gpu_prefer(int32_t what) { prefer = what; }
+/* 1 a card of its own, 2 built into the processor, 3 none: the processor draws, 4 unknown */
+int32_t gpu_kind(void) { return kind; }
+/* whether the card can draw into the small format for light (11, 11 and 10 bits) */
+int32_t gpu_small_light(void) { return small_light; }
 /* api: 0 picks the system's own, 1 Vulkan, 2 Direct3D 12 */
 int32_t gpu_init(int32_t api) {
 #ifdef _WIN32
@@ -75,17 +81,18 @@ int32_t gpu_init(int32_t api) {
         WGPUSurfaceDescriptor sd = {.nextInChain = from};
         surface = wgpuInstanceCreateSurface(inst, &sd);
     }
-    WGPURequestAdapterOptions o = {.powerPreference = WGPUPowerPreference_HighPerformance, .compatibleSurface = surface, .featureLevel = WGPUFeatureLevel_Core};
+    WGPURequestAdapterOptions o = {.powerPreference = prefer == 1 ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance, .forceFallbackAdapter = prefer == 2, .compatibleSurface = surface, .featureLevel = WGPUFeatureLevel_Core};
     wgpuInstanceRequestAdapter(inst, &o, (WGPURequestAdapterCallbackInfo){.mode = WGPUCallbackMode_AllowProcessEvents, .callback = on_adapter, .userdata1 = &adapter});
     for (int i = 0; i < 1000 && !adapter; i++) wgpuInstanceProcessEvents(inst);
     if (!adapter) return 0;
     WGPUAdapterInfo ai = {0};
     wgpuAdapterGetInfo(adapter, &ai);
     snprintf(info, sizeof info, "%.*s, %s", (int)ai.device.length, ai.device.data, ai.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : ai.backendType == WGPUBackendType_Vulkan ? "Vulkan" : "other");
+    kind = ai.adapterType; small_light = 0;
     WGPUFeatureName need[8]; size_t n = 0;
     WGPUFeatureName want[] = {(WGPUFeatureName)WGPUNativeFeature_TextureBindingArray, (WGPUFeatureName)WGPUNativeFeature_SampledTextureAndStorageBufferArrayNonUniformIndexing, WGPUFeatureName_TimestampQuery, WGPUFeatureName_Float32Filterable, WGPUFeatureName_RG11B10UfloatRenderable};
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
-        if (wgpuAdapterHasFeature(adapter, want[i])) { need[n++] = want[i]; if (want[i] == WGPUFeatureName_TimestampQuery) has_time = 1; }
+        if (wgpuAdapterHasFeature(adapter, want[i])) { need[n++] = want[i]; if (want[i] == WGPUFeatureName_TimestampQuery) has_time = 1; if (want[i] == WGPUFeatureName_RG11B10UfloatRenderable) small_light = 1; }
         else if (i < 2) { fprintf(stderr, "gpu: %s cannot index many textures in one draw\n", info); return 0; }
     }
     WGPUNativeLimits nl = {.chain = {.sType = (WGPUSType)WGPUSType_NativeLimits}};
@@ -139,6 +146,11 @@ void gpu_free(uint32_t h) {
     case TEXTURE: wgpuTextureRelease(H[h].p); break;
     case VIEW: wgpuTextureViewRelease(H[h].p); break;
     case GROUP: wgpuBindGroupRelease(H[h].p); break;
+    case SHADER: wgpuShaderModuleRelease(H[h].p); break;
+    case RENDER: wgpuRenderPipelineRelease(H[h].p); break;
+    case COMPUTE: wgpuComputePipelineRelease(H[h].p); break;
+    case SAMPLER: wgpuSamplerRelease(H[h].p); break;
+    case LAYOUT: wgpuBindGroupLayoutRelease(H[h].p); break;
     default: return;
     }
     H[h].kind = NONE; freed[nfreed++] = h;
@@ -231,13 +243,13 @@ uint32_t gpu_render_pipe(uint32_t shader, const char *vs, const char *fs, const 
 /* ---- timing: two stamps a pass, read back a few frames later ---- */
 #define PASSES 64
 #define RING 4
-static WGPUQuerySet qs; static WGPUBuffer qbuf, qread[RING]; static int qstate[RING], qused[RING], qslot = -1, qn; static double qns[PASSES]; static int qcount;
+static WGPUQuerySet qs; static WGPUBuffer qbuf, qread[RING]; static int qstate[RING], qused[RING], qslot = -1, qn; static double qns[PASSES]; static int qcount; static uint32_t drawing, qframe[RING], timed;
 static void on_times(WGPUMapAsyncStatus s, WGPUStringView m, void *u, void *b) {
     int r = (int)(intptr_t)u;
     if (s == WGPUMapAsyncStatus_Success) {
         const uint64_t *t = wgpuBufferGetConstMappedRange(qread[r], 0, PASSES * 16);
         for (int i = 0; i < qused[r]; i++) qns[i] = t[i * 2 + 1] >= t[i * 2] ? (double)(t[i * 2 + 1] - t[i * 2]) : 0;
-        qcount = qused[r]; wgpuBufferUnmap(qread[r]);
+        qcount = qused[r]; timed = qframe[r]; wgpuBufferUnmap(qread[r]);
     }
     qstate[r] = 0;
 }
@@ -248,6 +260,8 @@ static WGPUPassTimestampWrites *stamp(WGPUPassTimestampWrites *w) {
 /* milliseconds the card spent on pass i of a recent frame */
 float gpu_pass_ms(uint32_t i) { return i < (uint32_t)qcount ? (float)(qns[i] / 1e6) : 0; }
 uint32_t gpu_pass_count(void) { return qcount; }
+/* which frame those times are from, counted from 1 by gpu_begin */
+uint32_t gpu_pass_frame(void) { return timed; }
 
 /* ---- the window's picture ---- */
 /* vsync 0 shows frames as fast as they come. Returns the format, 0 without a window. */
@@ -276,13 +290,13 @@ void gpu_begin(void) {
         WGPUBufferDescriptor b = {.size = PASSES * 16, .usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc}; qbuf = wgpuDeviceCreateBuffer(dev, &b);
         b.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst; for (int i = 0; i < RING; i++) qread[i] = wgpuDeviceCreateBuffer(dev, &b);
     }
-    qn = 0; qslot = -1;
+    qn = 0; qslot = -1; drawing++;
     if (qs) for (int i = 0; i < RING; i++) if (!qstate[i]) { qslot = i; break; }
 }
 void gpu_end(void) {
     if (qslot >= 0 && qn) { wgpuCommandEncoderResolveQuerySet(enc, qs, 0, qn * 2, qbuf, 0); wgpuCommandEncoderCopyBufferToBuffer(enc, qbuf, 0, qread[qslot], 0, PASSES * 16); }
     WGPUCommandBuffer c = wgpuCommandEncoderFinish(enc, NULL); wgpuQueueSubmit(queue, 1, &c); wgpuCommandBufferRelease(c); wgpuCommandEncoderRelease(enc);
-    if (qslot >= 0 && qn) { qstate[qslot] = 1; qused[qslot] = qn; wgpuBufferMapAsync(qread[qslot], WGPUMapMode_Read, 0, PASSES * 16, (WGPUBufferMapCallbackInfo){.mode = WGPUCallbackMode_AllowProcessEvents, .callback = on_times, .userdata1 = (void *)(intptr_t)qslot}); }
+    if (qslot >= 0 && qn) { qstate[qslot] = 1; qused[qslot] = qn; qframe[qslot] = drawing; wgpuBufferMapAsync(qread[qslot], WGPUMapMode_Read, 0, PASSES * 16, (WGPUBufferMapCallbackInfo){.mode = WGPUCallbackMode_AllowProcessEvents, .callback = on_times, .userdata1 = (void *)(intptr_t)qslot}); }
     if (frame_view) { wgpuSurfacePresent(surface); gpu_free(frame_view); wgpuTextureRelease(frame_tex.texture); frame_view = 0; }
     wgpuDevicePoll(dev, 0, NULL); wgpuInstanceProcessEvents(inst);
 }

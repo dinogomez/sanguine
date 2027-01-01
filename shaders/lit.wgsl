@@ -31,12 +31,15 @@ fn shade(s: u32, p: vec3<f32>, n: vec3<f32>, slant: f32, px: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(atlas)); let px1 = 1.0 / (size * w.rect.zw);
     let lo = w.rect.xy + 1.5 / size; let hi = w.rect.xy + w.rect.zw - 1.5 / size;
     let z = q.z - 0.00002;
+    if TAPS == 1u { return textureSampleCompareLevel(atlas, shadow_smp, clamp(w.rect.xy + uv * w.rect.zw, lo, hi), z); }
     let turn = noise(px) * 6.2831853; let ca = cos(turn); let sa = sin(turn);
+    var soft = 1.3 * px1.x;
+    if SEARCH > 0u {
     // look around for what blocks
     var block = 0.0; var found = 0.0;
     let reach = clamp(w.k.y * mix(4.0, 1.0 / c.w, w.k.z), 2.0 * px1.x, 14.0 * px1.x);
-    for (var i = 0u; i < 8u; i++) {
-        let r = sqrt((f32(i) + 0.5) / 8.0); let a = f32(i) * 2.3999632 ; let o = vec2(cos(a), sin(a)) * r;
+    for (var i = 0u; i < SEARCH; i++) {
+        let r = sqrt((f32(i) + 0.5) / f32(SEARCH)); let a = f32(i) * 2.3999632 ; let o = vec2(cos(a), sin(a)) * r;
         let t = clamp(w.rect.xy + (uv + vec2(o.x * ca - o.y * sa, o.x * sa + o.y * ca) * reach) * w.rect.zw, lo, hi);
         let d = textureLoad(atlas, vec2<i32>(t * size), 0);
         if d < z { block += d; found += 1.0; }
@@ -46,14 +49,15 @@ fn shade(s: u32, p: vec3<f32>, n: vec3<f32>, slant: f32, px: vec2<f32>) -> f32 {
     // both depths back to metres from the light
     var gap = (z - zb) * w.k.w;
     if w.k.z > 0.5 { let a = w.k.w / (1.0 - zb); let b = w.k.w / (1.0 - z); gap = (b - a) / (a * b); }
-    let soft = clamp(w.k.y * gap, 1.3 * px1.x, 12.0 * px1.x);
+    soft = clamp(w.k.y * gap, 1.3 * px1.x, 12.0 * px1.x);
+    }
     var sum = 0.0;
-    for (var i = 0u; i < 16u; i++) {
-        let r = sqrt((f32(i) + 0.5) / 16.0); let a = f32(i) * 2.3999632; let o = vec2(cos(a), sin(a)) * r;
+    for (var i = 0u; i < TAPS; i++) {
+        let r = sqrt((f32(i) + 0.5) / f32(TAPS)); let a = f32(i) * 2.3999632; let o = vec2(cos(a), sin(a)) * r;
         let t = clamp(w.rect.xy + (uv + vec2(o.x * ca - o.y * sa, o.x * sa + o.y * ca) * soft) * w.rect.zw, lo, hi);
         sum += textureSampleCompareLevel(atlas, shadow_smp, t, z);
     }
-    return sum / 16.0;
+    return sum / f32(TAPS);
 }
 fn face(d: vec3<f32>) -> u32 {
     let a = abs(d);
@@ -107,12 +111,14 @@ fn surface(i: V, front: bool) -> vec4<f32> {
     let base = mix(t.rgb * m.base.rgb * i.color, body.rgb, body.w);
     let n = normalize(i.n) * select(-1.0, 1.0, front);
     let far = i.far; let px = i.at.xy;
-    let ao = select(textureSampleLevel(corners, smp, px * frame.size.zw, 0.0).r, 1.0, frame.box_max.w > 0.0);
+    var ao = 1.0; if TURNS > 0u { ao = select(textureSampleLevel(corners, smp, px * frame.size.zw, 0.0).r, 1.0, frame.box_max.w > 0.0); }
     // light from everywhere gives way in corners. A little of that shows in direct light too
     var c = base * (frame.ambient.rgb * ao + lit(i.p, n, px, far) * mix(0.55, 1.0, ao)) * frame.ambient.w + m.glow.rgb * t.rgb;
     return vec4(hazed(c, i.p, px, far), t.a * m.base.a);
 }
 @fragment fn lit_fs(i: V, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> { return vec4(surface(i, front).rgb, 1.0); }
+// with no depth drawn before: holes are cut plainly
+@fragment fn cut_fs(i: V, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> { let c = surface(i, front); if c.a < mats[i.id & 1023u].cut { discard; } return vec4(c.rgb, 1.0); }
 // the room as the water shows it: nothing from under the surface, holes cut plainly
 @fragment fn mirror_fs(i: V, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> { let c = surface(i, front); if i.p.y < frame.lens.w || c.a < mats[i.id & 1023u].cut { discard; } return vec4(c.rgb, 1.0); }
 @fragment fn thin_fs(i: V, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> { return surface(i, front); }
