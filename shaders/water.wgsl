@@ -40,6 +40,7 @@ fn wave(p: vec2<f32>) -> vec3<f32> {
         let r = pool.rings[i];
         if r.w <= 0.0 { continue; }
         let d = p - r.xy; let l = length(d) + 0.001; let g = f32(i) * 2.39;
+        if i < 8u && l - r.z * 1.35 > 1.6 { continue; } // too far for any of it, whatever the noise says
         let turn = d / l; let rough = wave(turn * 1.6 + vec2(g, t * 0.35)).x; let o = l - r.z * (0.72 + 0.5 * rough + 0.12 * sin(g * 3.0));
         if i < 8u { // someone standing in it
             if o > 1.6 { continue; }
@@ -68,8 +69,8 @@ fn wave(p: vec2<f32>) -> vec3<f32> {
     let bend = vec2(s.x * 0.10, s.y * 0.62) * clamp(34.0 / far, 0.25, 1.4);
     let at = clamp(vec2(uv.x, 1.0 - uv.y) + bend, vec2(0.002), vec2(0.998));
     var ref_ = vec3(0.0);
-    let step = vec2(0.0, 0.0105);
-    for (var i = -3; i <= 3; i++) { ref_ += min(textureSampleLevel(mirror, smp, clamp(at + step * f32(i), vec2(0.002), vec2(0.998)), 0.0).rgb, vec3(6.0)) * (4.0 - abs(f32(i))) / 16.0; }
+    let step = vec2(0.0, 0.0105 * select(1.0, 2.24, LOOKS == 1));
+    for (var i = -LOOKS; i <= LOOKS; i++) { ref_ += min(textureSampleLevel(mirror, smp, clamp(at + step * f32(i), vec2(0.002), vec2(0.998)), 0.0).rgb, vec3(6.0)) * (f32(LOOKS + 1) - abs(f32(i))) / f32((LOOKS + 1) * (LOOKS + 1)); }
     // flames are white hot to the eye, their mirror is dimmer and shows its colour
     ref_ = mix(ref_, ref_ * vec3(1.15, 0.66, 0.42), smoothstep(0.5, 2.2, ref_.r));
     let n = normalize(vec3(-s.x * 2.0, 1.0, -s.y * 2.0));

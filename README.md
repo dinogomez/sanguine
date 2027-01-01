@@ -56,6 +56,8 @@ A running game must be able to find `shaders/` and `assets/`: their folder is th
 | Flames sway and their shadows with them | yes | no | no | no |
 | Flying lights that throw shadows | all | 1 | none | none |
 | Shadows of bodies and the mirror | every frame | every frame | every 2nd, coarse shapes | every 3rd, coarse shapes |
+| Blur of the glow and the water's mirror | fine | fine | few looks | few looks |
+| Sharpness of pictures seen from the side | 16 | 8 | 4 | 1 |
 | Dark corners | 4 x 5 steps | 3 x 4 | 2 x 3 | none |
 | Blocks of dusty air | 1.7 million, twice each | 590,000 | 207,000 | 31,000 |
 
@@ -70,12 +72,14 @@ Why these things, in short: a built-in chip has far less reach into memory than 
 
 ## Speed
 
-Without a graphics chip, on 4 cores of a 2.3 GHz Xeon with Mesa's software Vulkan (llvmpipe), 1280x720, the game's test fight, 2027-01-01. One run each; the same run moved by up to 15%:
+Without a graphics chip, on 4 cores of a 2.3 GHz Xeon with Mesa's software Vulkan (llvmpipe), 1280x720, the game's test fight, 2027-01-01. One run for High, two for the others; the same run moved by up to 15%:
 
 | | High (as before) | Medium | Low | Lowest |
 |---|---|---|---|---|
-| Landing | 428 ms | 272 ms | 117 ms | 57 to 66 ms |
-| Flooded room | 527 ms | 299 ms | 130 ms | 61 to 68 ms |
+| Landing | 428 ms | 252 ms | 101 ms | 52 to 56 ms |
+| Flooded room | 527 ms | 285 to 303 ms | 110 to 118 ms | 57 to 60 ms |
+
+Drawing 35% of the window each way, the least the pace goes to, Lowest takes 42 to 44 ms (about 23 a second) in both rooms.
 
 Nothing has been measured on a built-in chip yet.
 

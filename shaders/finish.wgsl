@@ -14,13 +14,16 @@ struct F { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
     return vec4(c / w, 1.0);
 }
 @fragment fn down_fs(i: F) -> @location(0) vec4<f32> {
-    let t = 1.0 / vec2<f32>(textureDimensions(src)); var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.125;
+    let t = 1.0 / vec2<f32>(textureDimensions(src));
+    if !FINE_GLOW { var few = vec3(0.0); for (var k = 0u; k < 4u; k++) { few += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0) * t, 0.0).rgb * 0.25; } return vec4(few, 1.0); }
+    var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.125;
     for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let o = vec2(f32(x), f32(y)); if x != 0 || y != 0 { c += textureSampleLevel(src, smp, i.uv + o * t * 2.0, 0.0).rgb * select(0.0625, 0.03125, x != 0 && y != 0); } } }
     for (var k = 0u; k < 4u; k++) { c += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0) * t, 0.0).rgb * 0.125; }
     return vec4(c, 1.0);
 }
 @fragment fn up_fs(i: F) -> @location(0) vec4<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(src)); var c = vec3(0.0);
+    if !FINE_GLOW { for (var k = 0u; k < 4u; k++) { c += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) - 0.5) * t, 0.0).rgb * 0.25; } return vec4(c, 1.0); }
     for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { c += textureSampleLevel(src, smp, i.uv + vec2(f32(x), f32(y)) * t, 0.0).rgb * f32((2 - abs(x)) * (2 - abs(y))) / 16.0; } }
     return vec4(c, 1.0);
 }
