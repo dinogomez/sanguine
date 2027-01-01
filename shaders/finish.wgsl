@@ -14,19 +14,22 @@ struct F { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
     return vec4(c / w, 1.0);
 }
 @fragment fn down_fs(i: F) -> @location(0) vec4<f32> {
-    let t = 1.0 / vec2<f32>(textureDimensions(src)); var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.125;
+    let t = 1.0 / vec2<f32>(textureDimensions(src));
+    if !FINE_GLOW { var few = vec3(0.0); for (var k = 0u; k < 4u; k++) { few += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0) * t, 0.0).rgb * 0.25; } return vec4(few, 1.0); }
+    var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.125;
     for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let o = vec2(f32(x), f32(y)); if x != 0 || y != 0 { c += textureSampleLevel(src, smp, i.uv + o * t * 2.0, 0.0).rgb * select(0.0625, 0.03125, x != 0 && y != 0); } } }
     for (var k = 0u; k < 4u; k++) { c += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0) * t, 0.0).rgb * 0.125; }
     return vec4(c, 1.0);
 }
 @fragment fn up_fs(i: F) -> @location(0) vec4<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(src)); var c = vec3(0.0);
+    if !FINE_GLOW { for (var k = 0u; k < 4u; k++) { c += textureSampleLevel(src, smp, i.uv + (vec2(f32(k & 1u), f32(k >> 1u)) - 0.5) * t, 0.0).rgb * 0.25; } return vec4(c, 1.0); }
     for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { c += textureSampleLevel(src, smp, i.uv + vec2(f32(x), f32(y)) * t, 0.0).rgb * f32((2 - abs(x)) * (2 - abs(y))) / 16.0; } }
     return vec4(c, 1.0);
 }
 fn hash(p: vec3<f32>) -> f32 { var q = fract(p * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.x + q.y) * q.z); }
 @fragment fn finish_fs(i: F) -> @location(0) vec4<f32> {
-    var c = mix(textureSampleLevel(src, smp, i.uv, 0.0).rgb, textureSampleLevel(glow, smp, i.uv, 0.0).rgb / 6.0, frame.shade.w);
+    var c = mix(textureSampleLevel(src, smp, i.uv, 0.0).rgb, textureSampleLevel(glow, smp, i.uv, 0.0).rgb / GLOWS, frame.shade.w);
     c = textureSampleLevel(film, smp, c / (c + 1.0) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb; // Tony McMapface
     c = pow(clamp(c, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
     let grey = dot(c, vec3(0.3, 0.59, 0.11));
@@ -39,4 +42,24 @@ fn hash(p: vec3<f32>) -> f32 { var q = fract(p * vec3(0.1031, 0.1030, 0.0973)); 
     c = pow(clamp(c, vec3(0.0), vec3(1.0)), vec3(2.2));
     c = select(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3(0.0031308));
     return vec4(c + (hash(vec3(i.at.xy, beat + 9.0)) - 0.5) / 255.0, 1.0); // no bands in the dark
+}
+// The picture was drawn smaller than the window, or without smoothing its edges: fill in the rest. Along an edge it blends, elsewhere it sharpens.
+@fragment fn enlarge_fs(i: F) -> @location(0) vec4<f32> {
+    let m = textureSampleLevel(src, smp, i.uv, 0.0).rgb;
+    if !CAREFUL { return vec4(m, 1.0); }
+    let t = 1.0 / vec2<f32>(textureDimensions(src));
+    let a = textureSampleLevel(src, smp, i.uv + vec2(-0.5, -0.5) * t, 0.0).rgb; let b = textureSampleLevel(src, smp, i.uv + vec2(0.5, -0.5) * t, 0.0).rgb;
+    let c = textureSampleLevel(src, smp, i.uv + vec2(-0.5, 0.5) * t, 0.0).rgb; let d = textureSampleLevel(src, smp, i.uv + vec2(0.5, 0.5) * t, 0.0).rgb;
+    let la = luma(a); let lb = luma(b); let lc = luma(c); let ld = luma(d); let lm = luma(m);
+    let low = min(min(min(la, lb), min(lc, ld)), lm); let high = max(max(max(la, lb), max(lc, ld)), lm);
+    if high - low < max(0.04, high * 0.14) {
+        let soft = (a + b + c + d) * 0.25;
+        return vec4(clamp(m + (m - soft) * 0.9, min(min(min(a, b), min(c, d)), m), max(max(max(a, b), max(c, d)), m)), 1.0);
+    }
+    // which way the edge runs, and a look along it
+    var dir = vec2(-((la + lb) - (lc + ld)), (la + lc) - (lb + ld));
+    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + max((la + lb + lc + ld) * 0.03, 0.008)), vec2(-4.0), vec2(4.0)) * t;
+    let near = 0.5 * (textureSampleLevel(src, smp, i.uv - dir / 6.0, 0.0).rgb + textureSampleLevel(src, smp, i.uv + dir / 6.0, 0.0).rgb);
+    let wide = near * 0.5 + 0.25 * (textureSampleLevel(src, smp, i.uv - dir * 0.5, 0.0).rgb + textureSampleLevel(src, smp, i.uv + dir * 0.5, 0.0).rgb);
+    let l = luma(wide); return vec4(select(wide, near, l < low || l > high), 1.0);
 }

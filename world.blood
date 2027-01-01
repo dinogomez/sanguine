@@ -10,7 +10,8 @@ pub const THIN: u32 = 2
 pub const WATER: u32 = 3
 
 /// A run of triangles that is drawn or left out together. `body` is 0 for scenery.
-pub struct Chunk { first: u32, count: u32, kind: u32, casts: bool, body: u32, center: math.Vec3, radius: f32 }
+/// `coarse` is the same shape in far fewer triangles, for shadows and mirrors on small machines.
+pub struct Chunk { first: u32, count: u32, coarse: u32, coarse_count: u32, kind: u32, casts: bool, body: u32, center: math.Vec3, radius: f32 }
 /// A bone as a body needs it: which node moves it, and how to get from the model's rest shape to that node.
 struct Slot { node: u64, bind: math.Mat4 }
 struct Track { node: u64, path: u32, times: Vec<f32>, values: Vec<f32> }
@@ -41,6 +42,8 @@ pub struct World {
     pub moving: Vec<u32>,
     pub index: Vec<u32>,
     moving_index: Vec<u32>,
+    coarse_still: Vec<u32>,
+    coarse_moving: Vec<u32>,
     pub chunks: Vec<Chunk>,
     pub materials: Vec<u32>,
     material_count: u32,
@@ -49,7 +52,7 @@ pub struct World {
     pub joints: Vec<f32>,
     slot_count: u64,
 }
-pub fn World.new() -> World { World { still: [], moving: [], index: [], moving_index: [], chunks: [], materials: [], material_count: 0, pictures: [], bodies: [], joints: [], slot_count: 0 } }
+pub fn World.new() -> World { World { still: [], moving: [], index: [], moving_index: [], coarse_still: [], coarse_moving: [], chunks: [], materials: [], material_count: 0, pictures: [], bodies: [], joints: [], slot_count: 0 } }
 
 fn half(x: f32) -> u32 { (std.num.clamp<f32>(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32() }
 fn snorm(x: f32) -> u32 { (std.num.clamp<f32>(x, -1.0, 1.0) * 32767.0).round().to_i32().to_u32() & 65535 }
@@ -106,6 +109,33 @@ fn rest_places(m: sanguine.glb.Model) -> Vec<math.Mat4> {
     out
 }
 const BLOCK: f32 = 12.0
+/// How coarse scenery gets, in metres, and into how many steps the longest side of a body's part is cut.
+const COARSE: f32 = 0.3
+const COARSE_STEPS: f32 = 26.0
+fn cube(v: f32, cell: f32) -> u64 { (std.f32.floor(v / cell) + 1048576.0).to_u64() & 2097151 }
+/// Triangles between the same points, where all points in one cube of `cell` become one of them. What falls flat is dropped.
+/// It needs no new points, so a bent body's coarse shape bends with it.
+fn coarse(index: [u32], cell: f32, at: u32 -> math.Vec3) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let first: Map<u64, u32> = Map.new<u64, u32>()
+    let seen: Map<u32, u32> = Map.new<u32, u32>()
+    for t in 0u64..index.len() / 3 {
+        let p: [u32; 3] = [0, 0, 0]
+        for k in 0u64..3 {
+            let i = index[t * 3 + k]
+            p[k] = if seen.get_cloned(i) is .Some(x) { x } else {
+                let q = at(i)
+                let key = cube(q.x, cell) << 42u32 | cube(q.y, cell) << 21u32 | cube(q.z, cell)
+                let x = first.get_cloned(key) ?? i
+                if x == i { let _ = first.insert(key, i) }
+                let _ = seen.insert(i, x)
+                x
+            }
+        }
+        if p[0] != p[1] && p[1] != p[2] && p[0] != p[2] { for x in p { out.push(x) } }
+    }
+    out
+}
 fn point_at(still: Vec<u32>, i: u32) -> math.Vec3 {
     let k = i.to_u64() * 8
     math.Vec3.new(std.f32.from_bits(still[k]), std.f32.from_bits(still[k + 1]), std.f32.from_bits(still[k + 2]))
@@ -143,8 +173,10 @@ pub fn World.add_still(mut w: World, m: sanguine.glb.Model, at: math.Mat4, quiet
         for block in blocks {
             let box = math.Aabb.EMPTY
             for i in block { box = box.expand(point_at(w.still, i)) }
-            w.chunks.push(Chunk { first: w.index.len().to_u32(), count: block.len().to_u32(), kind, casts: casts && kind < THIN, body: NOBODY, center: box.center(), radius: box.extents().length() })
+            let less = coarse(block, COARSE, { i => point_at(w.still, i) })
+            w.chunks.push(Chunk { first: w.index.len().to_u32(), count: block.len().to_u32(), coarse: w.coarse_still.len().to_u32(), coarse_count: less.len().to_u32(), kind, casts: casts && kind < THIN, body: NOBODY, center: box.center(), radius: box.extents().length() })
             w.index.append_copy(block)
+            w.coarse_still.append_copy(less)
         }
     }
 }
@@ -173,6 +205,7 @@ pub fn World.wear(mut w: World, m: sanguine.glb.Model, on: str) {
     // solid parts first and touching, so they stay one draw
     for pass in [SOLID, HOLED, THIN] {
         let begin = w.moving_index.len()
+        let begin_coarse = w.coarse_moving.len()
         for x in m.meshes {
             let kind = if x.material is .Some(i) { kind_of(m.materials[i].kind) } else { SOLID }
             if kind != pass { continue }
@@ -197,13 +230,20 @@ pub fn World.wear(mut w: World, m: sanguine.glb.Model, on: str) {
                 w.moving.push(half(q.weights[2]) | half(q.weights[3]) << 16u32)
             }
             for i in x.index { w.moving_index.push(base + i) }
+            let box = math.Aabb.EMPTY
+            for q in x.points { box = box.expand(q.p) }
+            let e = box.extents()
+            let less = coarse(x.index, std.num.max<f32>(std.num.max<f32>(e.x, e.y), std.num.max<f32>(e.z, 0.0001)) * 2.0 / COARSE_STEPS, { i => x.points[i.to_u64()].p })
+            for i in less { w.coarse_moving.push(base + i) }
         }
         let count = (w.moving_index.len() - begin).to_u32()
+        let coarse_count = (w.coarse_moving.len() - begin_coarse).to_u32()
         if count == 0 { continue }
         let last = w.chunks.len()
         if last > 0 && w.chunks[last - 1].body == id_body && w.chunks[last - 1].kind == pass && w.chunks[last - 1].first + w.chunks[last - 1].count == begin.to_u32() {
             w.chunks[last - 1].count += count
-        } else { w.chunks.push(Chunk { first: begin.to_u32(), count, kind: pass, casts: pass != THIN, body: id_body, center: math.Vec3.ZERO, radius: w.bodies[b].radius }) }
+            w.chunks[last - 1].coarse_count += coarse_count
+        } else { w.chunks.push(Chunk { first: begin.to_u32(), count, coarse: begin_coarse.to_u32(), coarse_count, kind: pass, casts: pass != THIN, body: id_body, center: math.Vec3.ZERO, radius: w.bodies[b].radius }) }
     }
     w.slot_count = w.bodies[b].first_slot + w.bodies[b].slots.len()
 }
@@ -222,7 +262,13 @@ pub fn World.settle(mut w: World) {
     let begin = w.index.len().to_u32()
     for i in w.moving_index { w.index.push(points + i) }
     for i in 0u64..w.chunks.len() { if w.chunks[i].body != NOBODY { w.chunks[i].first += begin } }
+    let (still_at, moving_at) = (w.index.len().to_u32(), (w.index.len() + w.coarse_still.len()).to_u32())
+    w.index.append_copy(w.coarse_still)
+    for i in w.coarse_moving { w.index.push(points + i) }
+    for i in 0u64..w.chunks.len() { w.chunks[i].coarse += if w.chunks[i].body == NOBODY { still_at } else { moving_at } }
     w.moving_index.clear()
+    w.coarse_still.clear()
+    w.coarse_moving.clear()
     w.joints = std.Vec.filled(w.slot_count * 16, 0.0f32)
     // everyone stands in their first pose, so a picture of second 0 is whole
     w.step(0.0)
@@ -364,6 +410,18 @@ test "a camera sees what is ahead and not what is behind or beside" {
     assert s.sees(math.Vec3.new(50.0, 0.0, 0.0), 60.0)
     assert !s.may_meet([math.Vec3.new(50.0, 0.0, 0.0), math.Vec3.new(60.0, 3.0, 0.0)])
     assert s.may_meet([math.Vec3.new(50.0, 0.0, 0.0), math.Vec3.new(-60.0, 3.0, 0.0)])
+}
+test "a coarse shape uses the same points, keeps its size and drops what falls flat" {
+    // a strip of 40 small squares, one metre long
+    let points: Vec<math.Vec3> = []
+    let index: Vec<u32> = []
+    for i in 0u32..41 { for y in [0.0f32, 0.5] { points.push(math.Vec3.new(i.to_f32() * 0.025, y, 0.0)) } }
+    for i in 0u32..40 { for k in [0u32, 2, 1, 1, 2, 3] { index.push(i * 2 + k) } }
+    let less = coarse(index, 0.2, { i => points[i.to_u64()] })
+    assert less.len() > 0 && less.len() * 4 < index.len()
+    let far: f32 = 0.0
+    for i in less { far = std.num.max<f32>(far, points[i.to_u64()].x) }
+    assert far > 0.79
 }
 fn bone(name: str, parent: Option<u64>, t: math.Vec3, size: f32) -> sanguine.glb.Node { sanguine.glb.Node { name: name.clone(), parent, t, r: math.Quat.IDENTITY, s: math.Vec3.splat(size) } }
 test "a parent's size moves its children, and a move bends the bone between two keys" {

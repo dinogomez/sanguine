@@ -9,7 +9,7 @@ struct Card { at: vec4<f32>, uv: vec4<f32>, color: vec4<f32>, edge: vec4<f32>, k
 struct C { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) q: vec2<f32>, @location(2) @interpolate(flat) i: u32 }
 @vertex fn card_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> C {
     var q = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(1.0, 0.0));
-    let c = cards[i]; let p = (c.at.xy + q[v] * c.at.zw) * frame.size.zw * 2.0 - 1.0;
+    let c = cards[i]; let p = (c.at.xy + q[v] * c.at.zw) * frame.window.zw * 2.0 - 1.0;
     return C(vec4(p.x, -p.y, 0.0, 1.0), mix(c.uv.xy, c.uv.zw, q[v]), q[v] * c.at.zw, i);
 }
 fn over(under: vec4<f32>, c: vec3<f32>, a: f32) -> vec4<f32> { // both straight, not multiplied

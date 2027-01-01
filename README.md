@@ -13,6 +13,7 @@ A thin layer of C (`native/`) passes the engine's calls on to wgpu-native (Vulka
 blood build demo.main -o out/demo
 LD_LIBRARY_PATH=deps/linux out/demo                      # a window. Esc quits
 LD_LIBRARY_PATH=deps/linux out/demo --shot out/demo.png  # or one picture, always the same
+# --quality high|medium|low|lowest works with both
 ```
 
 `demo/` is a small room made in code, with a turning box, two lamps and a moon. It needs no game files.
@@ -36,13 +37,53 @@ For Windows, built from Linux: `BLOOD_CC=<a clang that knows the Windows SDK> bl
 | `gpu.blood`, `platform.blood`, `native/` | the graphics card; window, keys and sound device |
 | `world.blood`, `glb.blood` | bodies, clothes, moves and blending; the glTF reader |
 | `lights.blood` | lights and their shadow maps |
+| `quality.blood`, `pace.blood` | how much work a frame may be, and finding the right amount |
 | `screen.blood`, `sound.blood` | words, shapes, pictures and light over the room, or a whole page without it (`draw_screen`); sound effects and music |
 
 A running game must be able to find `shaders/` and `assets/`: their folder is the first thing `Renderer.new` is given.
 
+## Quality
+
+`quality.blood` has four levels. High is the full picture. The others are for weak graphics chips and for PCs with none:
+
+| | High | Medium | Low | Lowest |
+|---|---|---|---|---|
+| Meant for | a graphics card | a strong built-in chip | a weak built-in chip | no graphics chip at all |
+| Drawn of the window, each way | all | 80% | 65% | 50% |
+| Samples a pixel | 4 | 4 | 1, edges smoothed after | 1 |
+| Shadow sheet | 8192x4096 | 4096x2048 | 4096x2048 | 2048x1024 |
+| Looks at a shadow, for each light | 8 + 16 | 5 + 8 | 4 | 1 |
+| Flames sway and their shadows with them | yes | no | no | no |
+| Flying lights that throw shadows | all | 1 | none | none |
+| Shadows of bodies and the mirror | every frame | every frame | every 2nd, coarse shapes | every 3rd, coarse shapes |
+| Blur of the glow and the water's mirror | fine | fine | few looks | few looks |
+| Sharpness of pictures seen from the side | 16 | 8 | 4 | 1 |
+| Dark corners | 4 x 5 steps | 3 x 4 | 2 x 3 | none |
+| Blocks of dusty air | 1.7 million, twice each | 590,000 | 207,000 | 31,000 |
+
+Words and symbols are always drawn at the window's full size.
+
+- `quality.fitting(Gpu.kind())` is the level to start with: High on a card, Low on a built-in chip, Lowest without one.
+- `pace.blood` watches what frames take and asks for fewer pixels, or another level early on, when a PC falls behind. It needs a card that can time its work. Hand it what `Renderer.spent` says and do what it wishes with `Renderer.rescale` or `Renderer.change`.
+- `Gpu.prefer`, before `Gpu.init`, asks for the built-in chip or for no card at all. Without a card Windows draws with its own software Direct3D 12 (WARP), Linux with Mesa's.
+- The card must be able to index many textures in one draw. That probably leaves out Intel chips from before 2015 (Skylake). Not checked.
+
+Why these things, in short: a built-in chip has far less reach into memory than a card, so pixels, samples and big sheets cost it most. Without any chip every triangle costs, because the processor sets them up one after the other, so there shapes get coarser and nothing is drawn twice.
+
 ## Speed
 
-Measured in the game's two rooms with its test fight running. RTX 4060, i5-12400, Windows 11, other programs open, 2027-01-01:
+Without a graphics chip, on 4 cores of a 2.3 GHz Xeon with Mesa's software Vulkan (llvmpipe), 1280x720, the game's test fight, 2027-01-01. One run for High, two for the others; the same run moved by up to 15%:
+
+| | High (as before) | Medium | Low | Lowest |
+|---|---|---|---|---|
+| Landing | 428 ms | 252 ms | 101 ms | 52 to 56 ms |
+| Flooded room | 527 ms | 285 to 303 ms | 110 to 118 ms | 57 to 60 ms |
+
+Drawing 35% of the window each way, the least the pace goes to, Lowest takes 42 to 44 ms (about 23 a second) in both rooms.
+
+Nothing has been measured on a built-in chip yet.
+
+With a card, at High, measured in the game's two rooms with its test fight running. RTX 4060, i5-12400, Windows 11, other programs open, 2027-01-01:
 
 | | Direct3D 12 | Vulkan |
 |---|---|---|

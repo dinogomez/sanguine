@@ -17,6 +17,8 @@ pub struct Light {
     pub shadows: bool = false,
     /// A light that moves redraws its whole shadow each frame. One that stands still only redraws the bodies.
     pub moves: bool = false,
+    /// How far a flame leans from `at` right now. Quality may leave it out, and then the shadows can be kept.
+    pub sway: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 },
     /// How strongly it shows in the dust, 0 to leave it out.
     pub dust: f32 = 0.0,
 }
@@ -40,8 +42,8 @@ fn lens(half: f32, near: f32) -> math.Mat4 {
 fn up_for(d: math.Vec3) -> math.Vec3 { if d.y.abs() > 0.99 { math.Vec3.new(1.0, 0.0, 0.0) } else { math.Vec3.new(0.0, 1.0, 0.0) } }
 
 /// The views every shadow needs this frame, biggest first so they pack without gaps.
-/// `focus` is the middle of the fight: the sky's sharp map covers `sharp` metres around it.
-pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32) -> Vec<Map> {
+/// `focus` is the middle of the fight: the sky's sharp map covers `sharp` metres around it. Every map is `part` times smaller than it could be.
+pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32, part: u32) -> Vec<Map> {
     let out: Vec<Map> = []
     let used: u32 = 0
     for i in 0u64..lights.len() {
@@ -57,7 +59,7 @@ pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32) -> Vec<Map> {
         used += cells
         match l.shape {
             .Sky => for wide in [sharp, sharp * 4.0] {
-                let size: u32 = 2048
+                let size = 2048 / part
                 let back = l.dir.scale(-wide * 2.0)
                 // whole steps of one map pixel, so edges do not crawl when the focus moves
                 let v0 = math.Mat4.look_to_rh(math.Vec3.ZERO, l.dir, up_for(l.dir))
@@ -70,14 +72,14 @@ pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32) -> Vec<Map> {
                 out.push(Map { m, x: 0, y: 0, size, light: i, moves: l.moves, k: [step, l.width / (2.0 * wide), 0.0, wide * 4.0], corners: [] })
             },
             .Cone => {
-                let size: u32 = 2048
+                let size = 2048 / part
                 let half = l.angle * 1.03
                 let near: f32 = 1.0
                 let m = lens(half, near).mul(math.Mat4.look_to_rh(l.at, l.dir, up_for(l.dir)))
                 out.push(Map { m, x: 0, y: 0, size, light: i, moves: l.moves, k: [2.0 * half.tan() / size.to_f32(), l.width / (2.0 * half.tan()), 1.0, near], corners: [] })
             },
             .Lamp => {
-                let size: u32 = if l.range > 27.0 { 1024 } else { 512 }
+                let size = (if l.range > 27.0 { 1024u32 } else { 512u32 }) / part
                 // a hair wider than a right angle, so soft edges do not stop at the seams
                 let half: f32 = 0.80
                 let near: f32 = 0.2
@@ -91,10 +93,10 @@ pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32) -> Vec<Map> {
     let cell: u32 = 0
     for size in [2048u32, 1024u32, 512u32] {
         for i in 0u64..out.len() {
-            if out[i].size != size { continue }
+            if out[i].size * part != size { continue }
             let (x, y) = spot(cell)
-            out[i].x = x
-            out[i].y = y
+            out[i].x = x / part
+            out[i].y = y / part
             cell += (size / CELL) * (size / CELL)
         }
     }
@@ -149,11 +151,12 @@ pub fn pack(lights: Vec<Light>, maps: Vec<Map>) -> Vec<u32> {
     }
     out
 }
-pub fn pack_maps(maps: Vec<Map>) -> Vec<u32> {
+pub fn pack_maps(maps: Vec<Map>, part: u32) -> Vec<u32> {
     let out: Vec<u32> = []
+    let (w, h) = ((ATLAS_W / part).to_f32(), (ATLAS_H / part).to_f32())
     for s in maps {
         push_mat(mut out, s.m)
-        push4(mut out, s.x.to_f32() / ATLAS_W.to_f32(), s.y.to_f32() / ATLAS_H.to_f32(), s.size.to_f32() / ATLAS_W.to_f32(), s.size.to_f32() / ATLAS_H.to_f32())
+        push4(mut out, s.x.to_f32() / w, s.y.to_f32() / h, s.size.to_f32() / w, s.size.to_f32() / h)
         push4(mut out, s.k[0], s.k[1], s.k[2], s.k[3])
     }
     out
@@ -164,7 +167,7 @@ test "shadow maps never overlap and stay inside the sheet" {
     for i in 0u32..3 { l.push(Light { shape: .Lamp, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, range: if i == 0 { 30.0 } else { 20.0 }, shadows: true }) }
     l.push(Light { shape: .Sky, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, shadows: true })
     l.push(Light { shape: .Cone, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, shadows: true })
-    let m = maps(l, math.Vec3.ZERO, 15.0)
+    let m = maps(l, math.Vec3.ZERO, 15.0, 1)
     assert m.len() == 21
     for i in 0u64..m.len() {
         assert m[i].x + m[i].size <= ATLAS_W && m[i].y + m[i].size <= ATLAS_H
@@ -175,7 +178,7 @@ test "a light that does not fit keeps none of its shadow maps" {
     for range in [30.0f32, 20.0f32] {
         let l: Vec<Light> = []
         for _ in 0u32..12 { l.push(Light { shape: .Lamp, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, range, shadows: true }) }
-        let m = maps(l, math.Vec3.ZERO, 15.0)
+        let m = maps(l, math.Vec3.ZERO, 15.0, 1)
         // big maps run out of sheet after 5 lamps, small ones out of numbers after 10
         assert m.len() == (if range > 27.0 { 30u64 } else { 60u64 })
         for i in 0u64..m.len() { assert m[i].light == i / 6 && m[i].x + m[i].size <= ATLAS_W && m[i].y + m[i].size <= ATLAS_H }

@@ -4,6 +4,9 @@ namespace sanguine.gpu
 
 pub extern service Gpu {
     fn init(api: i32) -> i32 = "gpu_init"
+    fn prefer(what: i32) = "gpu_prefer"
+    fn kind() -> i32 = "gpu_kind"
+    fn small_light() -> i32 = "gpu_small_light"
     fn info(mut out: [u8]) -> u32 = "gpu_info"
     fn errors() -> i32 = "gpu_errors"
     fn buffer(size: u64, usage: u32) -> u32 = "gpu_buffer"
@@ -21,6 +24,7 @@ pub extern service Gpu {
     fn render_pipe(shader: u32, vs: std.ffi.CStr, fs: std.ffi.CStr, layouts: [u32], how: [i32], slope: f32) -> u32 = "gpu_render_pipe"
     fn pass_ms(i: u32) -> f32 = "gpu_pass_ms"
     fn pass_count() -> u32 = "gpu_pass_count"
+    fn pass_frame() -> u32 = "gpu_pass_frame"
     fn resize(w: u32, h: u32, vsync: i32) -> u32 = "gpu_resize"
     fn acquire() -> u32 = "gpu_acquire"
     fn begin() = "gpu_begin"
@@ -40,6 +44,14 @@ pub extern service Gpu {
     fn read(t: u32, mut out: [u8]) -> i32 = "gpu_read"
 }
 
+// what kind of card was found
+pub const OWN_CARD: i32 = 1
+pub const BUILT_IN: i32 = 2
+pub const NO_CARD: i32 = 3
+// what to look for before `init`: the fastest, the one that saves power (the built-in one, where there are two), or none at all
+pub const FASTEST: i32 = 0
+pub const SAVING: i32 = 1
+pub const SOFTWARE: i32 = 2
 // texture formats
 pub const R8: u32 = 0x01
 pub const R32F: u32 = 0x0E
@@ -94,9 +106,9 @@ pub fn rows(list: [(u32, u32, u32)]) -> Vec<u32> {
     out
 }
 
-/// A shader file with the shared text in front of it.
-pub fn shader(dir: str, names: [str]) -> u32 needs { Gpu, std.sys.Fs } fails { std.sys.IoError } {
-    let text: Vec<u8> = []
+/// A shader file with the shared text in front of it, and `first` before everything.
+pub fn shader(dir: str, first: str, names: [str]) -> u32 needs { Gpu, std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.bytes.of_str(first)
     for n in names {
         let more = std.sys.Fs.read("$dir/shaders/$n.wgsl")?
         text.append_copy(more)
