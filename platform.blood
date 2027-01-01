@@ -7,6 +7,8 @@ pub extern service Desk {
     fn size(mut w: u32, mut h: u32) = "plat_size"
     fn hit(key: i32) -> i32 = "plat_hit"
     fn held(key: i32) -> i32 = "plat_held"
+    fn mouse(mut x: f32, mut y: f32) -> i32 = "plat_mouse"
+    fn clicked(button: i32) -> i32 = "plat_clicked"
     fn pad_hit(button: i32) -> i32 = "plat_pad_hit"
     fn pad_axis(axis: i32) -> f32 = "plat_pad_axis"
     fn ns() -> u64 = "plat_ns"
@@ -15,6 +17,7 @@ pub extern service Desk {
     fn sound_queued() -> i32 = "plat_sound_queued"
     fn sound_push(data: [f32]) = "plat_sound_push"
     fn ogg(file: [u8], mut out: [f32], mut rate: u32, mut channels: u32) -> u64 = "ogg_read"
+    fn face(font: [u8], mut out: [f32]) = "font_face"
     fn glyph(font: [u8], letter: u32, px: f32, pad: i32, mut out: [u8], mut box: [i32]) -> i32 = "font_glyph"
 }
 // SDL's numbers for the keys the prototype listens to

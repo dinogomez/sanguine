@@ -4,7 +4,7 @@ namespace sanguine.render
 pub const MAX_LIGHTS: u64 = 128
 pub const MAX_MAPS: u64 = 64
 pub const MAX_SPARKS: u64 = 4096
-const MAX_CARDS: u64 = 4096
+const MAX_CARDS: u64 = 8192
 const TEXTURES: u32 = 256
 const GLOW_STEPS: u64 = 6
 
@@ -68,6 +68,7 @@ pub struct Renderer {
     smp: u32,
     smp_shadow: u32,
     letters: u32,
+    album: u32,
     /// What changes with the window's size.
     sized: Vec<u32>,
     color_ms: u32,
@@ -155,8 +156,8 @@ fn upload(im: image.Image, to_light: Vec<f32>, to_byte: Vec<u8>) -> u32 needs { 
     sanguine.gpu.Gpu.view(t, 2, 0, mips, 0, 1)
 }
 
-/// Sends a whole world to the card and builds every pipeline. `format` is the window's, `pictures` are extra ones for sparks.
-pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.Image>, font: sanguine.screen.Font, format: u32) -> Renderer needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
+/// Sends a whole world to the card and builds every pipeline. `format` is the window's, `pictures` are extra ones for sparks, `album` those for the screen.
+pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.Image>, font: sanguine.screen.Font, album: sanguine.screen.Album, format: u32) -> Renderer needs { sanguine.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError } {
     let g = sanguine.gpu.rows([(1, sanguine.gpu.READ, 0), (2, sanguine.gpu.READ, 0), (3, sanguine.gpu.READ, 0), (4, sanguine.gpu.SMP, 0), (5, sanguine.gpu.TEX_MANY, TEXTURES)])
     let hdr = sanguine.gpu.RGBA16F
     let l = Layouts {
@@ -173,7 +174,7 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
         many: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX_MS, 0)])),
         pair: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX, 0), (1, sanguine.gpu.TEX, 0)])),
         copy: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.TEX_DEPTH, 0)])),
-        cards: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.READ, 0), (2, sanguine.gpu.TEX, 0), (3, sanguine.gpu.SMP, 0)])),
+        cards: sanguine.gpu.Gpu.layout(sanguine.gpu.rows([(0, sanguine.gpu.UNIFORM, 0), (1, sanguine.gpu.READ, 0), (2, sanguine.gpu.TEX, 0), (3, sanguine.gpu.SMP, 0), (4, sanguine.gpu.TEX, 0)])),
     }
     let p = pipes(dir, l, hdr, format)?
     let verts = sanguine.gpu.Gpu.buffer((world.still.len() + world.moving.len() / 12 * 8) * 4, sanguine.gpu.B_STORE)
@@ -224,6 +225,8 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
     sanguine.gpu.Gpu.fill(film_tex, 0, 0, 48, 48, 48, 192, film_data)
     let letters = sanguine.gpu.Gpu.texture(font.size, font.size, 1, 1, 1, sanguine.gpu.R8, sanguine.gpu.T_READ | sanguine.gpu.T_COPY_DST, 2)
     sanguine.gpu.Gpu.fill(letters, 0, 0, font.size, font.size, 1, font.size, font.pixels)
+    let album_tex = sanguine.gpu.Gpu.texture(album.w, album.h, 1, 1, 1, sanguine.gpu.RGBA8, sanguine.gpu.T_READ | sanguine.gpu.T_COPY_DST, 2)
+    sanguine.gpu.Gpu.fill(album_tex, 0, 0, album.w, album.h, 1, album.w * 4, album.pixels)
     let dust_tex = sanguine.gpu.Gpu.texture(192, 108, 80, 1, 1, sanguine.gpu.RGBA16F, sanguine.gpu.T_READ | sanguine.gpu.T_STORE, 3)
     let moving_points = (world.moving.len() / 12).to_u32()
     let (frame_under, eye_under) = (sanguine.gpu.Gpu.buffer(384, sanguine.gpu.B_UNIFORM), sanguine.gpu.Gpu.buffer(64, sanguine.gpu.B_UNIFORM))
@@ -237,7 +240,7 @@ pub fn Renderer.new(dir: str, world: sanguine.world.World, pictures: Vec<image.I
         cards: sanguine.gpu.Gpu.buffer(MAX_CARDS * 80, sanguine.gpu.B_STORE),
         eye, eye_group: group(l.eye, [eye, frame]), map_bufs: move map_bufs, map_groups: move map_groups, copy_group: group(l.copy, [still_atlas]), plain_group: group(l.plain, [frame]),
         skin_group: group(l.skin, [rest, joints, verts, job]), geo_group, atlas, still_atlas,
-        dust: sanguine.gpu.Gpu.view(dust_tex, 6, 0, 1, 0, 1), film: sanguine.gpu.Gpu.view(film_tex, 6, 0, 1, 0, 1), smp, smp_shadow, letters: flat_view(letters),
+        dust: sanguine.gpu.Gpu.view(dust_tex, 6, 0, 1, 0, 1), film: sanguine.gpu.Gpu.view(film_tex, 6, 0, 1, 0, 1), smp, smp_shadow, letters: flat_view(letters), album: flat_view(album_tex),
         sized: [], color_ms: 0, depth_ms: 0, joined: 0, glows: [], shot: 0, shot_view: 0, lit_group: 0, air_group: 0, far_group: 0, corners_group: 0, calm_group: 0, finish_group: 0, many_group: 0, down_groups: [], up_groups: [], last_group: 0, cards_group: 0,
         moving_points, frame_under, eye_under, eye_group_under, tiles_under: sanguine.gpu.Gpu.buffer(16 * 9 * 24 * 16, sanguine.gpu.B_STORE), sort_group_under: 0, lit_group_under: 0, color_under: 0, depth_under: 0,
         pool: sanguine.gpu.Gpu.buffer(448, sanguine.gpu.B_UNIFORM), water_group: 0, water: .None, hits: [], kept: [], names: [], drawn: 0, map_draws: 0, kept_maps: 0,
@@ -330,7 +333,7 @@ pub fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { sanguine.gpu.Gpu
         r.up_groups.push(r.keep(group(r.l.pair, [r.glows[i], r.glows[i]])))
     }
     r.last_group = r.keep(group(r.l.pair, [r.joined, r.glows[0]]))
-    if r.cards_group == 0 { r.cards_group = group(r.l.cards, [r.frame, r.cards, r.letters, r.smp]) }
+    if r.cards_group == 0 { r.cards_group = group(r.l.cards, [r.frame, r.cards, r.letters, r.smp, r.album]) }
 }
 fn Renderer.keep(mut r: Renderer, h: u32) -> u32 {
     r.sized.push(h)

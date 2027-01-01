@@ -1,12 +1,19 @@
-/// Words and panels over the picture, in the approved menu look: flat #171717, greys, a thin border.
+/// Words, shapes and pictures over the finished picture of the room. Every call adds one card, and they lie on each
+/// other in the order they were added. All measures are in pixels of the screen.
 namespace sanguine.screen
 
+// --- letters ---
 @derive(Copy)
 struct Letter { u0: f32, v0: f32, u1: f32, v1: f32, w: f32, h: f32, x: f32, y: f32, step: f32 }
-/// Two faces share one sheet: 0 for reading, 1 for titles and numbers.
-pub struct Font { pub size: u32, pub pixels: Vec<u8>, letters: Vec<Letter> }
-const SHEET: u32 = 1024
+/// How high a face's letters reach over the line they stand on, and how tall a line of it is, in parts of its size.
+@derive(Copy)
+pub struct Face { pub over: f32, pub tall: f32 }
+/// Every face shares one sheet, and goes by its place in the list of files.
+pub struct Font { pub size: u32, pub pixels: Vec<u8>, letters: Vec<Letter>, pub faces: Vec<Face> }
+const SHEET: u32 = 2048
 const DRAWN: f32 = 52.0
+/// How far the distance field reaches past a letter, which is as wide as an outline or a shadow can be.
+const ROUND: i32 = 14
 const FIRST: u32 = 32
 const COUNT: u32 = 95
 
@@ -14,13 +21,17 @@ const COUNT: u32 = 95
 pub fn Font.new(files: [str]) -> Font needs { sanguine.platform.Desk, std.sys.Fs } fails { std.sys.IoError } {
     let sheet: Vec<u8> = std.Vec.filled((SHEET * SHEET).to_u64(), 0u8)
     let letters: Vec<Letter> = []
+    let faces: Vec<Face> = []
     let (x, y, tall) = (1u32, 1u32, 0u32)
-    let one: Vec<u8> = std.Vec.filled(128u64 * 128, 0u8)
+    let one: Vec<u8> = std.Vec.filled(160u64 * 160, 0u8)
     for file in files {
         let data = std.sys.Fs.read(file)?
+        let line: Vec<f32> = [0.0, 0.0]
+        sanguine.platform.Desk.face(data, mut line)
+        faces.push(Face { over: line[0], tall: line[1] })
         for c in FIRST..FIRST + COUNT {
             let box: Vec<i32> = [0, 0, 0, 0, 0]
-            let _ = sanguine.platform.Desk.glyph(data, c, DRAWN, 7, mut one, mut box)
+            let _ = sanguine.platform.Desk.glyph(data, c, DRAWN, ROUND, mut one, mut box)
             let (w, h) = (box[0].to_u32(), box[1].to_u32())
             if x + w + 1 > SHEET {
                 x = 1
@@ -34,23 +45,8 @@ pub fn Font.new(files: [str]) -> Font needs { sanguine.platform.Desk, std.sys.Fs
             x += w + 1
         }
     }
-    Font { size: SHEET, pixels: move sheet, letters: move letters }
+    Font { size: SHEET, pixels: move sheet, letters: move letters, faces: move faces }
 }
-
-@derive(Copy)
-pub struct Ink { r: f32, g: f32, b: f32, a: f32 }
-pub fn Ink.grey(v: f32) -> Ink { Ink { r: v, g: v, b: v, a: 1.0 } }
-pub fn Ink.fade(i: Ink, a: f32) -> Ink { Ink { a: i.a * a, ..i } }
-pub const PANEL: Ink = Ink { r: 0.09, g: 0.09, b: 0.09, a: 0.92 }
-pub const LINE: Ink = Ink { r: 0.26, g: 0.26, b: 0.26, a: 1.0 }
-pub const BLACK: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
-
-fn card(mut out: Vec<u32>, at: [f32; 4], uv: [f32; 4], c: Ink, e: Ink, kind: f32, k: f32) {
-    for v in at { out.push(v.to_bits()) }
-    for v in uv { out.push(v.to_bits()) }
-    for v in [c.r, c.g, c.b, c.a, e.r, e.g, e.b, e.a, kind, k, 0.0f32, 0.0f32] { out.push(v.to_bits()) }
-}
-pub fn panel(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, fill: Ink, line: Ink, thick: f32) { card(mut out, [x, y, w, h], [0.0, 0.0, 0.0, 0.0], fill, line, 0.0, thick) }
 fn letter(f: Font, face: u64, c: u8) -> Letter {
     let k = if c.to_u32() >= FIRST && c.to_u32() < FIRST + COUNT { c.to_u32() - FIRST } else { 63u32 - FIRST }
     f.letters[face * COUNT.to_u64() + k.to_u64()]
@@ -60,13 +56,131 @@ pub fn width(f: Font, face: u64, size: f32, text: str) -> f32 {
     for i in 0u64..text.len() { w += letter(f, face, text.byte(i)).step }
     w * size / DRAWN
 }
-/// `y` is the line the letters stand on. `halo` darkens the picture behind them, 0 to 1.
-pub fn words(mut out: Vec<u32>, f: Font, face: u64, size: f32, x: f32, y: f32, text: str, c: Ink, halo: f32) {
+
+// --- pictures ---
+/// All the pictures a screen needs, side by side on one sheet.
+pub struct Album { pub w: u32, pub h: u32, pub pixels: Vec<u8>, places: std.Map<str, Place> }
+/// Where a picture is on the sheet, in its pixels.
+@derive(Copy)
+pub struct Place { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+/// Give the tallest first, which wastes the least room.
+pub fn Album.new(all: Vec<(str, image.Image)>) -> Album {
+    let w = 64u32
+    for p in all { w = std.num.max<u32>(w, p.1.w + 2) }
+    w = std.num.max<u32>(w, 2048)
+    let places: std.Map<str, Place> = std.Map.new()
+    let (x, y, tall) = (1u32, 1u32, 0u32)
+    for p in all {
+        if x + p.1.w + 1 > w {
+            x = 1
+            y += tall + 1
+            tall = 0
+        }
+        tall = std.num.max<u32>(tall, p.1.h)
+        places.insert(p.0.clone(), Place { x: x.to_f32(), y: y.to_f32(), w: p.1.w.to_f32(), h: p.1.h.to_f32() })
+        x += p.1.w + 1
+    }
+    let h = y + tall + 1
+    let pixels: Vec<u8> = std.Vec.filled((w * h * 4).to_u64(), 0u8)
+    for p in all {
+        let at = places.get_cloned(p.0) ?? Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let row = p.1.w.to_u64() * 4
+        for j in 0u64..p.1.h.to_u64() {
+            let to = ((at.y.to_u64() + j) * w.to_u64() + at.x.to_u64()) * 4
+            for i in 0u64..row { pixels[to + i] = p.1.pixels[j * row + i] }
+        }
+    }
+    Album { w, h, pixels: move pixels, places: move places }
+}
+/// Nothing for a name it does not hold.
+pub fn Album.find(a: Album, name: str) -> Option<Place> { a.places.get_cloned(name) }
+
+// --- colors ---
+@derive(Copy)
+pub struct Ink { r: f32, g: f32, b: f32, a: f32 }
+pub fn Ink.grey(v: f32) -> Ink { Ink { r: v, g: v, b: v, a: 1.0 } }
+/// From the numbers 0 to 255 a painter goes by.
+pub fn Ink.of(r: f32, g: f32, b: f32) -> Ink { Ink { r: r / 255.0, g: g / 255.0, b: b / 255.0, a: 1.0 } }
+pub fn Ink.fade(i: Ink, a: f32) -> Ink { Ink { a: i.a * a, ..i } }
+pub fn Ink.mix(i: Ink, to: Ink, t: f32) -> Ink {
+    let k = std.num.clamp<f32>(t, 0.0, 1.0)
+    Ink { r: i.r + (to.r - i.r) * k, g: i.g + (to.g - i.g) * k, b: i.b + (to.b - i.b) * k, a: i.a + (to.a - i.a) * k }
+}
+pub const BLACK: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+pub const WHITE: Ink = Ink { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+pub const NONE: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+// --- drawing ---
+fn card(mut out: Vec<u32>, at: [f32; 4], uv: [f32; 4], c: Ink, e: Ink, k: [f32; 4]) {
+    for v in at { out.push(v.to_bits()) }
+    for v in uv { out.push(v.to_bits()) }
+    for v in [c.r, c.g, c.b, c.a, e.r, e.g, e.b, e.a] { out.push(v.to_bits()) }
+    for v in k { out.push(v.to_bits()) }
+}
+/// A rectangle. `thick` is how wide its edge in the color `line` is.
+pub fn panel(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, fill: Ink, line: Ink, thick: f32) { card(mut out, [x, y, w, h], [0.0, 0.0, 0.0, 0.0], fill, line, [0.0, thick, 0.0, 0.0]) }
+/// A box whose corners are cut off at a slant, `cut` along each side: half its height makes a pointed plate, and half of
+/// a square a diamond. Its edge is `thick` wide, with its middle on the outline, and the filling starts `gap` inside it.
+@derive(Copy)
+pub struct Box { pub cut: f32 = 0.0, pub fill: Ink, pub line: Ink = NONE, pub thick: f32 = 0.0, pub gap: f32 = 0.0, pub under: f32 = 0.0, pub shadow: f32 = 0.0 }
+/// `under` is how dark a wider line under the edge is, and `shadow` the darkness round the whole, both 0 to 1.
+pub fn cut_box(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, b: Box) {
+    // room for the smoothing, the edge and the shadow
+    let pad = if b.shadow > 0.0 { 26.0f32 + b.thick } else { b.thick + 3.0 }
+    card(mut out, [x - pad, y - pad, w + pad * 2.0, h + pad * 2.0], [pad, b.cut, b.gap, b.under], b.fill, b.line, [3.0, b.thick, b.shadow, 0.0])
+}
+/// A rectangle whose color runs from `top` to `foot`, each corner as solid as `solid` says: top left, top right, and the foot.
+pub fn shade(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, top: Ink, foot: Ink, solid: [f32; 4]) { card(mut out, [x, y, w, h], solid, top, foot, [4.0, 0.0, 0.0, 0.0]) }
+/// A part of a picture, in the sheet's pixels, tinted.
+pub fn picture(mut out: Vec<u32>, a: Album, x: f32, y: f32, w: f32, h: f32, part: Place, tint: Ink) {
+    let (aw, ah) = (a.w.to_f32(), a.h.to_f32())
+    card(mut out, [x, y, w, h], [part.x / aw, part.y / ah, (part.x + part.w) / aw, (part.y + part.h) / ah], tint, tint, [2.0, 0.0, 1.0, 1.0])
+}
+/// The same, fading sideways: `from` and `to` are how solid its two ends are.
+pub fn picture_fading(mut out: Vec<u32>, a: Album, x: f32, y: f32, w: f32, h: f32, part: Place, tint: Ink, from: f32, to: f32) {
+    let (aw, ah) = (a.w.to_f32(), a.h.to_f32())
+    card(mut out, [x, y, w, h], [part.x / aw, part.y / ah, (part.x + part.w) / aw, (part.y + part.h) / ah], tint, tint, [2.0, 0.0, from, to])
+}
+/// A straight line with round ends.
+pub fn stroke(mut out: Vec<u32>, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, c: Ink) {
+    let pad = thick + 2.0
+    let (x, y) = (std.num.min<f32>(x0, x1) - pad, std.num.min<f32>(y0, y1) - pad)
+    let (w, h) = ((x1 - x0).abs() + pad * 2.0, (y1 - y0).abs() + pad * 2.0)
+    card(mut out, [x, y, w, h], [x0 - x, y0 - y, x1 - x, y1 - y], c, c, [7.0, thick, 0.0, 0.0])
+}
+/// How letters are drawn: fatter by `grow` pixels, or as a soft darkness `soft` pixels wide, and `gap` farther apart.
+@derive(Copy)
+pub struct Cut { pub grow: f32 = 0.0, pub soft: f32 = 0.0, pub gap: f32 = 0.0 }
+/// `y` is the line the letters stand on.
+pub fn letters(mut out: Vec<u32>, f: Font, face: u64, size: f32, x: f32, y: f32, text: str, c: Ink, how: Cut) {
     let k = size / DRAWN
     let at = x
     for i in 0u64..text.len() {
         let l = letter(f, face, text.byte(i))
-        if l.w > 0.0 { card(mut out, [at + l.x * k, y + l.y * k, l.w * k, l.h * k], [l.u0, l.v0, l.u1, l.v1], c, BLACK, 1.0, halo) }
-        at += l.step * k
+        if l.w > 0.0 { card(mut out, [at + l.x * k, y + l.y * k, l.w * k, l.h * k], [l.u0, l.v0, l.u1, l.v1], c, c, [if how.soft > 0.0 { 5.0 } else { 1.0 }, how.grow, how.soft, ROUND.to_f32() * 2.0 * k]) }
+        at += l.step * k + how.gap
     }
+}
+fn byte(v: f32) -> u32 { (std.num.clamp<f32>(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+/// Letters lit from above like metal: three colors from the top of their line to its foot, and a white gloss. All of them
+/// fade by `solid`.
+pub fn metal(mut out: Vec<u32>, f: Font, face: u64, size: f32, x: f32, y: f32, text: str, top: Ink, middle: Ink, foot: Ink, solid: f32, gap: f32) {
+    let k = size / DRAWN
+    let at = x
+    let line = f.faces[face]
+    let packed = 0x40000000u32 | byte(middle.r) | (byte(middle.g) << 8u32) | (byte(middle.b) << 16u32)
+    for i in 0u64..text.len() {
+        let l = letter(f, face, text.byte(i))
+        if l.w > 0.0 {
+            // the top of the line, from the top of the letter's card
+            let up = -(line.over * size) - l.y * k
+            card(mut out, [at + l.x * k, y + l.y * k, l.w * k, l.h * k], [l.u0, l.v0, l.u1, l.v1], Ink { a: solid, ..top }, Ink { a: ROUND.to_f32() * 2.0 * k, ..foot }, [6.0, up, line.tall * size, std.f32.from_bits(packed)])
+        }
+        at += l.step * k + gap
+    }
+}
+/// Words over the room. `halo` darkens the picture behind them, 0 to 1.
+pub fn words(mut out: Vec<u32>, f: Font, face: u64, size: f32, x: f32, y: f32, text: str, c: Ink, halo: f32) {
+    if halo > 0.0 { letters(mut out, f, face, size, x, y, text, BLACK.fade(halo * c.a), Cut { soft: size * 0.24 }) }
+    letters(mut out, f, face, size, x, y, text, c, Cut {})
 }

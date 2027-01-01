@@ -73,7 +73,7 @@ fn run(here: str, shot: str, at: f32) needs { sanguine.gpu.Gpu, sanguine.platfor
         sanguine.platform.Desk.size(mut w, mut h)
         format = sanguine.gpu.Gpu.resize(w, h, 1)
     }
-    let r = sanguine.render.Renderer.new(here, world, [], sanguine.screen.Font.new([])?, format)?
+    let r = sanguine.render.Renderer.new(here, world, [], sanguine.screen.Font.new([])?, sanguine.screen.Album.new([]), format)?
     r.resize(w, h)
     let eye = sanguine.render.Eye { at: v(0.0, 5.0, 15.0), to: v(0.0, 1.4, -2.0), fov: 36.0 }
     let first = sanguine.platform.Desk.ns()
