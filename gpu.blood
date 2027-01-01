@@ -1,0 +1,106 @@
+/// The graphics card from Blood: small numbered handles, and short names for the WebGPU numbers we use.
+/// `native/gpu.c` is the other half. It turns these calls into Direct3D 12 or Vulkan and decides nothing itself.
+namespace sanguine.gpu
+
+pub extern service Gpu {
+    fn init(api: i32) -> i32 = "gpu_init"
+    fn info(mut out: [u8]) -> u32 = "gpu_info"
+    fn errors() -> i32 = "gpu_errors"
+    fn buffer(size: u64, usage: u32) -> u32 = "gpu_buffer"
+    fn write(b: u32, at: u64, data: [u8]) = "gpu_write"
+    fn write_words(b: u32, at: u64, data: [u32]) = "gpu_write_words"
+    fn texture(w: u32, h: u32, layers: u32, mips: u32, samples: u32, format: u32, usage: u32, dim: u32) -> u32 = "gpu_texture"
+    fn fill(t: u32, mip: u32, layer: u32, w: u32, h: u32, d: u32, row: u32, data: [u8]) = "gpu_tex_write"
+    fn view(t: u32, dim: u32, mip: u32, mips: u32, layer: u32, layers: u32) -> u32 = "gpu_view"
+    fn sampler(kind: u32, aniso: u32) -> u32 = "gpu_sampler"
+    fn free(h: u32) = "gpu_free"
+    fn layout(rows: [u32]) -> u32 = "gpu_layout"
+    fn group(layout: u32, rows: [u32], many_at: u32, many: [u32]) -> u32 = "gpu_group"
+    fn shader(text: [u8]) -> u32 = "gpu_shader"
+    fn compute_pipe(shader: u32, entry: std.ffi.CStr, layouts: [u32]) -> u32 = "gpu_compute_pipe"
+    fn render_pipe(shader: u32, vs: std.ffi.CStr, fs: std.ffi.CStr, layouts: [u32], how: [i32], slope: f32) -> u32 = "gpu_render_pipe"
+    fn pass_ms(i: u32) -> f32 = "gpu_pass_ms"
+    fn pass_count() -> u32 = "gpu_pass_count"
+    fn resize(w: u32, h: u32, vsync: i32) -> u32 = "gpu_resize"
+    fn acquire() -> u32 = "gpu_acquire"
+    fn begin() = "gpu_begin"
+    fn end() = "gpu_end"
+    fn wait() = "gpu_wait"
+    fn pass(c0: u32, c1: u32, clear: i32, r: f32, g: f32, b: f32, a: f32, depth: u32, depth_mode: i32, far: f32) = "gpu_pass"
+    fn compute() = "gpu_compute"
+    fn finish() = "gpu_finish"
+    fn pipe(h: u32) = "gpu_pipe"
+    fn bind(at: u32, group: u32) = "gpu_bind"
+    fn index(b: u32) = "gpu_index"
+    fn rect(x: f32, y: f32, w: f32, h: f32) = "gpu_view_rect"
+    fn draw(vertices: u32, instances: u32, first: u32) = "gpu_draw"
+    fn draw_from(vertices: u32, instances: u32, first: u32) = "gpu_draw"
+    fn draws(rows: [u32]) = "gpu_draws"
+    fn dispatch(x: u32, y: u32, z: u32) = "gpu_dispatch"
+    fn read(t: u32, mut out: [u8]) -> i32 = "gpu_read"
+}
+
+// texture formats
+pub const R8: u32 = 0x01
+pub const R32F: u32 = 0x0E
+pub const RGBA8: u32 = 0x16
+pub const RGBA8_SRGB: u32 = 0x17
+pub const BGRA8: u32 = 0x1B
+pub const RGB9E5: u32 = 0x20
+pub const RG11B10F: u32 = 0x1F
+pub const RGBA16F: u32 = 0x28
+pub const D32: u32 = 0x30
+// what a texture is for
+pub const T_COPY_SRC: u32 = 1
+pub const T_COPY_DST: u32 = 2
+pub const T_READ: u32 = 4
+pub const T_STORE: u32 = 8
+pub const T_DRAW: u32 = 16
+// what a buffer is for, each with room to write into it
+pub const B_INDEX: u32 = 0x18
+pub const B_UNIFORM: u32 = 0x48
+pub const B_STORE: u32 = 0x88
+// kinds of binding, in the order gpu_layout knows them
+pub const UNIFORM: u32 = 1
+pub const READ: u32 = 2
+pub const WRITE: u32 = 3
+pub const TEX: u32 = 4
+pub const TEX_RAW: u32 = 5
+pub const TEX_DEPTH: u32 = 6
+pub const TEX_DEPTH_MS: u32 = 7
+pub const TEX_3D: u32 = 9
+pub const TEX_MS: u32 = 10
+pub const SMP: u32 = 11
+pub const SMP_SHADOW: u32 = 12
+pub const STORE_2D: u32 = 13
+pub const STORE_3D: u32 = 14
+pub const TEX_MANY: u32 = 15
+// depth tests
+pub const LESS: i32 = 2
+pub const EQUAL: i32 = 3
+pub const GREATER: i32 = 5
+pub const GREATER_EQUAL: i32 = 7
+pub const ALWAYS: i32 = 8
+
+/// Binding rows for `layout`: number, kind, format or count.
+pub fn rows(list: [(u32, u32, u32)]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for e in list {
+        out.push(e.0)
+        out.push(e.1)
+        out.push(e.2)
+        out.push(0)
+    }
+    out
+}
+
+/// A shader file with the shared text in front of it.
+pub fn shader(dir: str, names: [str]) -> u32 needs { Gpu, std.sys.Fs } fails { std.sys.IoError } {
+    let text: Vec<u8> = []
+    for n in names {
+        let more = std.sys.Fs.read("$dir/shaders/$n.wgsl")?
+        text.append_copy(more)
+        text.push(10)
+    }
+    Gpu.shader(text)
+}

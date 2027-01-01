@@ -1,0 +1,12 @@
+/// Sanguine, the engine. It knows nothing about the game.
+Package {
+    name: "sanguine"
+    version: "0.1.0"
+    deps: [Dep { name: "math", source: .Blood }, Dep { name: "image", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["gpu_*", "plat_*", "ogg_*", "font_*"]
+        common: Link { c_sources: ["native/gpu.c", "native/platform.c", "native/vorbis.c"], include_dirs: ["deps/include", "deps"] }
+        linux: Link { lib_dirs: ["deps/linux"], libs: ["wgpu_native", "SDL3", "m", "dl", "pthread"] }
+        windows: Link { lib_dirs: ["deps/windows"], libs: ["wgpu_native.dll", "SDL3"] }
+    }
+}

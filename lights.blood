@@ -1,0 +1,185 @@
+/// Lights, and who gets how much of the shadow map. Strengths are in lumens (lamps) and lux (sky), as in the arena files.
+namespace sanguine.lights
+
+pub enum Shape { Lamp, Cone, Sky }
+pub struct Light {
+    pub shape: Shape,
+    pub at: math.Vec3,
+    /// Where a cone or the sky points.
+    pub dir: math.Vec3 = math.Vec3 { x: 0.0, y: -1.0, z: 0.0 },
+    pub color: math.Vec3,
+    pub power: f32,
+    pub range: f32 = 30.0,
+    /// Half the cone, in radians.
+    pub angle: f32 = 0.5,
+    /// Width of the glowing thing in metres. Wider means softer shadows far from what throws them.
+    pub width: f32 = 0.2,
+    pub shadows: bool = false,
+    /// A light that moves redraws its whole shadow each frame. One that stands still only redraws the bodies.
+    pub moves: bool = false,
+    /// How strongly it shows in the dust, 0 to leave it out.
+    pub dust: f32 = 0.0,
+}
+/// One picture taken from a light: six for a lamp, one for a cone, two for the sky.
+pub struct Map { m: math.Mat4, x: u32, y: u32, size: u32, light: u64, moves: bool, k: [f32; 4], pub corners: Vec<math.Vec3> }
+
+pub const ATLAS_W: u32 = 8192
+pub const ATLAS_H: u32 = 4096
+const CELL: u32 = 512
+
+const FACES: [math.Vec3; 6] = [
+    math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, math.Vec3 { x: -1.0, y: 0.0, z: 0.0 },
+    math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, math.Vec3 { x: 0.0, y: -1.0, z: 0.0 },
+    math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, math.Vec3 { x: 0.0, y: 0.0, z: -1.0 },
+]
+/// A lens with no far end. Depth is 1 - near / metres.
+fn lens(half: f32, near: f32) -> math.Mat4 {
+    let f = 1.0 / half.tan()
+    math.Mat4.from_cols(math.Vec4.new(f, 0.0, 0.0, 0.0), math.Vec4.new(0.0, f, 0.0, 0.0), math.Vec4.new(0.0, 0.0, -1.0, -1.0), math.Vec4.new(0.0, 0.0, -near, 0.0))
+}
+fn up_for(d: math.Vec3) -> math.Vec3 { if d.y.abs() > 0.99 { math.Vec3.new(1.0, 0.0, 0.0) } else { math.Vec3.new(0.0, 1.0, 0.0) } }
+
+/// The views every shadow needs this frame, biggest first so they pack without gaps.
+/// `focus` is the middle of the fight: the sky's sharp map covers `sharp` metres around it.
+pub fn maps(lights: Vec<Light>, focus: math.Vec3, sharp: f32) -> Vec<Map> {
+    let out: Vec<Map> = []
+    let used: u32 = 0
+    for i in 0u64..lights.len() {
+        let l = lights[i]
+        if !l.shadows || l.power <= 0.0 { continue }
+        // a light gets all of its views or none. Without room it shines on with no shadow
+        let (views, cells): (u64, u32) = match l.shape {
+            .Sky => (2, 32),
+            .Cone => (1, 16),
+            .Lamp => (6, if l.range > 27.0 { 24 } else { 6 }),
+        }
+        if out.len() + views > sanguine.render.MAX_MAPS || used + cells > ATLAS_W / CELL * (ATLAS_H / CELL) { continue }
+        used += cells
+        match l.shape {
+            .Sky => for wide in [sharp, sharp * 4.0] {
+                let size: u32 = 2048
+                let back = l.dir.scale(-wide * 2.0)
+                // whole steps of one map pixel, so edges do not crawl when the focus moves
+                let v0 = math.Mat4.look_to_rh(math.Vec3.ZERO, l.dir, up_for(l.dir))
+                let step = 2.0 * wide / size.to_f32()
+                let c = v0.transform_point3(focus)
+                let on = math.Vec3.new((c.x / step).round() * step, (c.y / step).round() * step, c.z)
+                let inv = v0.try_inverse() ?? math.Mat4.IDENTITY
+                let eye = inv.transform_point3(on).add(back)
+                let m = math.Mat4.orthographic_rh_zo(-wide, wide, -wide, wide, 0.0, wide * 4.0).mul(math.Mat4.look_to_rh(eye, l.dir, up_for(l.dir)))
+                out.push(Map { m, x: 0, y: 0, size, light: i, moves: l.moves, k: [step, l.width / (2.0 * wide), 0.0, wide * 4.0], corners: [] })
+            },
+            .Cone => {
+                let size: u32 = 2048
+                let half = l.angle * 1.03
+                let near: f32 = 1.0
+                let m = lens(half, near).mul(math.Mat4.look_to_rh(l.at, l.dir, up_for(l.dir)))
+                out.push(Map { m, x: 0, y: 0, size, light: i, moves: l.moves, k: [2.0 * half.tan() / size.to_f32(), l.width / (2.0 * half.tan()), 1.0, near], corners: [] })
+            },
+            .Lamp => {
+                let size: u32 = if l.range > 27.0 { 1024 } else { 512 }
+                // a hair wider than a right angle, so soft edges do not stop at the seams
+                let half: f32 = 0.80
+                let near: f32 = 0.2
+                for f in 0u64..6 {
+                    let m = lens(half, near).mul(math.Mat4.look_to_rh(l.at, FACES[f], up_for(FACES[f])))
+                    out.push(Map { m, x: 0, y: 0, size, light: i, moves: l.moves, k: [2.0 * half.tan() / size.to_f32(), l.width / (2.0 * half.tan()), 1.0, near], corners: reach(l.at, FACES[f], l.range * half.tan(), l.range) })
+                }
+            },
+        }
+    }
+    let cell: u32 = 0
+    for size in [2048u32, 1024u32, 512u32] {
+        for i in 0u64..out.len() {
+            if out[i].size != size { continue }
+            let (x, y) = spot(cell)
+            out[i].x = x
+            out[i].y = y
+            cell += (size / CELL) * (size / CELL)
+        }
+    }
+    out
+}
+/// The tip and the four far corners of one of a lamp's six views.
+fn reach(at: math.Vec3, d: math.Vec3, wide: f32, far: f32) -> Vec<math.Vec3> {
+    let u = up_for(d)
+    let r = d.cross(u)
+    let m = at.add(d.scale(far))
+    [at, m.add(u.scale(wide)).add(r.scale(wide)), m.add(u.scale(wide)).sub(r.scale(wide)), m.sub(u.scale(wide)).add(r.scale(wide)), m.sub(u.scale(wide)).sub(r.scale(wide))]
+}
+/// Cells in a folded order, where every run of 4 or 16 is a square.
+fn spot(cell: u32) -> (u32, u32) {
+    let (x, y) = (0u32, 0u32)
+    for b in 0u32..3 {
+        x = x | (cell >> (b * 2) & 1) << b
+        y = y | (cell >> (b * 2 + 1) & 1) << b
+    }
+    ((x + (cell >> 6u32) * 8) * CELL, y * CELL)
+}
+fn push4(mut out: Vec<u32>, a: f32, b: f32, c: f32, d: f32) {
+    for v in [a, b, c, d] { out.push(v.to_bits()) }
+}
+pub fn push_mat(mut out: Vec<u32>, m: math.Mat4) { for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push4(mut out, c.x, c.y, c.z, c.w) } }
+
+/// The lights as the shaders read them.
+pub fn pack(lights: Vec<Light>, maps: Vec<Map>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0u64..lights.len() {
+        let l = lights[i]
+        let shadow: f32 = -1.0
+        for k in 0u64..maps.len() {
+            if maps[k].light == i {
+                shadow = k.to_f32()
+                break
+            }
+        }
+        let kind: f32 = match l.shape {
+            .Lamp => 0.0,
+            .Cone => 1.0,
+            .Sky => 2.0,
+        }
+        // a lamp's lumens go out in every direction; the sky's lux arrive as they are
+        let c = l.color.scale(if kind == 2.0 { l.power } else { l.power / (4.0 * 3.14159265) })
+        let (outer, inner) = (l.angle.cos(), (l.angle * 0.55).cos())
+        let slope = 1.0 / std.num.max<f32>(inner - outer, 0.0001)
+        push4(mut out, l.at.x, l.at.y, l.at.z, 1.0 / (l.range * l.range))
+        push4(mut out, c.x, c.y, c.z, kind)
+        push4(mut out, l.dir.x, l.dir.y, l.dir.z, slope)
+        push4(mut out, -outer * slope, shadow, l.dust, outer)
+    }
+    out
+}
+pub fn pack_maps(maps: Vec<Map>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for s in maps {
+        push_mat(mut out, s.m)
+        push4(mut out, s.x.to_f32() / ATLAS_W.to_f32(), s.y.to_f32() / ATLAS_H.to_f32(), s.size.to_f32() / ATLAS_W.to_f32(), s.size.to_f32() / ATLAS_H.to_f32())
+        push4(mut out, s.k[0], s.k[1], s.k[2], s.k[3])
+    }
+    out
+}
+
+test "shadow maps never overlap and stay inside the sheet" {
+    let l: Vec<Light> = []
+    for i in 0u32..3 { l.push(Light { shape: .Lamp, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, range: if i == 0 { 30.0 } else { 20.0 }, shadows: true }) }
+    l.push(Light { shape: .Sky, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, shadows: true })
+    l.push(Light { shape: .Cone, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, shadows: true })
+    let m = maps(l, math.Vec3.ZERO, 15.0)
+    assert m.len() == 21
+    for i in 0u64..m.len() {
+        assert m[i].x + m[i].size <= ATLAS_W && m[i].y + m[i].size <= ATLAS_H
+        for j in 0u64..i { assert m[i].x + m[i].size <= m[j].x || m[j].x + m[j].size <= m[i].x || m[i].y + m[i].size <= m[j].y || m[j].y + m[j].size <= m[i].y }
+    }
+}
+test "a light that does not fit keeps none of its shadow maps" {
+    for range in [30.0f32, 20.0f32] {
+        let l: Vec<Light> = []
+        for _ in 0u32..12 { l.push(Light { shape: .Lamp, at: math.Vec3.ZERO, color: math.Vec3.ONE, power: 1.0, range, shadows: true }) }
+        let m = maps(l, math.Vec3.ZERO, 15.0)
+        // big maps run out of sheet after 5 lamps, small ones out of numbers after 10
+        assert m.len() == (if range > 27.0 { 30u64 } else { 60u64 })
+        for i in 0u64..m.len() { assert m[i].light == i / 6 && m[i].x + m[i].size <= ATLAS_W && m[i].y + m[i].size <= ATLAS_H }
+        let words = pack(l, m)
+        assert std.f32.from_bits(words[(m.len() / 6) * 16 + 13]) == -1.0
+    }
+}

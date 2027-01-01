@@ -1,0 +1,6 @@
+* text=auto
+*.sh text eol=lf
+*.blood text eol=lf
+*.lock text eol=lf
+*.wgsl text eol=lf
+*.rgb9e5 binary

@@ -1,0 +1,312 @@
+/// Reads the game's .glb files as they are: shapes, skins, materials, pictures and moves.
+namespace sanguine.glb
+
+@derive(std.Json)
+struct RawNode {
+    @std.Json(default: true) name: str,
+    @std.Json(default: true) children: Vec<u64>,
+    @std.Json(default: true) translation: Vec<f32>,
+    @std.Json(default: true) rotation: Vec<f32>,
+    @std.Json(default: true) scale: Vec<f32>,
+    @std.Json(default: true) matrix: Vec<f32>,
+    @std.Json(default: true) mesh: Option<u64>,
+    @std.Json(default: true) skin: Option<u64>,
+}
+@derive(std.Json)
+struct RawAttrs {
+    @std.Json(rename: "POSITION") position: u64,
+    @std.Json(rename: "NORMAL", default: true) normal: Option<u64>,
+    @std.Json(rename: "TEXCOORD_0", default: true) uv: Option<u64>,
+    @std.Json(rename: "COLOR_0", default: true) color: Option<u64>,
+    @std.Json(rename: "JOINTS_0", default: true) joints: Option<u64>,
+    @std.Json(rename: "WEIGHTS_0", default: true) weights: Option<u64>,
+}
+@derive(std.Json)
+struct RawPrim { attributes: RawAttrs, @std.Json(default: true) indices: Option<u64>, @std.Json(default: true) material: Option<u64> }
+@derive(std.Json)
+struct RawMesh { @std.Json(default: true) name: str, primitives: Vec<RawPrim> }
+@derive(std.Json)
+struct RawAcc {
+    @std.Json(rename: "bufferView", default: true) view_at: Option<u64>,
+    @std.Json(rename: "byteOffset", default: true) offset: u64,
+    @std.Json(rename: "componentType") part: u32,
+    @std.Json(default: true) normalized: bool,
+    count: u64,
+    @std.Json(rename: "type") shape: str,
+}
+@derive(std.Json)
+struct RawView {
+    @std.Json(rename: "byteOffset", default: true) offset: u64,
+    @std.Json(rename: "byteLength") len: u64,
+    @std.Json(rename: "byteStride", default: true) stride: u64,
+}
+@derive(std.Json)
+struct RawSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices", default: true) inverse: Option<u64> }
+@derive(std.Json)
+struct RawTexRef { index: u64 }
+@derive(std.Json)
+struct RawPbr {
+    @std.Json(rename: "baseColorFactor", default: true) base: Vec<f32>,
+    @std.Json(rename: "baseColorTexture", default: true) tex: Option<RawTexRef>,
+}
+@derive(std.Json)
+struct RawStrength { @std.Json(rename: "emissiveStrength", default: true) by: f32 }
+@derive(std.Json)
+struct RawExt { @std.Json(rename: "KHR_materials_emissive_strength", default: true) strength: Option<RawStrength> }
+@derive(std.Json)
+struct RawMat {
+    @std.Json(default: true) name: str,
+    @std.Json(rename: "pbrMetallicRoughness", default: true) pbr: Option<RawPbr>,
+    @std.Json(rename: "emissiveFactor", default: true) glow: Vec<f32>,
+    @std.Json(rename: "emissiveTexture", default: true) glow_tex: Option<RawTexRef>,
+    @std.Json(rename: "alphaMode", default: true) mode: str,
+    @std.Json(rename: "alphaCutoff", default: true) cut: Option<f32>,
+    @std.Json(default: true) extensions: Option<RawExt>,
+}
+@derive(std.Json)
+struct RawTex { @std.Json(default: true) source: Option<u64> }
+@derive(std.Json)
+struct RawImage { @std.Json(rename: "bufferView") view_at: u64 }
+@derive(std.Json)
+struct RawTarget { @std.Json(default: true) node: Option<u64>, path: str }
+@derive(std.Json)
+struct RawChannel { sampler: u64, target: RawTarget }
+@derive(std.Json)
+struct RawSampler { input: u64, output: u64, @std.Json(default: true) interpolation: str }
+@derive(std.Json)
+struct RawClip { @std.Json(default: true) name: str, channels: Vec<RawChannel>, samplers: Vec<RawSampler> }
+@derive(std.Json)
+struct RawScene { @std.Json(default: true) nodes: Vec<u64> }
+@derive(std.Json)
+struct RawFile {
+    nodes: Vec<RawNode>,
+    @std.Json(default: true) scenes: Vec<RawScene>,
+    @std.Json(default: true) meshes: Vec<RawMesh>,
+    @std.Json(default: true) accessors: Vec<RawAcc>,
+    @std.Json(rename: "bufferViews", default: true) views: Vec<RawView>,
+    @std.Json(default: true) skins: Vec<RawSkin>,
+    @std.Json(default: true) materials: Vec<RawMat>,
+    @std.Json(default: true) textures: Vec<RawTex>,
+    @std.Json(default: true) images: Vec<RawImage>,
+    @std.Json(default: true) animations: Vec<RawClip>,
+}
+
+@derive(Copy)
+pub struct Point { p: math.Vec3, n: math.Vec3, u: f32, v: f32, color: math.Vec3, joints: [u32; 4], weights: [f32; 4] }
+/// `order` in a `Model` lists the nodes so that a parent always comes before its children.
+pub struct Node { name: str, parent: Option<u64>, t: math.Vec3, r: math.Quat, s: math.Vec3 }
+pub enum Kind { Solid, Holed, Thin }
+pub struct Material { name: str, base: math.Vec4, glow: math.Vec3, picture: Option<u64>, cut: f32, kind: Kind }
+pub struct Mesh { name: str, node: u64, skin: Option<u64>, material: Option<u64>, points: Vec<Point>, index: Vec<u32> }
+pub struct Skin { joints: Vec<u64>, inverse: Vec<math.Mat4> }
+/// One bone's movement in a clip. `path`: 0 place, 1 turn, 2 size.
+pub struct Track { bone: str, path: u32, times: Vec<f32>, values: Vec<f32> }
+pub struct Clip { name: str, length: f32, tracks: Vec<Track> }
+pub struct Model { nodes: Vec<Node>, order: Vec<u64>, meshes: Vec<Mesh>, skins: Vec<Skin>, materials: Vec<Material>, pictures: Vec<image.Image>, clips: Vec<Clip> }
+
+@derive(Show)
+pub struct Broken { file: str, why: str }
+
+fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8u32 | b[at + 2].to_u32() << 16u32 | b[at + 3].to_u32() << 24u32 }
+fn u16_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8u32 }
+
+/// Any accessor as floats, `wide` of them per item. Whole numbers stay whole unless the file says they are fractions.
+fn floats(f: RawFile, bin: [u8], index: u64) -> (Vec<f32>, u64) {
+    let a = f.accessors[index]
+    let wide: u64 = match a.shape {
+        "SCALAR" => 1,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => 16,
+    }
+    let size: u64 = match a.part {
+        5120 => 1,
+        5121 => 1,
+        5122 => 2,
+        5123 => 2,
+        _ => 4,
+    }
+    let out: Vec<f32> = std.Vec.with_capacity(a.count * wide)
+    let .Some(at) = a.view_at else { return (std.Vec.filled(a.count * wide, 0.0f32), wide) }
+    let v = f.views[at]
+    let stride = if v.stride > 0 { v.stride } else { wide * size }
+    for i in 0u64..a.count {
+        for k in 0u64..wide {
+            let o = v.offset + a.offset + i * stride + k * size
+            out.push(match a.part {
+                5126 => std.f32.from_bits(u32_at(bin, o)),
+                5125 => u32_at(bin, o).to_f32(),
+                5123 => if a.normalized { u16_at(bin, o).to_f32() / 65535.0 } else { u16_at(bin, o).to_f32() },
+                5121 => if a.normalized { bin[o].to_f32() / 255.0 } else { bin[o].to_f32() },
+                5122 => std.num.max<f32>(u16_at(bin, o).to_u16().to_i16().to_f32() / 32767.0, -1.0),
+                _ => std.num.max<f32>(bin[o].to_i8().to_f32() / 127.0, -1.0),
+            })
+        }
+    }
+    (move out, wide)
+}
+fn whole(f: RawFile, bin: [u8], index: u64) -> Vec<u32> {
+    let a = f.accessors[index]
+    let out: Vec<u32> = std.Vec.with_capacity(a.count)
+    let .Some(at) = a.view_at else { return move out }
+    let o = f.views[at].offset + a.offset
+    for i in 0u64..a.count {
+        out.push(match a.part {
+            5125 => u32_at(bin, o + i * 4),
+            5123 => u16_at(bin, o + i * 2),
+            _ => bin[o + i].to_u32(),
+        })
+    }
+    out
+}
+fn row(v: Vec<f32>, at: u64) -> math.Vec4 { math.Vec4.new(v[at], v[at + 1], v[at + 2], v[at + 3]) }
+/// Takes a placing matrix apart into place, turn and size. Ours never lean, so this loses nothing.
+fn apart(x: math.Vec4, y: math.Vec4, z: math.Vec4, t: math.Vec4, mut n: Node) {
+    n.t = t.truncate()
+    n.s = math.Vec3.new(x.truncate().length(), y.truncate().length(), z.truncate().length())
+    let (a, b, c) = (x.truncate().scale(1.0 / n.s.x), y.truncate().scale(1.0 / n.s.y), z.truncate().scale(1.0 / n.s.z))
+    let trace = a.x + b.y + c.z
+    let q = if trace > 0.0 { math.Quat.from_xyzw(b.z - c.y, c.x - a.z, a.y - b.x, 1.0 + trace) } else if a.x > b.y && a.x > c.z { math.Quat.from_xyzw(1.0 + a.x - b.y - c.z, b.x + a.y, c.x + a.z, b.z - c.y) } else if b.y > c.z { math.Quat.from_xyzw(b.x + a.y, 1.0 + b.y - a.x - c.z, c.y + b.z, c.x - a.z) } else { math.Quat.from_xyzw(c.x + a.z, c.y + b.z, 1.0 + c.z - a.x - b.y, a.y - b.x) }
+    n.r = q.normalize_or_identity()
+}
+fn vec3_or(v: Vec<f32>, other: f32) -> math.Vec3 { if v.len() == 3 { math.Vec3.new(v[0], v[1], v[2]) } else { math.Vec3.splat(other) } }
+
+fn points(f: RawFile, bin: [u8], p: RawPrim) -> Vec<Point> {
+    let (pos, _) = floats(f, bin, p.attributes.position)
+    let n = pos.len() / 3
+    let normal: Vec<f32> = []
+    let uv: Vec<f32> = []
+    let color: Vec<f32> = []
+    let joints: Vec<f32> = []
+    let weights: Vec<f32> = []
+    let color_wide: u64 = 3
+    if p.attributes.normal is .Some(i) { normal = floats(f, bin, i).0 }
+    if p.attributes.uv is .Some(i) { uv = floats(f, bin, i).0 }
+    if p.attributes.color is .Some(i) {
+        let (c, w) = floats(f, bin, i)
+        color = move c
+        color_wide = w
+    }
+    if p.attributes.joints is .Some(i) { joints = floats(f, bin, i).0 }
+    if p.attributes.weights is .Some(i) { weights = floats(f, bin, i).0 }
+    let out: Vec<Point> = std.Vec.with_capacity(n)
+    for i in 0u64..n {
+        let q = Point { p: math.Vec3.new(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]), n: math.Vec3.new(0.0, 1.0, 0.0), u: 0.0, v: 0.0, color: math.Vec3.ONE, joints: [0, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }
+        if normal.len() > 0 { q.n = math.Vec3.new(normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]) }
+        if uv.len() > 0 {
+            q.u = uv[i * 2]
+            q.v = uv[i * 2 + 1]
+        }
+        if color.len() > 0 { q.color = math.Vec3.new(color[i * color_wide], color[i * color_wide + 1], color[i * color_wide + 2]) }
+        if joints.len() > 0 && weights.len() > 0 {
+            let sum = weights[i * 4] + weights[i * 4 + 1] + weights[i * 4 + 2] + weights[i * 4 + 3]
+            for k in 0u64..4 {
+                q.joints[k] = joints[i * 4 + k].to_u32()
+                q.weights[k] = if sum > 0.0 { weights[i * 4 + k] / sum } else { 0.25 }
+            }
+            // the shader stops at the first empty weight, so the big ones come first
+            for a in 0u64..3 {
+                for b in 0u64..3 - a {
+                    if q.weights[b] < q.weights[b + 1] {
+                        let (w, j) = (q.weights[b], q.joints[b])
+                        q.weights[b] = q.weights[b + 1]
+                        q.joints[b] = q.joints[b + 1]
+                        q.weights[b + 1] = w
+                        q.joints[b + 1] = j
+                    }
+                }
+            }
+        }
+        out.push(q)
+    }
+    out
+}
+fn material(f: RawFile, m: RawMat) -> Material {
+    let base = math.Vec4.splat(1.0)
+    let picture: Option<u64> = Option.None
+    if m.pbr is .Some(p) {
+        if p.base.len() == 4 { base = math.Vec4.new(p.base[0], p.base[1], p.base[2], p.base[3]) }
+        if p.tex is .Some(t) { picture = f.textures[t.index].source }
+    }
+    let glow = vec3_or(m.glow, 0.0)
+    if m.extensions is .Some(e) { if e.strength is .Some(s) { glow = glow.scale(s.by) } }
+    // a picture that only glows still has to be the picture
+    if picture is .None { if m.glow_tex is .Some(t) { picture = f.textures[t.index].source } }
+    let kind = match m.mode {
+        "MASK" => Kind.Holed,
+        "BLEND" => Kind.Thin,
+        _ => Kind.Solid,
+    }
+    Material { name: m.name.clone(), base, glow, picture, cut: m.cut ?? 0.5f32, kind }
+}
+
+/// Opens a .glb. Everything it holds is copied out, nothing points back into the file.
+pub fn read(path: str) -> Model needs { std.sys.Fs } fails { Broken, std.sys.IoError } {
+    let file = std.sys.Fs.read(path)?
+    if file.len() < 20 || u32_at(file, 0) != 0x46546C67 { fail Broken { file: path.clone(), why: "not a .glb file" } }
+    let head = u32_at(file, 12).to_u64()
+    let f: RawFile = try { std.json.decode_bytes<RawFile>(file.view_of()[20..20 + head])? } catch { e => fail Broken { file: path.clone(), why: e.format() } }
+    let bin = file.view_of()[28 + head..]
+    let m = Model { nodes: [], order: [], meshes: [], skins: [], materials: [], pictures: [], clips: [] }
+    for n in f.nodes {
+        let r = if n.rotation.len() == 4 { math.Quat.from_xyzw(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]) } else { math.Quat.IDENTITY }
+        let node = Node { name: n.name.clone(), parent: Option.None, t: vec3_or(n.translation, 0.0), r, s: vec3_or(n.scale, 1.0) }
+        if n.matrix.len() == 16 { apart(row(n.matrix, 0), row(n.matrix, 4), row(n.matrix, 8), row(n.matrix, 12), mut node) }
+        m.nodes.push(move node)
+    }
+    for i in 0u64..f.nodes.len() { for c in f.nodes[i].children { m.nodes[c].parent = Option.Some(i) } }
+    for i in 0u64..m.nodes.len() { if m.nodes[i].parent is .None { m.order.push(i) } }
+    let at: u64 = 0
+    while at < m.order.len() {
+        let i = m.order[at]
+        for c in f.nodes[i].children { m.order.push(c) }
+        at += 1
+    }
+    for i in 0u64..f.nodes.len() {
+        let .Some(mesh) = f.nodes[i].mesh else { continue }
+        for p in f.meshes[mesh].primitives {
+            let pts = points(f, bin, p)
+            let index: Vec<u32> = []
+            if p.indices is .Some(ix) { index = whole(f, bin, ix) } else { for k in 0u32..pts.len().to_u32() { index.push(k) } }
+            m.meshes.push(Mesh { name: f.nodes[i].name.clone(), node: i, skin: f.nodes[i].skin, material: p.material, points: move pts, index: move index })
+        }
+    }
+    for s in f.skins {
+        let inverse: Vec<math.Mat4> = []
+        if s.inverse is .Some(ix) {
+            let (v, _) = floats(f, bin, ix)
+            for k in 0u64..s.joints.len() {
+                inverse.push(math.Mat4.from_cols(row(v, k * 16), row(v, k * 16 + 4), row(v, k * 16 + 8), row(v, k * 16 + 12)))
+            }
+        } else { for _ in s.joints { inverse.push(math.Mat4.IDENTITY) } }
+        m.skins.push(Skin { joints: s.joints.clone(), inverse: move inverse })
+    }
+    for x in f.materials { m.materials.push(material(f, x)) }
+    for i in f.images {
+        let v = f.views[i.view_at]
+        let pic = try { image.decode(bin[v.offset..v.offset + v.len], image.Caps.default())? } catch { _ => fail Broken { file: path.clone(), why: "a picture in it cannot be read" } }
+        m.pictures.push(move pic)
+    }
+    for c in f.animations {
+        let clip = Clip { name: c.name.clone(), length: 0.0, tracks: [] }
+        for ch in c.channels {
+            let .Some(node) = ch.target.node else { continue }
+            let path_kind: u32 = match ch.target.path {
+                "translation" => 0,
+                "rotation" => 1,
+                "scale" => 2,
+                _ => 3,
+            }
+            if path_kind == 3 { continue }
+            let s = c.samplers[ch.sampler]
+            if s.interpolation == "CUBICSPLINE" { fail Broken { file: path.clone(), why: "${c.name} has curved keys, export it with straight ones" } }
+            let (times, _) = floats(f, bin, s.input)
+            let (values, _) = floats(f, bin, s.output)
+            if times.len() > 0 { clip.length = std.num.max<f32>(clip.length, times[times.len() - 1]) }
+            clip.tracks.push(Track { bone: m.nodes[node].name.clone(), path: path_kind, times: move times, values: move values })
+        }
+        m.clips.push(move clip)
+    }
+    m
+}

@@ -1,0 +1,11 @@
+/// The engine drawing on its own, to see that it works without a game.
+Package {
+    name: "demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    deps: [
+        Dep { name: "sanguine", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

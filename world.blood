@@ -1,0 +1,383 @@
+/// Everything that can be drawn, in one pool: still scenery first, then every moving body.
+/// Because all points share one buffer, a whole body (or a whole room) is a single draw.
+namespace sanguine.world
+
+pub const NOBODY: u32 = 0
+pub const SOLID: u32 = 0
+pub const HOLED: u32 = 1
+pub const THIN: u32 = 2
+/// Parts of a room called water. They are drawn last, over what lies under them.
+pub const WATER: u32 = 3
+
+/// A run of triangles that is drawn or left out together. `body` is 0 for scenery.
+pub struct Chunk { first: u32, count: u32, kind: u32, casts: bool, body: u32, center: math.Vec3, radius: f32 }
+/// A bone as a body needs it: which node moves it, and how to get from the model's rest shape to that node.
+struct Slot { node: u64, bind: math.Mat4 }
+struct Track { node: u64, path: u32, times: Vec<f32>, values: Vec<f32> }
+struct Move { name: str, length: f32, tracks: Vec<Track> }
+@derive(Copy)
+struct Playing { clip: u64, at: f32, speed: f32, again: bool }
+pub struct Body {
+    pub name: str,
+    pub at: math.Vec3,
+    pub turn: f32,
+    pub scale: f32,
+    /// Colour laid over the whole body, and how strongly: hit flashes and status colours.
+    pub tint: math.Vec4,
+    pub radius: f32,
+    nodes: Vec<sanguine.glb.Node>,
+    order: Vec<u64>,
+    slots: Vec<Slot>,
+    first_slot: u64,
+    moves: Vec<Move>,
+    now: Playing,
+    was: Playing,
+    blend: f32,
+    blend_time: f32,
+    placed: Vec<math.Mat4>,
+}
+pub struct World {
+    pub still: Vec<u32>,
+    pub moving: Vec<u32>,
+    pub index: Vec<u32>,
+    moving_index: Vec<u32>,
+    pub chunks: Vec<Chunk>,
+    pub materials: Vec<u32>,
+    material_count: u32,
+    pub pictures: Vec<image.Image>,
+    pub bodies: Vec<Body>,
+    pub joints: Vec<f32>,
+    slot_count: u64,
+}
+pub fn World.new() -> World { World { still: [], moving: [], index: [], moving_index: [], chunks: [], materials: [], material_count: 0, pictures: [], bodies: [], joints: [], slot_count: 0 } }
+
+fn half(x: f32) -> u32 { (std.num.clamp<f32>(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32() }
+fn snorm(x: f32) -> u32 { (std.num.clamp<f32>(x, -1.0, 1.0) * 32767.0).round().to_i32().to_u32() & 65535 }
+/// A direction in 32 bits.
+pub fn pack_dir(d: math.Vec3) -> u32 {
+    let sum = d.x.abs() + d.y.abs() + d.z.abs()
+    if sum <= 0.0 { return 0 }
+    let (x, y) = (d.x / sum, d.y / sum)
+    if d.z < 0.0 {
+        let (a, b) = ((1.0 - y.abs()) * (if x >= 0.0 { 1.0f32 } else { -1.0f32 }), (1.0 - x.abs()) * (if y >= 0.0 { 1.0f32 } else { -1.0f32 }))
+        return snorm(a) | snorm(b) << 16u32
+    }
+    snorm(x) | snorm(y) << 16u32
+}
+fn push_point(mut out: Vec<u32>, p: math.Vec3, n: math.Vec3, q: sanguine.glb.Point, id: u32) {
+    out.push(p.x.to_bits())
+    out.push(p.y.to_bits())
+    out.push(p.z.to_bits())
+    out.push(pack_dir(n))
+    out.push(q.u.to_bits())
+    out.push(q.v.to_bits())
+    out.push(half(q.color.x) | half(q.color.y) << 16u32)
+    out.push(half(q.color.z) | id << 16u32)
+}
+fn kind_of(k: sanguine.glb.Kind) -> u32 {
+    match k {
+        .Solid => SOLID,
+        .Holed => HOLED,
+        .Thin => THIN,
+    }
+}
+/// Adds a model's materials and pictures. Answers the number its first material got.
+fn adopt(mut w: World, m: sanguine.glb.Model) -> u32 {
+    let first = w.material_count
+    let pictures = w.pictures.len()
+    for p in m.pictures { w.pictures.push(p.clone()) }
+    for x in m.materials {
+        let c = [x.base.x, x.base.y, x.base.z, x.base.w, x.glow.x, x.glow.y, x.glow.z, 0.0]
+        for v in c { w.materials.push(v.to_bits()) }
+        // picture 0 is plain white
+        w.materials.push(if x.picture is .Some(i) { (pictures + i + 1).to_u32() } else { 0 })
+        w.materials.push((if x.kind is .Holed { x.cut } else { 0.0f32 }).to_bits())
+        w.materials.push(0)
+        w.materials.push(0)
+        w.material_count += 1
+    }
+    first
+}
+fn place(n: sanguine.glb.Node) -> math.Mat4 { math.Mat4.from_scale_rotation_translation(n.s, n.r, n.t) }
+/// Where every node of a resting model is.
+fn rest_places(m: sanguine.glb.Model) -> Vec<math.Mat4> {
+    let out: Vec<math.Mat4> = std.Vec.filled(m.nodes.len(), math.Mat4.IDENTITY)
+    for i in m.order { out[i] = if m.nodes[i].parent is .Some(p) { out[p].mul(place(m.nodes[i])) } else { place(m.nodes[i]) } }
+    out
+}
+const BLOCK: f32 = 12.0
+fn point_at(still: Vec<u32>, i: u32) -> math.Vec3 {
+    let k = i.to_u64() * 8
+    math.Vec3.new(std.f32.from_bits(still[k]), std.f32.from_bits(still[k + 1]), std.f32.from_bits(still[k + 2]))
+}
+/// Scenery: it never moves, so it is put in place once, here. `quiet` parts throw no shadow.
+pub fn World.add_still(mut w: World, m: sanguine.glb.Model, at: math.Mat4, quiet: [str]) {
+    let first_mat = adopt(mut w, m)
+    let places = rest_places(m)
+    for x in m.meshes {
+        let put = at.mul(places[x.node])
+        let base = (w.still.len() / 8).to_u32()
+        let id = first_mat + (x.material ?? 0u64).to_u32()
+        for q in x.points {
+            let p = put.transform_point3(q.p)
+            push_point(mut w.still, p, put.transform_vector3(q.n).normalize_or_zero(), q, id)
+        }
+        let casts = true
+        for s in quiet { if x.name.starts_with(s) { casts = false } }
+        let kind = if x.name.starts_with("water") { WATER } else if x.material is .Some(i) { kind_of(m.materials[i].kind) } else { SOLID }
+        // a big mesh is cut into blocks, so a light or a camera only draws the part of the room it can see
+        let keys: Vec<i32> = []
+        let blocks: Vec<Vec<u32>> = []
+        for t in 0u64..x.index.len() / 3 {
+            let (a, b, c) = (x.index[t * 3], x.index[t * 3 + 1], x.index[t * 3 + 2])
+            let mid = point_at(w.still, base + a).add(point_at(w.still, base + b)).add(point_at(w.still, base + c)).scale(1.0 / (3.0 * BLOCK))
+            let key = std.f32.floor(mid.x).to_i32() * 1000000 + std.f32.floor(mid.y).to_i32() * 1000 + std.f32.floor(mid.z).to_i32()
+            let at = keys.len()
+            for i in 0u64..keys.len() { if keys[i] == key { at = i } }
+            if at == keys.len() {
+                keys.push(key)
+                blocks.push([])
+            }
+            for i in [a, b, c] { blocks[at].push(base + i) }
+        }
+        for block in blocks {
+            let box = math.Aabb.EMPTY
+            for i in block { box = box.expand(point_at(w.still, i)) }
+            w.chunks.push(Chunk { first: w.index.len().to_u32(), count: block.len().to_u32(), kind, casts: casts && kind < THIN, body: NOBODY, center: box.center(), radius: box.extents().length() })
+            w.index.append_copy(block)
+        }
+    }
+}
+/// What a body wears or holds: a model of its own that follows the bones with the same names, or one node (`on`).
+pub struct Piece { model: view sanguine.glb.Model, on: str }
+
+fn find(nodes: Vec<sanguine.glb.Node>, name: str) -> Option<u64> {
+    for i in 0u64..nodes.len() { if nodes[i].name == name { return .Some(i) } }
+    .None
+}
+/// Starts a body from the model with its skeleton. Add the clothes and gear with `wear`, then `settle`.
+pub fn World.add_body(mut w: World, name: str, m: sanguine.glb.Model, radius: f32) -> u64 {
+    let nodes: Vec<sanguine.glb.Node> = []
+    for n in m.nodes { nodes.push(n.clone()) }
+    let still = Playing { clip: 0, at: 0.0, speed: 1.0, again: true }
+    w.bodies.push(Body { name: name.clone(), at: math.Vec3.ZERO, turn: 0.0, scale: 1.0, tint: math.Vec4.ZERO, radius, nodes: move nodes, order: m.order.clone(), slots: [], first_slot: w.slot_count, moves: [], now: still, was: still, blend: 1.0, blend_time: 0.2, placed: std.Vec.filled(m.nodes.len(), math.Mat4.IDENTITY) })
+    w.bodies.len() - 1
+}
+/// Puts a model on the newest body: `on` empty for the body itself and its clothes, or the node that carries it.
+pub fn World.wear(mut w: World, m: sanguine.glb.Model, on: str) {
+    let b = w.bodies.len() - 1
+    let id_body = (b + 1).to_u32()
+    let first_mat = adopt(mut w, m)
+    let places = rest_places(m)
+    let carrier: Option<u64> = if on.len() > 0 { find(w.bodies[b].nodes, on) } else { Option.None }
+    // solid parts first and touching, so they stay one draw
+    for pass in [SOLID, HOLED, THIN] {
+        let begin = w.moving_index.len()
+        for x in m.meshes {
+            let kind = if x.material is .Some(i) { kind_of(m.materials[i].kind) } else { SOLID }
+            if kind != pass { continue }
+            let slot0 = (w.bodies[b].first_slot + w.bodies[b].slots.len()).to_u32()
+            if x.skin is .Some(s) {
+                for j in 0u64..m.skins[s].joints.len() {
+                    let node = find(w.bodies[b].nodes, m.nodes[m.skins[s].joints[j]].name) ?? 0u64
+                    w.bodies[b].slots.push(Slot { node, bind: m.skins[s].inverse[j] })
+                }
+            } else if carrier is .Some(c) {
+                w.bodies[b].slots.push(Slot { node: c, bind: places[x.node] })
+            } else {
+                w.bodies[b].slots.push(Slot { node: find(w.bodies[b].nodes, m.nodes[x.node].name) ?? 0u64, bind: math.Mat4.IDENTITY })
+            }
+            let base = (w.moving.len() / 12).to_u32()
+            let id = first_mat + (x.material ?? 0u64).to_u32() | id_body << 10u32
+            for q in x.points {
+                push_point(mut w.moving, q.p, q.n, q, id)
+                w.moving.push(slot0 + q.joints[0] | slot0 + q.joints[1] << 16u32)
+                w.moving.push(slot0 + q.joints[2] | slot0 + q.joints[3] << 16u32)
+                w.moving.push(half(q.weights[0]) | half(q.weights[1]) << 16u32)
+                w.moving.push(half(q.weights[2]) | half(q.weights[3]) << 16u32)
+            }
+            for i in x.index { w.moving_index.push(base + i) }
+        }
+        let count = (w.moving_index.len() - begin).to_u32()
+        if count == 0 { continue }
+        let last = w.chunks.len()
+        if last > 0 && w.chunks[last - 1].body == id_body && w.chunks[last - 1].kind == pass && w.chunks[last - 1].first + w.chunks[last - 1].count == begin.to_u32() {
+            w.chunks[last - 1].count += count
+        } else { w.chunks.push(Chunk { first: begin.to_u32(), count, kind: pass, casts: pass != THIN, body: id_body, center: math.Vec3.ZERO, radius: w.bodies[b].radius }) }
+    }
+    w.slot_count = w.bodies[b].first_slot + w.bodies[b].slots.len()
+}
+/// Gives the newest body its moves. Bones are matched by name, so one set of clips serves every hero.
+pub fn World.teach(mut w: World, m: sanguine.glb.Model) {
+    let b = w.bodies.len() - 1
+    for c in m.clips {
+        let tracks: Vec<Track> = []
+        for t in c.tracks { if find(w.bodies[b].nodes, t.bone) is .Some(node) { tracks.push(Track { node, path: t.path, times: t.times.clone(), values: t.values.clone() }) } }
+        w.bodies[b].moves.push(Move { name: c.name.clone(), length: c.length, tracks: move tracks })
+    }
+}
+/// Joins the moving bodies' points behind the scenery's. Call once, when everything is in.
+pub fn World.settle(mut w: World) {
+    let points = (w.still.len() / 8).to_u32()
+    let begin = w.index.len().to_u32()
+    for i in w.moving_index { w.index.push(points + i) }
+    for i in 0u64..w.chunks.len() { if w.chunks[i].body != NOBODY { w.chunks[i].first += begin } }
+    w.moving_index.clear()
+    w.joints = std.Vec.filled(w.slot_count * 16, 0.0f32)
+    // everyone stands in their first pose, so a picture of second 0 is whole
+    w.step(0.0)
+}
+
+/// Changes to another move over `over` seconds. An unknown name changes nothing and answers false.
+pub fn Body.play(mut b: Body, name: str, again: bool, over: f32, speed: f32) -> bool {
+    for i in 0u64..b.moves.len() {
+        if b.moves[i].name != name { continue }
+        b.was = b.now
+        b.now = Playing { clip: i, at: 0.0, speed, again }
+        b.blend = if over > 0.0 { 0.0 } else { 1.0 }
+        b.blend_time = std.num.max<f32>(over, 0.001)
+        return true
+    }
+    false
+}
+pub fn Body.seek(mut b: Body, at: f32) { b.now.at = at }
+pub fn Body.done(b: Body) -> bool { b.moves.len() == 0 || (!b.now.again && b.now.at >= b.moves[b.now.clip].length) }
+pub fn Body.length(b: Body, name: str) -> f32 {
+    for m in b.moves { if m.name == name { return m.length } }
+    0.0
+}
+/// A point on the body right now, such as a hand or the head.
+pub fn Body.spot(b: Body, node: str) -> math.Vec3 {
+    if find(b.nodes, node) is .Some(i) { b.placed[i].w_axis.truncate() } else { b.at.add(math.Vec3.new(0.0, b.radius * 0.5, 0.0)) }
+}
+fn step_time(m: Move, mut p: Playing, dt: f32) {
+    p.at += dt * p.speed
+    if p.again { if m.length > 0.0 { p.at = std.f32.rem_euclid(p.at, m.length) } } else { p.at = std.num.min<f32>(p.at, m.length) }
+}
+/// Writes one move's pose over the resting one, or `k` of the way toward it.
+fn pose(m: Move, at: f32, k: f32, mut t: Vec<math.Vec3>, mut r: Vec<math.Quat>, mut s: Vec<math.Vec3>) {
+    for x in m.tracks {
+        let n = x.times.len()
+        if n == 0 { continue }
+        let (lo, hi) = (0u64, n - 1)
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if x.times[mid] <= at { lo = mid } else { hi = mid }
+        }
+        let span = x.times[hi] - x.times[lo]
+        let f = if span > 0.0 { std.num.clamp<f32>((at - x.times[lo]) / span, 0.0, 1.0) } else { 0.0f32 }
+        if x.path == 1 {
+            let a = math.Quat.from_xyzw(x.values[lo * 4], x.values[lo * 4 + 1], x.values[lo * 4 + 2], x.values[lo * 4 + 3])
+            let b = math.Quat.from_xyzw(x.values[hi * 4], x.values[hi * 4 + 1], x.values[hi * 4 + 2], x.values[hi * 4 + 3])
+            let q = a.slerp(b, f)
+            r[x.node] = if k >= 1.0 { q } else { r[x.node].slerp(q, k) }
+        } else {
+            let v = math.Vec3.new(x.values[lo * 3], x.values[lo * 3 + 1], x.values[lo * 3 + 2]).lerp(math.Vec3.new(x.values[hi * 3], x.values[hi * 3 + 1], x.values[hi * 3 + 2]), f)
+            if x.path == 0 { t[x.node] = if k >= 1.0 { v } else { t[x.node].lerp(v, k) } } else { s[x.node] = if k >= 1.0 { v } else { s[x.node].lerp(v, k) } }
+        }
+    }
+}
+/// Moves every body `dt` seconds on and works out where all the bones are.
+pub fn World.step(mut w: World, dt: f32) {
+    for i in 0u64..w.bodies.len() { step_body(mut w.bodies[i], dt, mut w.joints) }
+    for i in 0u64..w.chunks.len() {
+        if w.chunks[i].body == NOBODY { continue }
+        let b = w.chunks[i].body.to_u64() - 1
+        w.chunks[i].center = w.bodies[b].at.add(math.Vec3.new(0.0, w.bodies[b].radius * 0.6, 0.0))
+    }
+}
+fn step_body(mut b: Body, dt: f32, mut joints: Vec<f32>) {
+    let t: Vec<math.Vec3> = std.Vec.with_capacity(b.nodes.len())
+    let r: Vec<math.Quat> = std.Vec.with_capacity(b.nodes.len())
+    let s: Vec<math.Vec3> = std.Vec.with_capacity(b.nodes.len())
+    for n in b.nodes {
+        t.push(n.t)
+        r.push(n.r)
+        s.push(n.s)
+    }
+    if b.moves.len() > 0 {
+        b.blend = std.num.min<f32>(b.blend + dt / b.blend_time, 1.0)
+        step_time(b.moves[b.now.clip], mut b.now, dt)
+        if b.blend < 1.0 {
+            step_time(b.moves[b.was.clip], mut b.was, dt)
+            pose(b.moves[b.was.clip], b.was.at, 1.0, mut t, mut r, mut s)
+        }
+        pose(b.moves[b.now.clip], b.now.at, b.blend * b.blend * (3.0 - 2.0 * b.blend), mut t, mut r, mut s)
+    }
+    let root = math.Mat4.from_scale_rotation_translation(math.Vec3.splat(b.scale), math.Quat.from_rotation_y(b.turn), b.at)
+    for i in b.order {
+        let own = math.Mat4.from_scale_rotation_translation(s[i], r[i], t[i])
+        // the parent's size moves its children too: Aster's and Rowan's skeletons depend on it
+        b.placed[i] = if b.nodes[i].parent is .Some(p) { b.placed[p].mul(own) } else { root.mul(own) }
+    }
+    for k in 0u64..b.slots.len() { put_mat(mut joints, (b.first_slot + k) * 16, b.placed[b.slots[k].node].mul(b.slots[k].bind)) }
+}
+fn put_mat(mut out: Vec<f32>, at: u64, m: math.Mat4) {
+    let c = [m.x_axis, m.y_axis, m.z_axis, m.w_axis]
+    for i in 0u64..4 {
+        out[at + i * 4] = c[i].x
+        out[at + i * 4 + 1] = c[i].y
+        out[at + i * 4 + 2] = c[i].z
+        out[at + i * 4 + 3] = c[i].w
+    }
+}
+
+/// The six sides of what a camera or a light can see.
+@derive(Copy)
+pub struct Sides { a: math.Vec4, b: math.Vec4, c: math.Vec4, d: math.Vec4 }
+pub fn Sides.of(m: math.Mat4) -> Sides {
+    let row = (math.Vec4.new(m.x_axis.x, m.y_axis.x, m.z_axis.x, m.w_axis.x), math.Vec4.new(m.x_axis.y, m.y_axis.y, m.z_axis.y, m.w_axis.y), math.Vec4.new(m.x_axis.w, m.y_axis.w, m.z_axis.w, m.w_axis.w))
+    Sides { a: even(row.2.add(row.0)), b: even(row.2.sub(row.0)), c: even(row.2.add(row.1)), d: even(row.2.sub(row.1)) }
+}
+fn even(p: math.Vec4) -> math.Vec4 { p.scale(1.0 / std.num.max<f32>(p.truncate().length(), 0.000001)) }
+pub fn Sides.sees(s: Sides, c: math.Vec3, r: f32) -> bool {
+    let p = c.extend(1.0)
+    s.a.dot(p) > -r && s.b.dot(p) > -r && s.c.dot(p) > -r && s.d.dot(p) > -r
+}
+/// False only when every corner lies outside the same side.
+pub fn Sides.may_meet(s: Sides, corners: [math.Vec3]) -> bool {
+    for side in [s.a, s.b, s.c, s.d] {
+        let out = true
+        for p in corners { if side.dot(p.extend(1.0)) > 0.0 { out = false } }
+        if out { return false }
+    }
+    true
+}
+
+test "a direction survives being packed, both halves of the sphere" {
+    for d in [math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.new(0.6, 0.0, -0.8), math.Vec3.new(-0.48, -0.6, 0.64)] {
+        let p = pack_dir(d)
+        let (x, y) = (p.to_u16().to_i16().to_f32() / 32767.0, (p >> 16u32).to_u16().to_i16().to_f32() / 32767.0)
+        let n = math.Vec3.new(x, y, 1.0 - x.abs() - y.abs())
+        let t = std.num.max<f32>(-n.z, 0.0)
+        n.x += if n.x >= 0.0 { -t } else { t }
+        n.y += if n.y >= 0.0 { -t } else { t }
+        assert n.normalize_or_zero().distance(d) < 0.001
+    }
+}
+test "a camera sees what is ahead and not what is behind or beside" {
+    let m = math.Mat4.perspective_infinite_reverse_rh(0.8, 1.5, 0.1).mul(math.Mat4.look_at_rh(math.Vec3.new(0.0, 0.0, 10.0), math.Vec3.ZERO, math.Vec3.new(0.0, 1.0, 0.0)))
+    let s = Sides.of(m)
+    assert s.sees(math.Vec3.ZERO, 1.0)
+    assert !s.sees(math.Vec3.new(0.0, 0.0, 30.0), 1.0)
+    assert !s.sees(math.Vec3.new(50.0, 0.0, 0.0), 1.0)
+    assert s.sees(math.Vec3.new(50.0, 0.0, 0.0), 60.0)
+    assert !s.may_meet([math.Vec3.new(50.0, 0.0, 0.0), math.Vec3.new(60.0, 3.0, 0.0)])
+    assert s.may_meet([math.Vec3.new(50.0, 0.0, 0.0), math.Vec3.new(-60.0, 3.0, 0.0)])
+}
+fn bone(name: str, parent: Option<u64>, t: math.Vec3, size: f32) -> sanguine.glb.Node { sanguine.glb.Node { name: name.clone(), parent, t, r: math.Quat.IDENTITY, s: math.Vec3.splat(size) } }
+test "a parent's size moves its children, and a move bends the bone between two keys" {
+    let m = sanguine.glb.Model { nodes: [bone("hero", .None, math.Vec3.ZERO, 0.5), bone("arm", .Some(0), math.Vec3.new(0.0, 2.0, 0.0), 1.0)], order: [0, 1], meshes: [], skins: [], materials: [], pictures: [], clips: [sanguine.glb.Clip { name: "lift", length: 1.0, tracks: [sanguine.glb.Track { bone: "arm", path: 0, times: [0.0, 1.0], values: [0.0, 2.0, 0.0, 0.0, 6.0, 0.0] }] }] }
+    let w = World.new()
+    let b = w.add_body("hero", m, 1.0)
+    w.settle()
+    assert w.bodies[b].spot("arm").distance(math.Vec3.new(0.0, 1.0, 0.0)) < 0.0001
+    w.teach(m)
+    assert w.bodies[b].play("lift", false, 0.0, 1.0)
+    w.step(0.5)
+    assert w.bodies[b].spot("arm").distance(math.Vec3.new(0.0, 2.0, 0.0)) < 0.0001
+    w.step(2.0)
+    assert w.bodies[b].done()
+    assert w.bodies[b].spot("arm").distance(math.Vec3.new(0.0, 3.0, 0.0)) < 0.0001
+    assert !w.bodies[b].play("no such move", false, 0.0, 1.0)
+}

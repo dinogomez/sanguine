@@ -1,0 +1,93 @@
+/// Mixes the game's .ogg files: music, loops and hits, each with its own loudness and side.
+namespace sanguine.sound
+
+pub const RATE: u32 = 48000
+struct Sample { name: str, data: Vec<f32> }
+struct Voice { sample: u64, at: u64, left: f32, right: f32, again: bool }
+pub struct Mixer { samples: Vec<Sample>, voices: Vec<Voice>, block: Vec<f32>, pub loud: f32 }
+pub fn Mixer.new() -> Mixer { Mixer { samples: [], voices: [], block: [], loud: 0.8 } }
+
+/// Reads a file and brings it to stereo at 48 kHz.
+pub fn Mixer.load(mut m: Mixer, name: str, path: str) -> bool needs { sanguine.platform.Desk, std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.read(path)?
+    let (rate, channels) = (0u32, 0u32)
+    let none: Vec<f32> = []
+    let n = sanguine.platform.Desk.ogg(file, mut none, mut rate, mut channels)
+    if n == 0 || rate == 0 || channels == 0 { return false }
+    let raw: Vec<f32> = std.Vec.filled(n, 0.0f32)
+    let got = sanguine.platform.Desk.ogg(file, mut raw, mut rate, mut channels)
+    m.samples.push(Sample { name: name.clone(), data: to_stereo(raw, got, rate, channels.to_u64()) })
+    true
+}
+fn to_stereo(raw: Vec<f32>, n: u64, rate: u32, channels: u64) -> Vec<f32> {
+    let frames = n / channels
+    let out: Vec<f32> = []
+    if frames == 0 { return move out }
+    let total = frames * RATE.to_u64() / rate.to_u64()
+    let other: u64 = if channels > 1 { 1 } else { 0 }
+    for i in 0u64..total {
+        let p = i.to_f64() * rate.to_f64() / RATE.to_f64()
+        let a = std.num.min<u64>(p.to_u64(), frames - 1)
+        let b = std.num.min<u64>(a + 1, frames - 1)
+        let f = (p - a.to_f64()).to_f32()
+        out.push(std.f32.lerp(raw[a * channels], raw[b * channels], f))
+        out.push(std.f32.lerp(raw[a * channels + other], raw[b * channels + other], f))
+    }
+    out
+}
+/// `side` goes from -1 (left) to 1 (right).
+pub fn Mixer.play(mut m: Mixer, name: str, loud: f32, side: f32, again: bool) {
+    for i in 0u64..m.samples.len() {
+        if m.samples[i].name != name { continue }
+        let a = (std.num.clamp<f32>(side, -1.0, 1.0) + 1.0) * 0.785398
+        m.voices.push(Voice { sample: i, at: 0, left: loud * a.cos() * 1.4142, right: loud * a.sin() * 1.4142, again })
+        return
+    }
+}
+/// The next `frames` stereo frames.
+pub fn Mixer.mix(mut m: Mixer, frames: u64) {
+    m.block.clear()
+    for _ in 0u64..frames * 2 { m.block.push(0.0) }
+    for v in 0u64..m.voices.len() {
+        let s = m.voices[v].sample
+        let n = m.samples[s].data.len()
+        let at = m.voices[v].at
+        let (l, r) = (m.voices[v].left * m.loud, m.voices[v].right * m.loud)
+        for i in 0u64..frames {
+            if at + 1 >= n { if m.voices[v].again && n > 1 { at = 0 } else { break } }
+            m.block[i * 2] += m.samples[s].data[at] * l
+            m.block[i * 2 + 1] += m.samples[s].data[at + 1] * r
+            at += 2
+        }
+        m.voices[v].at = at
+    }
+    let i: u64 = 0
+    while i < m.voices.len() {
+        if !m.voices[i].again && m.voices[i].at + 1 >= m.samples[m.voices[i].sample].data.len() { let _ = try m.voices.swap_remove(i) } else { i += 1 }
+    }
+    // many hits at once bend instead of crackling
+    for i in 0u64..m.block.len() { m.block[i] = std.f32.tanh(m.block[i]) }
+}
+/// Keeps about a twentieth of a second ready, so a hit is heard on the frame it lands.
+pub fn Mixer.feed(mut m: Mixer) needs { sanguine.platform.Desk } {
+    let ready = sanguine.platform.Desk.sound_queued().to_i64()
+    let want: i64 = 2880
+    if ready >= want { return }
+    m.mix((want - ready).to_u64())
+    sanguine.platform.Desk.sound_push(m.block)
+}
+
+test "a mono file at half speed becomes stereo with twice the frames" {
+    let s = to_stereo([0.0, 1.0], 2, 24000, 1)
+    assert s.len() == 8
+    assert s[2] == 0.5 && s[3] == 0.5
+}
+test "a voice ends, a loop does not" {
+    let m = Mixer.new()
+    m.samples.push(Sample { name: "hit", data: [0.5, 0.5, 0.5, 0.5] })
+    m.play("hit", 1.0, 0.0, false)
+    m.play("hit", 1.0, 0.0, true)
+    m.mix(16)
+    assert m.voices.len() == 1
+    assert m.block.len() == 32 && m.block[31] > 0.0
+}

@@ -1,0 +1,72 @@
+/// Words and panels over the picture, in the approved menu look: flat #171717, greys, a thin border.
+namespace sanguine.screen
+
+@derive(Copy)
+struct Letter { u0: f32, v0: f32, u1: f32, v1: f32, w: f32, h: f32, x: f32, y: f32, step: f32 }
+/// Two faces share one sheet: 0 for reading, 1 for titles and numbers.
+pub struct Font { pub size: u32, pub pixels: Vec<u8>, letters: Vec<Letter> }
+const SHEET: u32 = 1024
+const DRAWN: f32 = 52.0
+const FIRST: u32 = 32
+const COUNT: u32 = 95
+
+/// Draws every letter once as a distance field, so words stay sharp at any size.
+pub fn Font.new(files: [str]) -> Font needs { sanguine.platform.Desk, std.sys.Fs } fails { std.sys.IoError } {
+    let sheet: Vec<u8> = std.Vec.filled((SHEET * SHEET).to_u64(), 0u8)
+    let letters: Vec<Letter> = []
+    let (x, y, tall) = (1u32, 1u32, 0u32)
+    let one: Vec<u8> = std.Vec.filled(128u64 * 128, 0u8)
+    for file in files {
+        let data = std.sys.Fs.read(file)?
+        for c in FIRST..FIRST + COUNT {
+            let box: Vec<i32> = [0, 0, 0, 0, 0]
+            let _ = sanguine.platform.Desk.glyph(data, c, DRAWN, 7, mut one, mut box)
+            let (w, h) = (box[0].to_u32(), box[1].to_u32())
+            if x + w + 1 > SHEET {
+                x = 1
+                y += tall + 1
+                tall = 0
+            }
+            tall = std.num.max<u32>(tall, h)
+            for j in 0u32..h { for i in 0u32..w { sheet[((y + j) * SHEET + x + i).to_u64()] = one[(j * w + i).to_u64()] } }
+            let s = SHEET.to_f32()
+            letters.push(Letter { u0: x.to_f32() / s, v0: y.to_f32() / s, u1: (x + w).to_f32() / s, v1: (y + h).to_f32() / s, w: w.to_f32(), h: h.to_f32(), x: box[2].to_f32(), y: box[3].to_f32(), step: box[4].to_f32() / 64.0 })
+            x += w + 1
+        }
+    }
+    Font { size: SHEET, pixels: move sheet, letters: move letters }
+}
+
+@derive(Copy)
+pub struct Ink { r: f32, g: f32, b: f32, a: f32 }
+pub fn Ink.grey(v: f32) -> Ink { Ink { r: v, g: v, b: v, a: 1.0 } }
+pub fn Ink.fade(i: Ink, a: f32) -> Ink { Ink { a: i.a * a, ..i } }
+pub const PANEL: Ink = Ink { r: 0.09, g: 0.09, b: 0.09, a: 0.92 }
+pub const LINE: Ink = Ink { r: 0.26, g: 0.26, b: 0.26, a: 1.0 }
+pub const BLACK: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+
+fn card(mut out: Vec<u32>, at: [f32; 4], uv: [f32; 4], c: Ink, e: Ink, kind: f32, k: f32) {
+    for v in at { out.push(v.to_bits()) }
+    for v in uv { out.push(v.to_bits()) }
+    for v in [c.r, c.g, c.b, c.a, e.r, e.g, e.b, e.a, kind, k, 0.0f32, 0.0f32] { out.push(v.to_bits()) }
+}
+pub fn panel(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, fill: Ink, line: Ink, thick: f32) { card(mut out, [x, y, w, h], [0.0, 0.0, 0.0, 0.0], fill, line, 0.0, thick) }
+fn letter(f: Font, face: u64, c: u8) -> Letter {
+    let k = if c.to_u32() >= FIRST && c.to_u32() < FIRST + COUNT { c.to_u32() - FIRST } else { 63u32 - FIRST }
+    f.letters[face * COUNT.to_u64() + k.to_u64()]
+}
+pub fn width(f: Font, face: u64, size: f32, text: str) -> f32 {
+    let w: f32 = 0.0
+    for i in 0u64..text.len() { w += letter(f, face, text.byte(i)).step }
+    w * size / DRAWN
+}
+/// `y` is the line the letters stand on. `halo` darkens the picture behind them, 0 to 1.
+pub fn words(mut out: Vec<u32>, f: Font, face: u64, size: f32, x: f32, y: f32, text: str, c: Ink, halo: f32) {
+    let k = size / DRAWN
+    let at = x
+    for i in 0u64..text.len() {
+        let l = letter(f, face, text.byte(i))
+        if l.w > 0.0 { card(mut out, [at + l.x * k, y + l.y * k, l.w * k, l.h * k], [l.u0, l.v0, l.u1, l.v1], c, BLACK, 1.0, halo) }
+        at += l.step * k
+    }
+}
