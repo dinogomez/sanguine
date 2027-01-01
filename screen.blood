@@ -141,6 +141,11 @@ pub fn picture_fading(mut out: Vec<u32>, a: Album, x: f32, y: f32, w: f32, h: f3
     let (aw, ah) = (a.w.to_f32(), a.h.to_f32())
     card(mut out, [x, y, w, h], [part.x / aw, part.y / ah, (part.x + part.w) / aw, (part.y + part.h) / ah], tint, tint, [2.0, 0.0, from, to])
 }
+/// A part of a picture turned by `turn` round a point of the screen, clockwise and in radians.
+pub fn picture_turned(mut out: Vec<u32>, a: Album, x: f32, y: f32, w: f32, h: f32, part: Place, tint: Ink, about: (f32, f32), turn: f32) {
+    let (aw, ah) = (a.w.to_f32(), a.h.to_f32())
+    card(mut out, [x, y, w, h], [part.x / aw, part.y / ah, (part.x + part.w) / aw, (part.y + part.h) / ah], tint, Ink { r: about.0 - x, g: about.1 - y, b: turn, a: 0.0 }, [12.0, 0.0, 1.0, 1.0])
+}
 /// A straight line with round ends.
 pub fn stroke(mut out: Vec<u32>, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, c: Ink) {
     let pad = thick + 2.0
@@ -156,6 +161,13 @@ pub fn triangle(mut out: Vec<u32>, a: (f32, f32), b: (f32, f32), c: (f32, f32), 
 }
 /// Color that thins out from its middle to nothing at `far`.
 pub fn halo(mut out: Vec<u32>, x: f32, y: f32, far: f32, ink: Ink) { card(mut out, [x - far, y - far, far * 2.0, far * 2.0], [0.0, 0.0, 0.0, 0.0], ink, ink, [9.0, 0.0, 0.0, 0.0]) }
+/// The same as wide and as tall as `far` says.
+pub fn oval_halo(mut out: Vec<u32>, x: f32, y: f32, far: (f32, f32), ink: Ink) { card(mut out, [x - far.0, y - far.1, far.0 * 2.0, far.1 * 2.0], [0.0, 0.0, 0.0, 0.0], ink, ink, [9.0, 0.0, 0.0, 0.0]) }
+/// An oval that reaches `far` from its middle: a line `thick` wide, or all of it for 0.
+pub fn oval(mut out: Vec<u32>, x: f32, y: f32, far: (f32, f32), thick: f32, ink: Ink) {
+    let pad = thick * 0.5 + 2.0
+    card(mut out, [x - far.0 - pad, y - far.1 - pad, (far.0 + pad) * 2.0, (far.1 + pad) * 2.0], [pad, 0.0, 0.0, 0.0], ink, ink, [13.0, thick, 0.0, 0.0])
+}
 /// A part of the picture the game works out while it runs (`Renderer.live`), in its pixels and with sharp edges between them.
 pub fn live(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, part: Place, tint: Ink) { card(mut out, [x, y, w, h], [part.x, part.y, part.x + part.w, part.y + part.h], tint, tint, [8.0, 0.0, 0.0, 0.0]) }
 /// A whole picture of the album, as bright in each place as the part `by` of the live one says, which is smoothed. What is

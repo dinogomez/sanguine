@@ -9,7 +9,9 @@ struct Card { at: vec4<f32>, uv: vec4<f32>, color: vec4<f32>, edge: vec4<f32>, k
 struct C { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) q: vec2<f32>, @location(2) @interpolate(flat) i: u32 }
 @vertex fn card_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> C {
     var q = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(1.0, 0.0));
-    let c = cards[i]; let p = (c.at.xy + q[v] * c.at.zw) * frame.window.zw * 2.0 - 1.0;
+    let c = cards[i]; var at = q[v] * c.at.zw;
+    if u32(c.k.x + 0.5) % 32u == 12u { let o = at - c.edge.xy; let s = sin(c.edge.z); let n = cos(c.edge.z); at = c.edge.xy + vec2(o.x * n - o.y * s, o.x * s + o.y * n); }
+    let p = (c.at.xy + at) * frame.window.zw * 2.0 - 1.0;
     return C(vec4(p.x, -p.y, 0.0, 1.0), mix(c.uv.xy, c.uv.zw, q[v]), q[v] * c.at.zw, i);
 }
 fn over(under: vec4<f32>, c: vec3<f32>, a: f32) -> vec4<f32> { // both straight, not multiplied
@@ -29,7 +31,7 @@ fn painted_card(i: C) -> vec4<f32> {
     switch kind {
         case 1u: { return vec4(c.color.rgb, c.color.a * cover((0.5 - d) * c.k.w - c.k.y)); }
         case 5u: { let far = (0.5 - d) * c.k.w / c.k.z; return vec4(c.color.rgb, c.color.a * pow(clamp(1.0 - far, 0.0, 1.0), 1.6)); }
-        case 2u: { return painted * c.color * vec4(1.0, 1.0, 1.0, mix(c.k.z, c.k.w, i.q.x / c.at.z)); }
+        case 2u, 12u: { return painted * c.color * vec4(1.0, 1.0, 1.0, mix(c.k.z, c.k.w, i.q.x / c.at.z)); }
         case 3u: {
             let half = c.at.zw * 0.5 - c.uv.x; let p = abs(i.q - c.at.zw * 0.5);
             let d = max(max(p.x - half.x, p.y - half.y), (p.x + p.y - (half.x + half.y - c.uv.y)) * 0.70710678);
@@ -75,6 +77,11 @@ fn painted_card(i: C) -> vec4<f32> {
             let way = sign((b.x - a.x) * (e.y - a.y) - (b.y - a.y) * (e.x - a.x));
             let d = max(max(beyond(a, b, p), beyond(b, e, p)), beyond(e, a, p)); let other = max(max(-beyond(a, b, p), -beyond(b, e, p)), -beyond(e, a, p));
             return vec4(c.color.rgb, c.color.a * cover(select(other, d, way > 0.0)));
+        }
+        case 13u: {
+            let p = i.q - c.at.zw * 0.5; let r = c.at.zw * 0.5 - c.uv.x; let f = length(p / r);
+            let d = (f - 1.0) * f / max(length(p / (r * r)), 1e-5);
+            return vec4(c.color.rgb, c.color.a * cover(select(d, abs(d) - c.k.y * 0.5, c.k.y > 0.0)));
         }
         default: {
             let e = min(min(i.q.x, i.q.y), min(c.at.z - i.q.x, c.at.w - i.q.y));
