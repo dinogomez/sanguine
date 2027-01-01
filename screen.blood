@@ -148,6 +148,27 @@ pub fn stroke(mut out: Vec<u32>, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32,
     let (w, h) = ((x1 - x0).abs() + pad * 2.0, (y1 - y0).abs() + pad * 2.0)
     card(mut out, [x, y, w, h], [x0 - x, y0 - y, x1 - x, y1 - y], c, c, [7.0, thick, 0.0, 0.0])
 }
+/// A triangle.
+pub fn triangle(mut out: Vec<u32>, a: (f32, f32), b: (f32, f32), c: (f32, f32), ink: Ink) {
+    let (x, y) = (std.num.min<f32>(std.num.min<f32>(a.0, b.0), c.0) - 1.0, std.num.min<f32>(std.num.min<f32>(a.1, b.1), c.1) - 1.0)
+    let (w, h) = (std.num.max<f32>(std.num.max<f32>(a.0, b.0), c.0) + 1.0 - x, std.num.max<f32>(std.num.max<f32>(a.1, b.1), c.1) + 1.0 - y)
+    card(mut out, [x, y, w, h], [a.0 - x, a.1 - y, b.0 - x, b.1 - y], ink, Ink { r: c.0 - x, g: c.1 - y, b: 0.0, a: 0.0 }, [11.0, 0.0, 0.0, 0.0])
+}
+/// Color that thins out from its middle to nothing at `far`.
+pub fn halo(mut out: Vec<u32>, x: f32, y: f32, far: f32, ink: Ink) { card(mut out, [x - far, y - far, far * 2.0, far * 2.0], [0.0, 0.0, 0.0, 0.0], ink, ink, [9.0, 0.0, 0.0, 0.0]) }
+/// A part of the picture the game works out while it runs (`Renderer.live`), in its pixels and with sharp edges between them.
+pub fn live(mut out: Vec<u32>, x: f32, y: f32, w: f32, h: f32, part: Place, tint: Ink) { card(mut out, [x, y, w, h], [part.x, part.y, part.x + part.w, part.y + part.h], tint, tint, [8.0, 0.0, 0.0, 0.0]) }
+/// A whole picture of the album, as bright in each place as the part `by` of the live one says, which is smoothed. What is
+/// clear in the picture counts as solid: this is for light.
+pub fn picture_by(mut out: Vec<u32>, a: Album, x: f32, y: f32, w: f32, h: f32, part: Place, by: Place, tint: Ink) {
+    let (aw, ah) = (a.w.to_f32(), a.h.to_f32())
+    card(mut out, [x, y, w, h], [part.x / aw, part.y / ah, (part.x + part.w) / aw, (part.y + part.h) / ah], tint, Ink { r: by.x, g: by.y, b: by.w, a: by.h }, [10.0, 0.0, 0.0, 0.0])
+}
+/// Makes light of what was drawn last: it adds to what is under it, and less the brighter that is, as light does to the eye.
+pub fn as_light(mut out: Vec<u32>) {
+    let i = out.len() - 4
+    out[i] = (std.f32.from_bits(out[i]) + 32.0).to_bits()
+}
 /// How letters are drawn: fatter by `grow` pixels, or as a soft darkness `soft` pixels wide, and `gap` farther apart.
 @derive(Copy)
 pub struct Cut { pub grow: f32 = 0.0, pub soft: f32 = 0.0, pub gap: f32 = 0.0 }

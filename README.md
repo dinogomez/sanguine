@@ -36,7 +36,7 @@ For Windows, built from Linux: `BLOOD_CC=<a clang that knows the Windows SDK> bl
 | `gpu.blood`, `platform.blood`, `native/` | the graphics card; window, keys and sound device |
 | `world.blood`, `glb.blood` | bodies, clothes, moves and blending; the glTF reader |
 | `lights.blood` | lights and their shadow maps |
-| `screen.blood`, `sound.blood` | words and bars; sound effects and music |
+| `screen.blood`, `sound.blood` | words, shapes, pictures and light over the room, or a whole page without it (`draw_screen`); sound effects and music |
 
 A running game must be able to find `shaders/` and `assets/`: their folder is the first thing `Renderer.new` is given.
 

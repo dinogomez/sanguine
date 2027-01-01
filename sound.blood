@@ -4,8 +4,9 @@ namespace sanguine.sound
 pub const RATE: u32 = 48000
 struct Sample { name: str, data: Vec<f32> }
 struct Voice { sample: u64, at: u64, left: f32, right: f32, again: bool }
-pub struct Mixer { samples: Vec<Sample>, voices: Vec<Voice>, block: Vec<f32>, pub loud: f32 }
-pub fn Mixer.new() -> Mixer { Mixer { samples: [], voices: [], block: [], loud: 0.8 } }
+/// `loud` is for everything, `hits` for what ends and `loops` for what goes on. All can change while it plays.
+pub struct Mixer { samples: Vec<Sample>, voices: Vec<Voice>, block: Vec<f32>, pub loud: f32, pub hits: f32, pub loops: f32 }
+pub fn Mixer.new() -> Mixer { Mixer { samples: [], voices: [], block: [], loud: 0.8, hits: 1.0, loops: 1.0 } }
 
 /// Reads a file and brings it to stereo at 48 kHz.
 pub fn Mixer.load(mut m: Mixer, name: str, path: str) -> bool needs { sanguine.platform.Desk, std.sys.Fs } fails { std.sys.IoError } {
@@ -52,7 +53,8 @@ pub fn Mixer.mix(mut m: Mixer, frames: u64) {
         let s = m.voices[v].sample
         let n = m.samples[s].data.len()
         let at = m.voices[v].at
-        let (l, r) = (m.voices[v].left * m.loud, m.voices[v].right * m.loud)
+        let loud = m.loud * (if m.voices[v].again { m.loops } else { m.hits })
+        let (l, r) = (m.voices[v].left * loud, m.voices[v].right * loud)
         for i in 0u64..frames {
             if at + 1 >= n { if m.voices[v].again && n > 1 { at = 0 } else { break } }
             m.block[i * 2] += m.samples[s].data[at] * l
@@ -81,6 +83,17 @@ test "a mono file at half speed becomes stereo with twice the frames" {
     let s = to_stereo([0.0, 1.0], 2, 24000, 1)
     assert s.len() == 8
     assert s[2] == 0.5 && s[3] == 0.5
+}
+test "hits and loops have their own loudness" {
+    let m = Mixer.new()
+    m.samples.push(Sample { name: "hit", data: [0.5, 0.5, 0.5, 0.5] })
+    m.play("hit", 1.0, 0.0, true)
+    m.loops = 0.0
+    m.mix(2)
+    assert m.block[0] == 0.0
+    m.play("hit", 1.0, 0.0, false)
+    m.mix(2)
+    assert m.block[0] > 0.0
 }
 test "a voice ends, a loop does not" {
     let m = Mixer.new()

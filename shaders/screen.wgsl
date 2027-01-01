@@ -5,6 +5,7 @@ struct Card { at: vec4<f32>, uv: vec4<f32>, color: vec4<f32>, edge: vec4<f32>, k
 @group(0) @binding(2) var letters: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
 @group(0) @binding(4) var album: texture_2d<f32>;
+@group(0) @binding(5) var live: texture_2d<f32>;
 struct C { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) q: vec2<f32>, @location(2) @interpolate(flat) i: u32 }
 @vertex fn card_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> C {
     var q = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(1.0, 0.0));
@@ -15,9 +16,15 @@ fn over(under: vec4<f32>, c: vec3<f32>, a: f32) -> vec4<f32> { // both straight,
     let all = a + under.a * (1.0 - a);
     return vec4((c * a + under.rgb * under.a * (1.0 - a)) / max(all, 1e-5), all);
 }
+// how far p lies to the left of the way from a to b, as the screen shows it
+fn beyond(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 { let w = b - a; return (w.y * (p.x - a.x) - w.x * (p.y - a.y)) / max(length(w), 1e-4); }
 fn cover(d: f32) -> f32 { return clamp(0.5 - d, 0.0, 1.0); }
+// 32 and up are the same kinds as light: they add to the picture and cover nothing.
 @fragment fn card_fs(i: C) -> @location(0) vec4<f32> {
-    let c = cards[i.i]; let kind = u32(c.k.x + 0.5);
+    let c = painted_card(i); return select(c, vec4(c.rgb * c.a, 0.0), cards[i.i].k.x > 31.5);
+}
+fn painted_card(i: C) -> vec4<f32> {
+    let c = cards[i.i]; let kind = u32(c.k.x + 0.5) % 32u;
     let d = textureSampleLevel(letters, smp, i.uv, 0.0).r; let painted = textureSampleLevel(album, smp, i.uv, 0.0);
     switch kind {
         case 1u: { return vec4(c.color.rgb, c.color.a * cover((0.5 - d) * c.k.w - c.k.y)); }
@@ -53,6 +60,21 @@ fn cover(d: f32) -> f32 { return clamp(0.5 - d, 0.0, 1.0); }
         case 7u: {
             let a = i.q - c.uv.xy; let b = c.uv.zw - c.uv.xy; let t = clamp(dot(a, b) / max(dot(b, b), 1e-4), 0.0, 1.0);
             return vec4(c.color.rgb, c.color.a * cover(length(a - b * t) - c.k.y * 0.5));
+        }
+        case 8u: { return textureLoad(live, vec2<i32>(i.uv), 0) * c.color; }
+        case 9u: {
+            let r = length(i.q / c.at.zw * 2.0 - 1.0);
+            return vec4(c.color.rgb, c.color.a * select(select(mix(0.2, 0.0, saturate((r - 0.6) / 0.4)), mix(0.55, 0.2, (r - 0.3) / 0.3), r < 0.6), mix(1.0, 0.55, r / 0.3), r < 0.3));
+        }
+        case 10u: {
+            let at = c.edge.xy + 0.5 + i.q / c.at.zw * (c.edge.zw - 1.0);
+            return vec4(painted.rgb * c.color.rgb * textureSampleLevel(live, smp, at / vec2<f32>(textureDimensions(live)), 0.0).rgb, c.color.a);
+        }
+        case 11u: {
+            let a = c.uv.xy; let b = c.uv.zw; let e = c.edge.xy; let p = i.q;
+            let way = sign((b.x - a.x) * (e.y - a.y) - (b.y - a.y) * (e.x - a.x));
+            let d = max(max(beyond(a, b, p), beyond(b, e, p)), beyond(e, a, p)); let other = max(max(-beyond(a, b, p), -beyond(b, e, p)), -beyond(e, a, p));
+            return vec4(c.color.rgb, c.color.a * cover(select(other, d, way > 0.0)));
         }
         default: {
             let e = min(min(i.q.x, i.q.y), min(c.at.z - i.q.x, c.at.w - i.q.y));

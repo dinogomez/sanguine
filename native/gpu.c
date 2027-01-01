@@ -212,10 +212,11 @@ uint32_t gpu_compute_pipe(uint32_t shader, const char *entry, const uint32_t *l,
     WGPUComputePipelineDescriptor d = {.label = SV(entry), .layout = layouts(l, n), .compute = {.module = get(shader, SHADER), .entryPoint = SV(entry)}};
     return put(COMPUTE, wgpuDeviceCreateComputePipeline(dev, &d));
 }
-/* o: colour format (0 none), blend (0 none, 1 alpha, 2 add, 3 premultiplied), depth format (0 none), depth test (WebGPU number), depth write, samples, cull (0 none, 1 back, 2 front), bias, second colour format */
+/* o: colour format (0 none), blend (0 none, 1 alpha, 2 add, 3 premultiplied, 4 light that never goes past white), depth format (0 none), depth test (WebGPU number), depth write, samples, cull (0 none, 1 back, 2 front), bias, second colour format */
 uint32_t gpu_render_pipe(uint32_t shader, const char *vs, const char *fs, const uint32_t *l, size_t n, const int32_t *o, size_t no, float slope) {
     WGPUBlendState bl = {.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha}, .alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha}};
     if (o[1] == 2) { bl.color.srcFactor = WGPUBlendFactor_One; bl.color.dstFactor = WGPUBlendFactor_One; bl.alpha.dstFactor = WGPUBlendFactor_One; }
+    if (o[1] == 4) bl.color = bl.alpha = (WGPUBlendComponent){WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrc};
     if (o[1] == 3) bl.color.srcFactor = WGPUBlendFactor_One;
     WGPUColorTargetState ct[2] = {{.format = o[0], .blend = o[1] ? &bl : NULL, .writeMask = WGPUColorWriteMask_All}, {.format = o[8], .writeMask = WGPUColorWriteMask_All}};
     WGPUFragmentState fr = {.module = get(shader, SHADER), .entryPoint = SV(fs), .targetCount = o[0] ? (o[8] ? 2 : 1) : 0, .targets = ct};
