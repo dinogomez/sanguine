@@ -853,12 +853,17 @@ fn Renderer.shadows(mut r: Renderer, world: sanguine.world.World, eye: math.Mat4
         sanguine.gpu.Gpu.index(r.index)
         let seen = sanguine.world.Sides.of(eye)
         for i in 0u64..maps.len() {
-            if maps[i].corners.len() > 0 && !seen.may_meet(maps[i].corners) { continue }
+            if maps[i].corners.len() > 0 && !seen.may_meet(maps[i].corners) {
+                // the mirror looks another way and may still need it, so it must hold the scenery and no bodies from before
+                if r.stained[i] {
+                    if maps[i].moves { r.wipe(maps[i]) } else { r.lay_still(maps[i]) }
+                    r.stained[i] = false
+                }
+                continue
+            }
             if maps[i].moves {
-                sanguine.gpu.Gpu.rect(maps[i].x.to_f32(), maps[i].y.to_f32(), maps[i].size.to_f32(), maps[i].size.to_f32())
-                sanguine.gpu.Gpu.pipe(r.p.wipe)
-                sanguine.gpu.Gpu.bind(0, r.copy_group)
-                sanguine.gpu.Gpu.draw(3, 1, 0)
+                r.wipe(maps[i])
+                r.stained[i] = true
                 sanguine.gpu.Gpu.bind(0, r.geo_group)
                 r.map(world, maps[i], i, lights[maps[i].light], true, true)
                 continue
@@ -888,6 +893,13 @@ fn Renderer.shadows(mut r: Renderer, world: sanguine.world.World, eye: math.Mat4
     let seen = sanguine.world.Sides.of(eye)
     for i in 0u64..maps.len() { if maps[i].corners.len() == 0 || seen.may_meet(maps[i].corners) { r.map(world, maps[i], i, lights[maps[i].light], maps[i].moves, true) } }
     sanguine.gpu.Gpu.finish()
+}
+/// Empties one map: nothing in it throws a shadow.
+fn Renderer.wipe(r: Renderer, m: sanguine.lights.Map) needs { sanguine.gpu.Gpu } {
+    sanguine.gpu.Gpu.rect(m.x.to_f32(), m.y.to_f32(), m.size.to_f32(), m.size.to_f32())
+    sanguine.gpu.Gpu.pipe(r.p.wipe)
+    sanguine.gpu.Gpu.bind(0, r.copy_group)
+    sanguine.gpu.Gpu.draw(3, 1, 0)
 }
 /// Puts the kept scenery into one map, over whatever was there.
 fn Renderer.lay_still(r: Renderer, m: sanguine.lights.Map) needs { sanguine.gpu.Gpu } {
